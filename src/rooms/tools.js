@@ -14,9 +14,13 @@
  */
 import path from "node:path";
 import { TASK_THINKING_LEVELS } from "../engine/task_effort.js";
+import { archetypeOf } from "../engine/archetypes.js";
+import { createLogger } from "../log.js";
 import { createBrowserTools } from "../automation/browser.js";
 import { createComputerTools } from "../automation/computer.js";
 import { normalizeToolDefinitions } from "../engine/tool_accuracy.js";
+
+const log = createLogger("rooms.tools");
 
 const ok = (text, details = {}) => ({
   content: [{ type: "text", text: String(text) }],
@@ -226,7 +230,21 @@ function subgroupTool({ room, botId }) {
 /* ------------------------------------------------------------------ files */
 
 function fileTools({ room, botId, fileSpace, permissions, archetype }) {
+  // Mount the write side according to the bot's declared room-tool surface.
+  // Stored bot rows created before `room_tools` existed fall back to the archetype default.
+  let storedBot = null;
+  try {
+    storedBot = typeof room?.botRecord === "function" ? room.botRecord(botId) : null;
+  } catch (err) {
+    log.warn("botRecord failed; falling back to archetype room_tools", botId, err?.message || err);
+  }
+  const declaredNames = Array.isArray(storedBot?.room_tools) ? storedBot.room_tools : archetypeOf(archetype).roomTools;
+  const declared = new Set((Array.isArray(declaredNames) ? declaredNames : []).map(String));
   const canWrite = archetype === "librarian" || archetype === "boss" || Boolean(permissions?.can_write_files);
+  const canSave = canWrite || declared.has("room_file_save");
+  // Persisted `room_tools` may grant save, but never move: move/rename stays
+  // behind the existing librarian/boss/can_write_files gate.
+  const canMove = canWrite;
   const tools = [
     {
       name: "room_file_list",
@@ -271,12 +289,12 @@ function fileTools({ room, botId, fileSpace, permissions, archetype }) {
     },
   ];
 
-  if (canWrite) {
+  if (canSave) {
     tools.push(
       {
         name: "room_file_save",
         label: "保存群文件",
-        description: "把内容保存到群文件空间（文件管家职责）。保存后在群里只广播 file_id 与文件名，不要贴绝对路径。",
+        description: "把内容保存到群文件空间并返回 file_id。保存后在群里只广播 file_id 与文件名，不要贴绝对路径。",
         parameters: obj(
           {
             name: str("文件名或相对路径，例如 intro.md 或 reports/2026-11.md"),
@@ -304,6 +322,11 @@ function fileTools({ room, botId, fileSpace, permissions, archetype }) {
           }
         },
       },
+    );
+  }
+
+  if (canMove) {
+    tools.push(
       {
         name: "room_file_move",
         label: "移动/重命名群文件",
