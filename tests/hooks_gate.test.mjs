@@ -54,6 +54,22 @@ test("hooks 内置 C 盘守卫：write 到 C: 一律阻断，D: 放行", async (
   assert.equal(allowed, undefined);
 });
 
+test("hooks 内置 C 盘守卫：相对 write/edit 以 bot workdir 为基准，显式 C: 仍阻断", async () => {
+  const { toolCall } = harness({
+    rules: [],
+    cwd: () => "D:/AgentFusion/workspace/rooms/r1/coder",
+  });
+
+  assert.equal(await toolCall("write", { file_path: "notes/report.md" }), undefined,
+    "relative write must resolve under the D: bot workdir, not the server cwd");
+  assert.equal(await toolCall("edit", { path: "src/app.js" }), undefined,
+    "relative edit must resolve under the D: bot workdir, not the server cwd");
+
+  const blocked = await toolCall("write", { path: "C:/evil.md" });
+  assert.equal(blocked.block, true, "explicit C: paths stay hard-blocked");
+  assert.match(blocked.reason, /C 盘/);
+});
+
 test("hooks 坏正则必须 fail-closed，而不是让规则静默消失", async () => {
   const rules = [
     { id: "bad", event: "tool_call", match: "bash", arg: "command", denyPattern: "([", action: "deny" },

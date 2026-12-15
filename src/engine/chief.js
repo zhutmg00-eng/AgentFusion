@@ -282,7 +282,7 @@ export class ChiefRunner {
         "# 当前环境\n- 工作区：你的当前目录（cwd），可用 read/write/edit/bash/grep/find/ls 操作。\n- 群聊房间的工作区在 <DATA>/workspace/rooms/<room_id>/<bot_id>，可以读取但不要代替成员执行他们的任务。",
       ],
       extensionFactories: [
-        createHooksExtension(this.hooks, { pluginManager: pluginMgr }),
+        createHooksExtension(this.hooks, { cwd: () => this.cwd, pluginManager: pluginMgr }),
         createCacheOptimizerExtension({
           sessionKey: "chief",
           modelId: model.id,
