@@ -14,6 +14,7 @@
  */
 import path from "node:path";
 import { TASK_THINKING_LEVELS } from "../engine/task_effort.js";
+import { archetypeOf } from "../engine/archetypes.js";
 import { createBrowserTools } from "../automation/browser.js";
 import { createComputerTools } from "../automation/computer.js";
 import { normalizeToolDefinitions } from "../engine/tool_accuracy.js";
@@ -226,7 +227,20 @@ function subgroupTool({ room, botId }) {
 /* ------------------------------------------------------------------ files */
 
 function fileTools({ room, botId, fileSpace, permissions, archetype }) {
+  // Mount the write side according to the bot's declared room-tool surface.
+  // Stored bot rows created before `room_tools` existed fall back to the archetype default.
+  const declared = (() => {
+    try {
+      const bot = typeof room?.botRecord === "function" ? room.botRecord(botId) : null;
+      const names = Array.isArray(bot?.room_tools) ? bot.room_tools : archetypeOf(archetype).roomTools;
+      return new Set((Array.isArray(names) ? names : []).map(String));
+    } catch {
+      return new Set();
+    }
+  })();
   const canWrite = archetype === "librarian" || archetype === "boss" || Boolean(permissions?.can_write_files);
+  const canSave = canWrite || declared.has("room_file_save");
+  const canMove = canWrite || declared.has("room_file_move");
   const tools = [
     {
       name: "room_file_list",
@@ -271,7 +285,7 @@ function fileTools({ room, botId, fileSpace, permissions, archetype }) {
     },
   ];
 
-  if (canWrite) {
+  if (canSave) {
     tools.push(
       {
         name: "room_file_save",
@@ -304,6 +318,11 @@ function fileTools({ room, botId, fileSpace, permissions, archetype }) {
           }
         },
       },
+    );
+  }
+
+  if (canMove) {
+    tools.push(
       {
         name: "room_file_move",
         label: "移动/重命名群文件",
