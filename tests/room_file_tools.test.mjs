@@ -103,7 +103,7 @@ test("a stored room_tools declaration decides save access, but never grants move
     reviewer: {
       id: "reviewer",
       archetype: "reviewer",
-      room_tools: ["room_list_members", "room_file_list", "room_file_read", "room_file_save"],
+      room_tools: ["room_list_members", "room_file_list", "room_file_read", "room_file_save", "room_file_move"],
     },
   };
   const coder = storedToolNames({ bots, botId: "coder" });
