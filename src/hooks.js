@@ -217,6 +217,37 @@ function argValue(input, arg) {
 }
 
 /**
+ * Resolve a `read|write|edit` path argument to the path the C:-drive guard
+ * should judge.
+ *
+ * pi resolves relative arguments against the session workdir, so the guard must
+ * judge that same target instead of the server process cwd (which may be on C:,
+ * e.g. a `C:\Users\...` checkout). Windows drive/UNC/device paths are returned
+ * verbatim even on POSIX hosts, where `path.isAbsolute()` would not recognise
+ * them; a Windows-style workdir is joined with `path.win32` for the same reason,
+ * so the result does not depend on the host platform.
+ *
+ * Known limitation: this resolution is lexical, while pi canonicalizes the
+ * workdir/target before touching the filesystem. A junction or symlink on a D:
+ * workdir that points into C: can therefore make the two disagree. Only the
+ * realpath step in `isCDrivePath` (`src/cdrive_guard.js:229-239`) covers that,
+ * and only while the junction prefix exists at depth < 3. This is documented,
+ * not tested: a junction test would be vacuous on the Linux CI runner.
+ *
+ * @param {string} target tool `path` / `file_path` argument (may be relative)
+ * @param {string} [cwd] bot/chief session workdir; empty/undefined ⇒ process.cwd()
+ * @returns {string} the path the guard should judge
+ */
+export function resolveGuardTarget(target, cwd) {
+  const raw = String(target ?? "");
+  const base = typeof cwd === "string" && cwd.trim() ? cwd.trim() : process.cwd();
+  const windowsStyle = /^[a-zA-Z]:/.test(raw) || /^[\\/]{2}/.test(raw);
+  if (windowsStyle || path.isAbsolute(raw)) return raw;
+  if (/^[a-zA-Z]:/.test(base) || /^[\\/]{2}/.test(base)) return path.win32.resolve(base, raw);
+  return path.resolve(base, raw);
+}
+
+/**
  * Evaluate the deny/allow rules for one tool call.
  * @param {{toolName:string, input:object}} event
  * @param {object[]|null} rules normalised rules
@@ -237,10 +268,7 @@ export function checkToolCall(event, rules = null, opts = {}) {
     if (target) {
       // The tool argument may be relative; pi will resolve it against the
       // session workdir. Judge that same resolved target, not the server cwd.
-      // Windows drive/UNC/device paths are kept verbatim even on POSIX hosts,
-      // where path.isAbsolute() would not recognise them.
-      const windowsStyle = /^[a-zA-Z]:/.test(target) || /^[\\/]{2}/.test(target);
-      const resolvedTarget = windowsStyle || path.isAbsolute(target) ? target : path.resolve(cwd, target);
+      const resolvedTarget = resolveGuardTarget(target, cwd);
       if (/^(write|edit)$/.test(toolName) && (C_DRIVE_RE.test(target) || isCDrivePath(resolvedTarget))) {
         return {
           block: true,
@@ -372,7 +400,12 @@ export function createHooksExtension(hooks = null, opts = {}) {
     try {
       const value = typeof opts.cwd === "function" ? opts.cwd() : opts.cwd;
       return typeof value === "string" && value.trim() ? value.trim() : undefined;
-    } catch {
+    } catch (err) {
+      // bot.cwd/chief.cwd run assertNotC and throw when the project is bound to
+      // a C: drive. Swallowing that silently would bring back exactly the bug
+      // this guard fixes: checkToolCall would fall back to process.cwd() and
+      // reject relative writes. Keep the fallback, but make it visible.
+      log.warn("cwd() threw; judging relative paths against process.cwd()", err?.message || err);
       return undefined;
     }
   };
