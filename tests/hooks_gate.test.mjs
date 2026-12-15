@@ -105,6 +105,33 @@ test("hooks 内置 C 盘守卫：相对 write/edit 以 bot workdir 为基准，�
   assert.match(blocked.reason, /C 盘/);
 });
 
+// cwd getter 抛错（bot.cwd/chief.cwd 对 C: 项目跑 assertNotC）时，hooks 必须活下来，
+// 回退到 process.cwd() 并留下一条 warn。最终是放行还是阻断取决于宿主，这里刻意不断言，
+// 否则又变成只有 Windows + C: cwd 才有区分力的空测试（同上面的端到端用例）。
+test("cwd getter 抛错时：write 调用不抛异常，回退过程可见（log.warn）", async () => {
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.map(String).join(" "));
+  let result;
+  try {
+    const { toolCall } = harness({
+      rules: [],
+      cwd: () => {
+        throw new Error("bound to C:");
+      },
+    });
+    result = await toolCall("write", { path: "notes/report.md" });
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  assert.ok(result === undefined || result?.block === true, "the throw must not escape the hook");
+  assert.ok(
+    warnings.some((line) => /cwd\(\) threw/.test(line)),
+    "the process.cwd() fallback must be logged through log.warn, not swallowed",
+  );
+});
+
 test("hooks 坏正则必须 fail-closed，而不是让规则静默消失", async () => {
   const rules = [
     { id: "bad", event: "tool_call", match: "bash", arg: "command", denyPattern: "([", action: "deny" },

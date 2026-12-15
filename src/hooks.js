@@ -225,14 +225,16 @@ function argValue(input, arg) {
  * e.g. a `C:\Users\...` checkout). Windows drive/UNC/device paths are returned
  * verbatim even on POSIX hosts, where `path.isAbsolute()` would not recognise
  * them; a Windows-style workdir is joined with `path.win32` for the same reason,
- * so the result does not depend on the host platform.
+ * so the result does not depend on the host platform. On Windows `path` already
+ * is `path.win32`, so that branch only changes behaviour for tests on a POSIX host.
  *
  * Known limitation: this resolution is lexical, while pi canonicalizes the
  * workdir/target before touching the filesystem. A junction or symlink on a D:
  * workdir that points into C: can therefore make the two disagree. Only the
- * realpath step in `isCDrivePath` (`src/cdrive_guard.js:229-239`) covers that,
- * and only while the junction prefix exists at depth < 3. This is documented,
- * not tested: a junction test would be vacuous on the Linux CI runner.
+ * realpath step at the end of `isCDrivePath` (`resolveRealPathBestEffort` in
+ * `src/cdrive_guard.js`) covers that, and only while the junction prefix exists
+ * at depth < 3. This is documented, not tested: a junction test would be vacuous
+ * on the Linux CI runner.
  *
  * @param {string} target tool `path` / `file_path` argument (may be relative)
  * @param {string} [cwd] bot/chief session workdir; empty/undefined ⇒ process.cwd()
