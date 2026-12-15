@@ -7,11 +7,13 @@
  */
 import { TEST_DATA_ROOT } from "./_helpers/env.mjs"; // 必须第一个导入：先固定数据根
 import assert from "node:assert/strict";
+import path from "node:path";
 import test from "node:test";
 
 import { Store } from "../src/store.js";
 import { createApproval } from "../src/approval.js";
-import { createHooksExtension } from "../src/hooks.js";
+import { checkToolCall, createHooksExtension, resolveGuardTarget } from "../src/hooks.js";
+import { isCDrivePath } from "../src/cdrive_guard.js";
 
 const ROOM = "room-hooks-gate";
 const BOT = "coder";
@@ -52,6 +54,82 @@ test("hooks 内置 C 盘守卫：write 到 C: 一律阻断，D: 放行", async (
 
   const allowed = await toolCall("write", { path: "D:/ws/a.md" });
   assert.equal(allowed, undefined);
+});
+
+// 平台无关的单元测试：直接验证解析函数，不依赖宿主 cwd 是否在 C:。
+// 上面的端到端用例只在「Windows 宿主且进程 cwd 在 C:」时才真正有区分力。
+test("resolveGuardTarget：相对路径按会话 workdir 解析（D:/C:/UNC/设备路径/回退）", () => {
+  const D_CWD = "D:/AgentFusion/workspace/rooms/r1/coder";
+
+  // 相对目标 + D: workdir：解析到该 workdir 之下，守卫放行。
+  const underD = resolveGuardTarget("notes/report.md", D_CWD);
+  assert.equal(underD, "D:\\AgentFusion\\workspace\\rooms\\r1\\coder\\notes\\report.md");
+  assert.equal(isCDrivePath(underD), false);
+
+  // 相对目标 + C: workdir：解析到 C:\...，守卫必须继续阻断。
+  const underC = resolveGuardTarget("notes/report.md", "C:/Users/x/project");
+  assert.equal(underC, "C:\\Users\\x\\project\\notes\\report.md");
+  assert.equal(isCDrivePath(underC), true);
+  assert.equal(
+    checkToolCall({ toolName: "write", input: { path: "notes/report.md" } }, [], { cwd: "C:/Users/x/project" })?.block,
+    true,
+    "C: workdir + relative write must still be blocked on any host",
+  );
+
+  // 绝对的 C: / UNC / 设备路径原样返回，绝不被重写。
+  assert.equal(resolveGuardTarget("C:/evil.md", D_CWD), "C:/evil.md");
+  assert.equal(resolveGuardTarget("\\\\server\\share\\x.md", D_CWD), "\\\\server\\share\\x.md");
+  assert.equal(resolveGuardTarget("\\\\?\\C:\\Windows\\evil.md", D_CWD), "\\\\?\\C:\\Windows\\evil.md");
+
+  // 空 / undefined workdir 回退到 process.cwd()。
+  assert.equal(resolveGuardTarget("notes/report.md", ""), path.resolve(process.cwd(), "notes/report.md"));
+  assert.equal(resolveGuardTarget("notes/report.md", undefined), path.resolve(process.cwd(), "notes/report.md"));
+});
+
+// 端到端用例：只有在 Windows 宿主且进程 cwd 在 C: 时才有区分力（Linux CI 上
+// process.cwd() 永远不在 C:，这个断言无论有没有修复都会通过）。绿色 CI 不是本修复的证明；
+// 上面的 resolveGuardTarget 单元测试才是平台无关的回归门。
+test("hooks 内置 C 盘守卫：相对 write/edit 以 bot workdir 为基准，显式 C: 仍阻断", async () => {
+  const { toolCall } = harness({
+    rules: [],
+    cwd: () => "D:/AgentFusion/workspace/rooms/r1/coder",
+  });
+
+  assert.equal(await toolCall("write", { file_path: "notes/report.md" }), undefined,
+    "relative write must resolve under the D: bot workdir, not the server cwd");
+  assert.equal(await toolCall("edit", { path: "src/app.js" }), undefined,
+    "relative edit must resolve under the D: bot workdir, not the server cwd");
+
+  const blocked = await toolCall("write", { path: "C:/evil.md" });
+  assert.equal(blocked.block, true, "explicit C: paths stay hard-blocked");
+  assert.match(blocked.reason, /C 盘/);
+});
+
+// cwd getter 抛错（bot.cwd/chief.cwd 对 C: 项目跑 assertNotC）时，hooks 必须活下来，
+// 回退到 process.cwd() 并留下一条 warn。最终是放行还是阻断取决于宿主，这里刻意不断言，
+// 否则又变成只有 Windows + C: cwd 才有区分力的空测试（同上面的端到端用例）。
+test("cwd getter 抛错时：write 调用不抛异常，回退过程可见（log.warn）", async () => {
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.map(String).join(" "));
+  let result;
+  try {
+    const { toolCall } = harness({
+      rules: [],
+      cwd: () => {
+        throw new Error("bound to C:");
+      },
+    });
+    result = await toolCall("write", { path: "notes/report.md" });
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  assert.ok(result === undefined || result?.block === true, "the throw must not escape the hook");
+  assert.ok(
+    warnings.some((line) => /cwd\(\) threw/.test(line)),
+    "the process.cwd() fallback must be logged through log.warn, not swallowed",
+  );
 });
 
 test("hooks 坏正则必须 fail-closed，而不是让规则静默消失", async () => {

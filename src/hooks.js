@@ -217,22 +217,61 @@ function argValue(input, arg) {
 }
 
 /**
+ * Resolve a `read|write|edit` path argument to the path the C:-drive guard
+ * should judge.
+ *
+ * pi resolves relative arguments against the session workdir, so the guard must
+ * judge that same target instead of the server process cwd (which may be on C:,
+ * e.g. a `C:\Users\...` checkout). Windows drive/UNC/device paths are returned
+ * verbatim even on POSIX hosts, where `path.isAbsolute()` would not recognise
+ * them; a Windows-style workdir is joined with `path.win32` for the same reason,
+ * so the result does not depend on the host platform. On Windows `path` already
+ * is `path.win32`, so that branch only changes behaviour for tests on a POSIX host.
+ *
+ * Known limitation: this resolution is lexical, while pi canonicalizes the
+ * workdir/target before touching the filesystem. A junction or symlink on a D:
+ * workdir that points into C: can therefore make the two disagree. Only the
+ * realpath step at the end of `isCDrivePath` (`resolveRealPathBestEffort` in
+ * `src/cdrive_guard.js`) covers that, and only while the junction prefix exists
+ * at depth < 3. This is documented, not tested: a junction test would be vacuous
+ * on the Linux CI runner.
+ *
+ * @param {string} target tool `path` / `file_path` argument (may be relative)
+ * @param {string} [cwd] bot/chief session workdir; empty/undefined ⇒ process.cwd()
+ * @returns {string} the path the guard should judge
+ */
+export function resolveGuardTarget(target, cwd) {
+  const raw = String(target ?? "");
+  const base = typeof cwd === "string" && cwd.trim() ? cwd.trim() : process.cwd();
+  const windowsStyle = /^[a-zA-Z]:/.test(raw) || /^[\\/]{2}/.test(raw);
+  if (windowsStyle || path.isAbsolute(raw)) return raw;
+  if (/^[a-zA-Z]:/.test(base) || /^[\\/]{2}/.test(base)) return path.win32.resolve(base, raw);
+  return path.resolve(base, raw);
+}
+
+/**
  * Evaluate the deny/allow rules for one tool call.
  * @param {{toolName:string, input:object}} event
  * @param {object[]|null} rules normalised rules
- * @param {{includeBuiltin?:boolean}} [opts]
+ * @param {{includeBuiltin?:boolean, cwd?:string}} [opts] cwd is the bot/agent
+ *   session workdir: relative paths are judged after resolving against it, not
+ *   against the server process cwd (which may be on C:).
  * @returns {{block:true, reason:string, rule:object}|null}
  */
 export function checkToolCall(event, rules = null, opts = {}) {
   const toolName = String(event?.toolName || event?.tool || "");
   const input = event?.input || event?.args || {};
   const includeBuiltin = opts.includeBuiltin !== false;
+  const cwd = typeof opts.cwd === "string" && opts.cwd.trim() ? opts.cwd.trim() : process.cwd();
 
   // Built-in C: write guard & Windows DOS reserved / NTFS ADS guard (always on)
   if (includeBuiltin && /^(read|write|edit)$/.test(toolName)) {
     const target = argValue(input, "path");
     if (target) {
-      if (/^(write|edit)$/.test(toolName) && (C_DRIVE_RE.test(target) || isCDrivePath(target))) {
+      // The tool argument may be relative; pi will resolve it against the
+      // session workdir. Judge that same resolved target, not the server cwd.
+      const resolvedTarget = resolveGuardTarget(target, cwd);
+      if (/^(write|edit)$/.test(toolName) && (C_DRIVE_RE.test(target) || isCDrivePath(resolvedTarget))) {
         return {
           block: true,
           reason: `铁律：禁止写入 C 盘路径（${target}）。请改用 D 盘工作区或群文件空间 room_file_save。`,
@@ -335,6 +374,7 @@ export function getViolations(limit = MAX_VIOLATIONS) {
  * @param {object[]|null} hooks normalised rules; when omitted the file is read
  * @param {{
  *   includeBuiltin?:boolean,
+ *   cwd?:string|(()=>string),         // bot/agent session workdir for relative-path checks
  *   onViolation?:Function,
  *   onPostTool?:Function,
  *   approval?:object,                 // createApproval() 实例（src/approval.js）
@@ -358,6 +398,19 @@ export function createHooksExtension(hooks = null, opts = {}) {
   const approvalContext = opts.approvalContext || {};
   const approvalTimeoutMs = Number(opts.approvalTimeoutMs) > 0 ? Number(opts.approvalTimeoutMs) : 10 * 60 * 1000;
   const pluginManager = opts.pluginManager || null;
+  const cwdOf = () => {
+    try {
+      const value = typeof opts.cwd === "function" ? opts.cwd() : opts.cwd;
+      return typeof value === "string" && value.trim() ? value.trim() : undefined;
+    } catch (err) {
+      // bot.cwd/chief.cwd run assertNotC and throw when the project is bound to
+      // a C: drive. Swallowing that silently would bring back exactly the bug
+      // this guard fixes: checkToolCall would fall back to process.cwd() and
+      // reject relative writes. Keep the fallback, but make it visible.
+      log.warn("cwd() threw; judging relative paths against process.cwd()", err?.message || err);
+      return undefined;
+    }
+  };
   const runPluginHookFn =
     typeof opts.runPluginHook === "function"
       ? opts.runPluginHook
@@ -388,7 +441,7 @@ export function createHooksExtension(hooks = null, opts = {}) {
       // 1) 静态策略：hooks.json + 内置 C 盘写入/命令守卫（最高优先级，插件不可绕过）
       let hit;
       try {
-        hit = checkToolCall(event, rules, { includeBuiltin });
+        hit = checkToolCall(event, rules, { includeBuiltin, cwd: cwdOf() });
       } catch (err) {
         log.warn("hook evaluation failed; allowing call", err?.message || err);
         hit = null;

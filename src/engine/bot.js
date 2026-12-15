@@ -444,6 +444,7 @@ export class BotRunner {
     }
     const foregroundGrants = makeForegroundGrants();
     const hooksExtension = createHooksExtension(this.hooks, {
+      cwd: () => this.cwd,
       onForegroundApproved: foregroundGrants.grant,
       approval: this.approval,
       approvalContext: { roomId: this.roomId, botId: this.botId },
