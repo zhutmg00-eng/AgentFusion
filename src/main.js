@@ -77,7 +77,6 @@ function banner(env, serverInfo) {
   const app = serverInfo.app || {};
   const lines = [
     "",
-    "  AgentFusion — 群聊智能体工作台 (pi 内核)",
     `  服务地址   ${url}`,
     `  端口       ${port}`,
     `  数据目录   ${env.DATA_ROOT}`,

@@ -35,7 +35,7 @@ const bool = (description) => ({ type: "boolean", description });
 
 /* ------------------------------------------------------------------ files */
 
-export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = true } = {}) {
+export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = true, workspaceRoot = null } = {}) {
   if (!fileSpace) return [];
   const tools = [
     {
@@ -97,21 +97,24 @@ export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = tru
       {
         name: "task_file_save",
         label: "保存任务文件",
-        description: "把内容保存到任务文件空间（输入附件与交付物都在这里）。保存后返回 file_id 与文件名；放进回复让用户可预览、下载和验收。",
+        description: "把内容保存到任务文件空间（输入附件与交付物都在这里）。文本用 content；pdf、docx、pptx、xlsx 等二进制成品先用其他工具生成到工作区，再用 source_path 复制进来。保存后返回 file_id 与文件名；放进回复让用户可预览、下载和验收。",
         parameters: obj(
           {
             name: str("文件名或相对路径，例如 report.md 或 reports/2026-11.md"),
-            content: str("文件全文"),
+            content: str("文件全文（文本文件必填；使用 source_path 时可省略）"),
+            source_path: str("可选：从工作区复制一个已有文件（如 report.pdf / slides.pptx），相对工作区路径或工作区内的绝对路径；填写后可省略 content"),
             description: str("一句话描述这个文件是什么"),
             tags: { type: "array", items: { type: "string" }, description: "标签" },
           },
-          ["name", "content"],
+          ["name"],
         ),
         execute: async (_id, params) => {
           try {
             const rec = await fileSpace.save({
               name: params.name,
               content: params.content,
+              sourcePath: params.source_path,
+              sourceRoot: workspaceRoot,
               description: params.description || "",
               tags: params.tags || [],
               actor,

@@ -16,6 +16,7 @@ import { createLogger } from "../log.js";
 const log = createLogger("harness.files");
 const MAX_READ_BYTES = 200_000;
 const MAX_PAGED_READ_BYTES = 2_000_000;
+const MAX_SOURCE_COPY_BYTES = 50 * 1024 * 1024;
 const PAGE_CHARS = 6000;
 
 function toPosix(p) {
@@ -93,14 +94,44 @@ export class FileSpace {
   }
 
   /**
-   * Save (create or overwrite at the same path) a text file.
+   * Save (create or overwrite at the same path) a text file, or copy an
+   * existing file from disk byte-for-byte when `sourcePath` is given (used for
+   * binary deliverables such as pdf / docx / pptx / xlsx). When `sourceRoot`
+   * is provided, `sourcePath` must stay inside it.
    * @returns {Promise<{file_id:string,path:string,name:string,description:string,tags:string[],updated_at:string}>}
    */
-  async save({ name, content, description = "", tags = [], actor = "assistant" } = {}) {
-    if (content === undefined || content === null) throw new Error("content is required");
+  async save({ name, content, sourcePath = null, sourceRoot = null, description = "", tags = [], actor = "assistant" } = {}) {
     const { abs, rel } = this.absPath(name);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, String(content), "utf8");
+    if (sourcePath !== null && sourcePath !== undefined) {
+      const raw = String(sourcePath).trim();
+      if (!raw) throw new Error("source_path 不能为空");
+      const root = sourceRoot ? path.resolve(String(sourceRoot)) : null;
+      const src = root && !path.isAbsolute(raw) ? path.resolve(root, raw) : path.resolve(raw);
+      let real = src;
+      try {
+        real = fs.realpathSync(src);
+      } catch {
+        throw new Error(`找不到源文件：${raw}`);
+      }
+      if (root) {
+        let realRoot = root;
+        try { realRoot = fs.realpathSync(root); } catch { /* keep resolved root */ }
+        const rootWithSep = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
+        if (real !== realRoot && !real.startsWith(rootWithSep)) {
+          throw new Error("source_path 必须位于当前工作区内");
+        }
+      }
+      const stat = fs.statSync(real);
+      if (!stat.isFile()) throw new Error(`不是普通文件：${raw}`);
+      if (stat.size > MAX_SOURCE_COPY_BYTES) {
+        throw new Error(`源文件超过 ${Math.round(MAX_SOURCE_COPY_BYTES / 1024 / 1024)} MB，请先压缩或拆分`);
+      }
+      if (real !== abs) fs.copyFileSync(real, abs);
+    } else {
+      if (content === undefined || content === null) throw new Error("content is required");
+      fs.writeFileSync(abs, String(content), "utf8");
+    }
 
     const existing = this.list().find((f) => f.path === rel);
     const fileId = existing?.file_id || crypto.randomBytes(4).toString("hex");

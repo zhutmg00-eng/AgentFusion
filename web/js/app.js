@@ -8,9 +8,10 @@
 import { api, normalizeModels } from "./api.js";
 import {
   ICONS, escapeHtml, escapeAttr, $, $$, toast, openModal, closeModal, confirmDialog,
-  bindFencedCodeCopy, formatTime, relTime, formatTokens, scrollToBottom, isNearBottom,
+  bindFencedCodeCopy, formatTime, relTime, formatTokens, scrollToBottom, isNearBottom, fileIconHTML,
 } from "./ui.js";
 import { renderMarkdown } from "./markdown.js";
+import { openFilePreview } from "./preview.js";
 import { bindThinkingPanels } from "./thinking.js";
 import { formatModelShort, buildModelSelectOptionsHTML, promptCustomModel, CUSTOM_MODEL_VALUE } from "./models.js";
 import { PROVIDER_PRESETS, PROVIDER_GROUPS, providerKind, editableProviderUrl } from "./provider_presets.js";
@@ -89,6 +90,7 @@ function plainPreview(text) {
     .trim();
   return clean.slice(0, 140);
 }
+
 function projectName(id) { return state.projects.find((p) => p.id === id)?.name || ""; }
 function currentModelId() {
   return state.health?.default_model || state.settings?.model || state.modelMeta.current_model || "";
@@ -421,7 +423,7 @@ function renderWorkbench() {
         ${state.draft.attachments.length ? `<div class="attach-row">${state.draft.attachments.map((f, i) => `<span class="attach-chip"><span>${esc(f.name)}</span><button type="button" data-remove-attachment="${i}" aria-label="移除 ${escAttr(f.name)}">×</button></span>`).join("")}</div>` : ""}
         <div class="composer-foot">
           <input type="file" id="wb-files" accept=".txt,.md,.csv,.json,.yaml,.yml,.log" multiple hidden>
-          <button class="btn sm" id="wb-add-files" type="button" title="最多 3 份，每份不超过 100 KB">${ICONS.paperclip} 添加资料</button>
+          <button class="btn sm" id="wb-add-files" type="button" title="最多 3 份，每份不超过 100 KB">${ICONS.attachment} 添加资料</button>
           <select class="select" id="wb-project" title="任务工作目录">
             <option value="">不绑定项目（默认工作区）</option>
             ${state.projects.map((p) => `<option value="${escAttr(p.id)}"${p.id === projectId ? " selected" : ""}>${esc(p.name)}</option>`).join("")}
@@ -545,6 +547,7 @@ async function refreshCurrentSession() {
     state.session = snapshot;
     if (!snapshot.busy) state.stream = null;
     renderSessionHeader();
+    renderSessionFooter();
     renderTranscript();
     renderApprovalStack();
     renderInspector();
@@ -635,7 +638,9 @@ function renderSessionView() {
       <div class="approval-stack" id="approval-stack"></div>
       <div class="session-composer">
         <div class="composer-inner">
-          <div class="input-row">
+          <div class="input-row${s.busy ? " is-busy" : ""}">
+            <span class="composer-glow" aria-hidden="true"></span>
+            <span class="composer-halo" aria-hidden="true"></span>
             <textarea id="composer-input" rows="1" title="Enter 发送 · Shift+Enter 换行" placeholder="${s.busy ? "主代理正在执行，可先写好下一条消息…" : "补充要求、继续追问或让它接着做…"}">${esc(state.composerText)}</textarea>
             <select class="select" id="composer-effort" title="思考强度（仅本轮）">${effortOptions(state.composerEffort)}</select>
             <button class="btn primary" id="btn-send" type="button" ${s.busy || state.busy.send ? "disabled" : ""}>${state.busy.send ? "发送中…" : "发送"}</button>
@@ -693,6 +698,8 @@ function renderSessionFooter() {
     const hint = $("#composer-hint");
     if (hint) hint.hidden = !text;
   }
+  const row = $(".session-composer .input-row");
+  if (row) row.classList.toggle("is-busy", Boolean(s.busy));
 }
 
 async function sendMessage() {
@@ -808,7 +815,7 @@ function subrunCardHTML(run, fallbackId) {
   const lines = activityLines(run.activity || run.events || []);
   const body = [];
   if (run.task) body.push(`<div class="subrun-task-full">${esc(run.task)}</div>`);
-  if (running && run.liveText) body.push(`<div class="markdown-body live-plain">${esc(run.liveText)}</div>`);
+  if (running && run.liveText) body.push(`<div class="markdown-body live-plain" data-live-text="run:${escAttr(id || "")}">${esc(run.liveText)}</div>`);
   if (!running && run.result) body.push(`<div class="markdown-body subrun-result">${renderMarkdown(run.result)}</div>`);
   if (run.error) body.push(`<div class="error-banner">${esc(run.error)}</div>`);
   if (lines.length) {
@@ -883,11 +890,11 @@ function liveAssistantHTML(stream) {
   for (const tool of stream.tools || []) items.push(toolRowHTML({ tool_call_id: tool.id, name: tool.name, args_preview: tool.args_preview, ok: tool.ok, ms: tool.ms }));
   const subruns = Object.values(stream.subruns || {});
   if (subruns.length) items.push(`<div class="subrun-list">${subruns.map((run) => subrunCardHTML(run)).join("")}</div>`);
-  if (stream.liveText) items.push(`<div class="markdown-body live-plain">${esc(stream.liveText)}</div>`);
+  if (stream.liveText) items.push(`<div class="markdown-body live-plain" data-live-text="main">${esc(stream.liveText)}</div>`);
   if (stream.liveThinking) {
     items.push(`<details class="fold think-panel" data-open-key="live-think:${escAttr(stream.turnId || "t")}"${foldOpen(`live-think:${stream.turnId || "t"}`, false)}>
       <summary class="think-head"><span class="think-pulse"><i></i><i></i></span><span class="think-label">正在思考…</span></summary>
-      <div class="think-inner"><div class="markdown-body live-plain">${esc(stream.liveThinking)}</div></div>
+      <div class="think-inner"><div class="markdown-body live-plain" data-live-text="think">${esc(stream.liveThinking)}</div></div>
     </details>`);
   }
   if (stream.note) items.push(`<div class="typing-row">${esc(stream.note)}</div>`);
@@ -899,29 +906,118 @@ function liveAssistantHTML(stream) {
     <div class="msg-meta"><span>本轮执行中</span></div></div>`;
 }
 
+/* The transcript is two parts: committed messages (rebuilt only when the
+ * message list actually changes) and a live turn that is patched in place.
+ * Token batches only append a fading span to the live text node, so the DOM
+ * churn of streaming stays O(new characters) instead of O(whole transcript). */
+let transcriptMessagesSig = "";
+let transcriptMessageCount = null;
+let liveStructure = "";
+let liveSlots = new Map();
+
+function ensureTranscriptShell(inner) {
+  const existing = $("#transcript-messages", inner);
+  if (existing) return existing;
+  inner.innerHTML = `<div id="transcript-messages"></div><div id="transcript-live"></div>`;
+  transcriptMessagesSig = "";
+  transcriptMessageCount = null;
+  liveStructure = "";
+  liveSlots = new Map();
+  return $("#transcript-messages", inner);
+}
+
+function messagesSignature(s, liveVisible) {
+  const msgKey = (s.messages || []).map((m) =>
+    `${m.seq}:${(m.content || "").length}:${m.meta?.error || ""}:${m.meta?.aborted ? 1 : 0}:${m.meta?.ms || 0}:${(m.meta?.timeline || []).length}`).join(",");
+  const subKey = (s.subruns || []).map((r) => `${r.run_id}:${r.status}:${(r.result || "").length}:${(r.activity || []).length}`).join(",");
+  return `${s.session_id}|${liveVisible ? 1 : 0}|${msgKey}|${subKey}`;
+}
+
+function streamHasContent(stream) {
+  if (!stream) return false;
+  return Boolean(stream.busy || stream.liveText || stream.liveThinking || stream.note
+    || (stream.segments || []).length || (stream.tools || []).length || Object.keys(stream.subruns || {}).length);
+}
+
+function liveStructureKey(stream) {
+  const segs = (stream.segments || []).length;
+  const tools = (stream.tools || []).map((t) => `${t.id}:${t.ok === null ? "r" : t.ok ? "1" : "0"}:${t.ms || ""}`).join(",");
+  const subruns = Object.values(stream.subruns || {}).map((r) =>
+    `${r.run_id}:${r.status}:${(r.activity || []).length}:${(r.result || "").length}:${r.ms || 0}:${r.liveText ? 1 : 0}:${r.usage ? 1 : 0}`).join(",");
+  return [stream.turnId || "", segs, tools, subruns, stream.liveText ? 1 : 0, stream.liveThinking ? 1 : 0, stream.note || ""].join("|");
+}
+
+function liveSlotTexts(stream) {
+  const slots = new Map();
+  if (stream.liveText) slots.set("main", stream.liveText);
+  if (stream.liveThinking) slots.set("think", stream.liveThinking);
+  for (const run of Object.values(stream.subruns || {})) {
+    if (run && run.liveText) slots.set(`run:${run.run_id || ""}`, run.liveText);
+  }
+  return slots;
+}
+
+function renderLiveTurn(stream) {
+  const host = $("#transcript-live");
+  if (!host) return;
+  const active = Boolean(stream && state.session && stream.sessionId === state.session.session_id && streamHasContent(stream));
+  if (!active) {
+    if (liveStructure) { host.innerHTML = ""; liveStructure = ""; liveSlots = new Map(); }
+    return;
+  }
+  const structure = liveStructureKey(stream);
+  if (structure !== liveStructure) {
+    host.innerHTML = liveAssistantHTML(stream);
+    liveStructure = structure;
+    liveSlots = new Map();
+    for (const el of host.querySelectorAll("[data-live-text]")) {
+      liveSlots.set(el.dataset.liveText, { el, len: (el.textContent || "").length });
+    }
+    return;
+  }
+  for (const [slot, text] of liveSlotTexts(stream)) {
+    const entry = liveSlots.get(slot);
+    if (!entry || !entry.el.isConnected || text.length <= entry.len) continue;
+    const span = document.createElement("span");
+    span.className = "tok";
+    span.textContent = text.slice(entry.len);
+    entry.el.appendChild(span);
+    entry.len = text.length;
+  }
+}
+
 function renderTranscript(initial = false) {
   const inner = $("#transcript-inner");
   const wrap = $("#transcript");
   if (!inner || !state.session) return;
   const stick = initial || isNearBottom(wrap, 140);
   const s = state.session;
-  const subrunsById = {};
-  for (const run of s.subruns || []) subrunsById[run.run_id] = run;
-  const parts = [];
-  for (const message of s.messages || []) {
-    if (message.speaker === "assistant" || message.kind === "assistant") parts.push(assistantMessageHTML(message, subrunsById));
-    else if (message.speaker === "user" || message.kind === "user") parts.push(userMessageHTML(message));
+  const stream = state.stream && state.stream.sessionId === s.session_id ? state.stream : null;
+  const liveVisible = streamHasContent(stream);
+  const shell = ensureTranscriptShell(inner);
+  const sig = messagesSignature(s, liveVisible);
+  if (sig !== transcriptMessagesSig) {
+    const subrunsById = {};
+    for (const run of s.subruns || []) subrunsById[run.run_id] = run;
+    const parts = [];
+    for (const message of s.messages || []) {
+      if (message.speaker === "assistant" || message.kind === "assistant") parts.push(assistantMessageHTML(message, subrunsById));
+      else if (message.speaker === "user" || message.kind === "user") parts.push(userMessageHTML(message));
+    }
+    if (!parts.length && !liveVisible) {
+      parts.push(`<div class="empty-note">写下你的要求，主代理会在绑定的项目里开始工作。需要并行处理时它会自动委派子代理。</div>`);
+    }
+    const prevCount = transcriptMessageCount;
+    shell.innerHTML = parts.join("");
+    transcriptMessagesSig = sig;
+    if (prevCount !== null && s.messages && s.messages.length > prevCount) {
+      for (const el of Array.from(shell.children).slice(prevCount)) el.classList.add("is-fresh");
+    }
+    transcriptMessageCount = (s.messages || []).length;
+    bindFencedCodeCopy(inner);
+    bindThinkingPanels(inner);
   }
-  if (state.stream && state.stream.sessionId === s.session_id) {
-    const live = liveAssistantHTML(state.stream);
-    if (live) parts.push(live);
-  }
-  if (!parts.length) {
-    parts.push(`<div class="empty-note">写下你的要求，主代理会在绑定的项目里开始工作。需要并行处理时它会自动委派子代理。</div>`);
-  }
-  inner.innerHTML = parts.join("");
-  bindFencedCodeCopy(inner);
-  bindThinkingPanels(inner);
+  renderLiveTurn(stream);
   if (stick) scrollToBottom(wrap);
 }
 
@@ -941,7 +1037,7 @@ function approvalCardHTML(a) {
   const input = typeof a.input === "string" ? a.input : JSON.stringify(a.input ?? {}, null, 2);
   const preview = input.length > 600 ? `${input.slice(0, 600)}…` : input;
   return `<div class="approval-card" data-approval-id="${escAttr(a.id)}">
-    <div class="ap-title">${ICONS.shieldAlert}<span>需要人工审批：${esc(a.tool || "工具调用")}</span></div>
+    <div class="ap-title">${ICONS.approval}<span>需要人工审批：${esc(a.tool || "工具调用")}</span></div>
     <div class="ap-detail">${esc(a.reason || a.pattern_key || "")}\n${esc(preview)}</div>
     <div class="ap-actions">
       <button class="btn sm primary" type="button" data-approval-act="allow" data-scope="once">允许一次</button>
@@ -997,6 +1093,7 @@ function renderInspector() {
       ${files.length ? files.map((f) => {
         const isInput = (f.tags || []).includes("input");
         return `<div class="file-item" data-file-id="${escAttr(f.file_id)}">
+          ${fileIconHTML(f.name || f.path)}
           <div class="f-main">
             <span class="f-name">${esc(f.name || f.path)}</span>
             <span class="f-desc">${isInput ? "输入资料" : "交付物"}${f.description ? ` · ${esc(f.description)}` : ""}</span>
@@ -1088,22 +1185,7 @@ async function previewSessionFile(fileId) {
   const s = state.session;
   if (!s) return;
   try {
-    const file = await api.sessionFile(s.session_id, fileId);
-    openModal(`
-      <div class="modal modal-lg" role="dialog" aria-modal="true">
-        <div class="modal-head">
-          <div><h2>${esc(file.name || file.path)}</h2><p>file_id=${esc(file.file_id)} · ${formatTokens(file.size)} 字节${file.truncated ? " · 已截断预览" : ""}</p></div>
-          <span class="spacer"></span>
-          <a class="btn sm" href="${api.artifactUrl(s.session_id, file.file_id)}">${ICONS.download} 下载</a>
-          <button class="modal-close" data-close aria-label="关闭">${ICONS.close}</button>
-        </div>
-        <div class="modal-body">
-          ${file.binary ? `<div class="empty-note">二进制文件不提供文本预览，请下载查看。</div>` : `<pre class="file-preview">${esc(file.content || "")}</pre>`}
-        </div>
-        <div class="modal-foot"><button class="btn" data-close type="button">关闭</button></div>
-      </div>`, {
-      onMount(root) { root.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => closeModal())); },
-    });
+    await openFilePreview({ sessionId: s.session_id, fileId });
   } catch (err) { toast(err.message, "error"); }
 }
 

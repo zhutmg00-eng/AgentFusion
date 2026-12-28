@@ -91,8 +91,26 @@ const MIME = {
   ".woff": "font/woff",
   ".woff2": "font/woff2",
   ".ttf": "font/ttf",
+  ".wasm": "application/wasm",
   ".txt": "text/plain; charset=utf-8",
   ".md": "text/markdown; charset=utf-8",
+  ".pdf": "application/pdf",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".flac": "audio/flac",
+  ".aac": "audio/aac",
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".ogv": "video/ogg",
 };
 
 /** CONTRACT_API §E23 — exactly the Python text-extension set. */
@@ -1395,15 +1413,18 @@ function statFile(file) {
   }
 }
 
-function sendFile(res, file, stat, downloadName = null) {
+function sendFile(res, file, stat, downloadName = null, options = {}) {
   const ext = path.extname(file).toLowerCase();
+  const inline = Boolean(options.inline);
   const encodedName = downloadName && encodeURIComponent(downloadName).replace(/['()*]/g, (char) =>
     `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   res.writeHead(200, {
-    "Content-Type": downloadName ? "application/octet-stream" : MIME[ext] || "application/octet-stream",
+    "Content-Type": inline ? MIME[ext] || "application/octet-stream"
+      : downloadName ? "application/octet-stream" : MIME[ext] || "application/octet-stream",
     "Content-Length": stat.size,
-    "Cache-Control": downloadName ? "no-store" : "no-cache",
+    "Cache-Control": downloadName || inline ? "no-store" : "no-cache",
     "X-Content-Type-Options": "nosniff",
+    ...(inline ? { "Content-Disposition": "inline" } : {}),
     ...(encodedName ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodedName}` } : {}),
   });
   const stream = fs.createReadStream(file);
@@ -1547,6 +1568,16 @@ function resolveTaskArtifact(sessionId, relPath) {
   }
 }
 
+/** Look up one task file (by file_id) inside its own session file space. */
+function resolveArtifactRequest(app, sessionId, fileId) {
+  const session = badPathId(sessionId) || badPathId(fileId) ? null : getSessionObject(app, sessionId);
+  if (!session) return null;
+  const entry = session.fileSpace.list().find((file) => file.file_id === fileId);
+  const file = entry && resolveTaskArtifact(sessionId, entry.path);
+  const stat = file && statFile(file);
+  return stat ? { file, stat } : null;
+}
+
 function sessionFilePreview(app, sessionId, fileId) {
   const session = getSessionObject(app, sessionId);
   const entry = session?.fileSpace.list().find((f) => f.file_id === fileId);
@@ -1683,6 +1714,7 @@ const ROUTES = {
   sessionContext: /^\/api\/sessions\/([^/]+)\/context$/,
   sessionFile: /^\/api\/sessions\/([^/]+)\/files\/([^/]+)$/,
   sessionArtifact: /^\/api\/sessions\/([^/]+)\/artifacts\/([^/]+)\/download$/,
+  sessionArtifactRaw: /^\/api\/sessions\/([^/]+)\/artifacts\/([^/]+)\/raw$/,
   threadEvents: /^\/api\/thread\/([^/]+)\/events$/,
   approvalResolve: /^\/api\/approvals\/([^/]+)$/,
   skillProposalReview: /^\/api\/skills\/proposals\/([^/]+)\/review$/,
@@ -1860,13 +1892,21 @@ async function handleApi(app, req, res, url) {
   if (sessionArtifactMatch && method === "GET") {
     const sessionId = safeDecode(sessionArtifactMatch[1]);
     const fileId = safeDecode(sessionArtifactMatch[2]);
-    const session = badPathId(sessionId) || badPathId(fileId) ? null : getSessionObject(app, sessionId);
-    if (!session) return notFound(res, "交付物不存在");
-    const entry = session.fileSpace.list().find((file) => file.file_id === fileId);
-    const file = entry && resolveTaskArtifact(sessionId, entry.path);
-    const stat = file && statFile(file);
-    if (!stat) return notFound(res, "交付物不存在");
-    return sendFile(res, file, stat, path.basename(file));
+    const artifact = resolveArtifactRequest(app, sessionId, fileId);
+    if (!artifact) return notFound(res, "交付物不存在");
+    return sendFile(res, artifact.file, artifact.stat, path.basename(artifact.file));
+  }
+
+  // Raw inline bytes for in-app preview (pdf.js / docx / pptx / images / media).
+  // Same session file space as the download route, but with the real MIME type
+  // and no attachment disposition so the preview modal can fetch or embed it.
+  const sessionArtifactRawMatch = pathname.match(ROUTES.sessionArtifactRaw);
+  if (sessionArtifactRawMatch && method === "GET") {
+    const sessionId = safeDecode(sessionArtifactRawMatch[1]);
+    const fileId = safeDecode(sessionArtifactRawMatch[2]);
+    const artifact = resolveArtifactRequest(app, sessionId, fileId);
+    if (!artifact) return notFound(res, "交付物不存在");
+    return sendFile(res, artifact.file, artifact.stat, null, { inline: true });
   }
 
   /* E01 health */

@@ -11,6 +11,7 @@
  */
 
 import { renderMarkdown } from "./markdown.js";
+import { ICONS } from "./ui.js";
 
 const KNOWN_TAGS = ["think", "thinking", "reasoning"];
 
@@ -115,7 +116,7 @@ export function thinkingPanelHTML(opts = {}) {
         <span class="think-pulse" aria-hidden="true"><i></i><i></i></span>
         <span class="think-label">正在思考…</span>
         <span class="think-timer">${formatThinkSeconds(Date.now() - start)}</span>
-        <span class="think-chevron" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6.5 8 3.5 3.5L13.5 8"/></svg></span>
+        <span class="think-chevron" aria-hidden="true">${ICONS.chevronDown}</span>
       </button>
       <div class="think-body"><div class="think-inner"><div class="think-content markdown-body">${body}</div></div></div>
     </div>`;
@@ -123,9 +124,9 @@ export function thinkingPanelHTML(opts = {}) {
   return `
   <div class="think-panel is-collapsed is-done" data-think-panel${ms != null ? ` data-think-ms="${Math.round(ms)}"` : ""}>
     <button class="think-head" type="button" aria-expanded="false">
-      <span class="think-done-ico" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3.2c.5 3.5 1.9 5 5.4 5.6-3.5.6-4.9 2.1-5.4 5.6-.5-3.5-1.9-5-5.4-5.6 3.5-.6 4.9-2.1 5.4-5.6Z"/></svg></span>
+      <span class="think-done-ico" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.2c.5 3.5 1.9 5 5.4 5.6-3.5.6-4.9 2.1-5.4 5.6-.5-3.5-1.9-5-5.4-5.6 3.5-.6 4.9-2.1 5.4-5.6Z"/></svg></span>
       <span class="think-label">已深度思考${secs ? ` (${secs})` : ""}</span>
-      <span class="think-chevron" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m6.5 8 3.5 3.5L13.5 8"/></svg></span>
+      <span class="think-chevron" aria-hidden="true">${ICONS.chevronDown}</span>
     </button>
     <div class="think-body"><div class="think-inner"><div class="think-content markdown-body">${body}</div></div></div>
   </div>`;

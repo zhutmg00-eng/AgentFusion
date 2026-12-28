@@ -21,6 +21,7 @@
 | `GET /api/sessions/:id/files` | 任务文件列表（输入 `tags: ["input"]` 与交付物） |
 | `GET` / `DELETE /api/sessions/:id/files/:fileId` | 预览或删除任务文件（删除后磁盘文件与记录一起移除） |
 | `GET /api/sessions/:id/artifacts/:fileId/download` | 以下载附件形式返回任务文件原始内容（`Content-Disposition` 含 UTF-8 文件名） |
+| `GET /api/sessions/:id/artifacts/:fileId/raw` | 以内联方式返回任务文件原始字节，按扩展名给出真实 MIME（pdf / docx / pptx / xlsx / 图片 / 音视频等），供应用内预览弹层读取 |
 | `GET /api/approvals`、`GET /api/approval/mode`、`PUT /api/approval/mode`、`POST /api/approvals/:id`、`POST /api/approvals/clear` | 审批待办、模式与裁决；接受 `session_id`（兼容别名 `room_id`）与 `bot_id`（主代理 `main` 或子代理 `run_id`） |
 | `GET` / `POST /api/memory`、`GET /api/memory/search`、`GET /api/memory/audit`、`DELETE /api/memory/:id` | 持久记忆；会话作用域用 `scope=room&session_id=<会话 id>` 读写 |
 | `GET /api/projects` | 已绑定项目及活动项目 ID |

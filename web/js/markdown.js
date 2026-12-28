@@ -29,7 +29,7 @@ function unescapeEntities(s) {
     .replace(/&amp;/g, "&");
 }
 
-const COPY_ICON = `<svg viewBox="0 0 20 20" class="code-copy-ico"><rect x="7" y="7" width="8.4" height="8.4" rx="1.4"/><path d="M5 12.6H4.3A1.3 1.3 0 0 1 3 11.3V4.3A1.3 1.3 0 0 1 4.3 3h7a1.3 1.3 0 0 1 1.3 1.3V5"/></svg>`;
+const COPY_ICON = `<svg viewBox="0 0 20 20" class="code-copy-ico" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="8.4" height="8.4" rx="1.4"/><path d="M5 12.6H4.3A1.3 1.3 0 0 1 3 11.3V4.3A1.3 1.3 0 0 1 4.3 3h7a1.3 1.3 0 0 1 1.3 1.3V5"/></svg>`;
 
 function codeBlockHTML(code, lang) {
   const label = languageLabel(lang);

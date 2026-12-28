@@ -327,10 +327,13 @@ export class HarnessRunner {
     if (this.fileSpace) {
       // Task files live in the session's own file space, not the project tree: read-only
       // presets still let the main harness save its deliverable there. Children cannot.
+      let workspaceRoot = null;
+      try { workspaceRoot = this.cwd; } catch { /* workspace guard rejected the path */ }
       pushTools(taskFileTools({
         fileSpace: this.fileSpace,
         actor: this.runnerKey,
         allowWrite: this.allowTaskFileWrite,
+        workspaceRoot,
       }));
     }
     if (this.skills) {

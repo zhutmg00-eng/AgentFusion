@@ -76,10 +76,9 @@
     border-radius: 14px;
     display: grid;
     place-items: center;
-    background: var(--sp-accent-soft);
     color: var(--sp-text);
   }
-  .mark svg { width: 32px; height: 32px; }
+  .mark img { width: 50px; height: 50px; display: block; border-radius: 12px; }
   h1 {
     font-size: 19px;
     font-weight: 700;
@@ -130,16 +129,6 @@
     0% { transform: translateX(-110%); }
     100% { transform: translateX(270%); }
   }
-  .foot {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 20px;
-    text-align: center;
-    font-size: 11px;
-    color: var(--sp-muted);
-    letter-spacing: 0.015em;
-  }
   .err { color: var(--sp-err); }
   @media (prefers-reduced-motion: reduce) {
     .dots i, .bar i { animation: none; }
@@ -151,13 +140,7 @@
     <div class="box">
       <div class="mark-halo">
         <div class="mark">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M12 4.5 5.4 16.8h13.2L12 4.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" opacity="0.45"/>
-            <circle cx="12" cy="5" r="2.2" fill="currentColor"/>
-            <circle cx="5.8" cy="16.6" r="2" fill="currentColor" opacity="0.82"/>
-            <circle cx="18.2" cy="16.6" r="2" fill="currentColor" opacity="0.82"/>
-            <circle cx="12" cy="12.6" r="2" fill="var(--sp-accent)"/>
-          </svg>
+          <img src="assets/icon.png" alt="">
         </div>
       </div>
       <h1>AgentFusion</h1>
@@ -165,7 +148,6 @@
       <div class="bar"><i></i></div>
     </div>
   </div>
-  <div class="foot">群聊智能体工作台 · pi 内核 · 数据隔离运行</div>
 <script>
   window.__splashStatus = function (text) {
     var el = document.getElementById("status");

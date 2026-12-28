@@ -73,6 +73,7 @@ export const api = {
   sessionFile: (id, fileId) => request(`/api/sessions/${enc(id)}/files/${enc(fileId)}`),
   deleteSessionFile: (id, fileId) => request(`/api/sessions/${enc(id)}/files/${enc(fileId)}`, { method: "DELETE" }),
   artifactUrl: (sessionId, fileId) => `/api/sessions/${enc(sessionId)}/artifacts/${enc(fileId)}/download`,
+  artifactRawUrl: (sessionId, fileId) => `/api/sessions/${enc(sessionId)}/artifacts/${enc(fileId)}/raw`,
 
   /* settings & models */
   settings: () => request("/api/settings"),
