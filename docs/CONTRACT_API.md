@@ -1,6 +1,6 @@
 # AgentHarness HTTP / SSE API Contract
 
-For current AgentFusion startup and HTTP behavior, see [the local API guide](API.md).
+For current AgentFusion 0.4.0 behavior (single harness + native `subagent`, `/api/sessions*`), see [the local API guide](API.md) and [the harness architecture](HARNESS_ARCH.md). This file is the historical Python-port contract; the group-chat routes documented here were removed from the product surface in 0.4.0.
 
 > **Status:** authoritative, reverse-engineered from the Python backend **without running it**.
 > **Purpose:** precise enough to re-implement the server on Node.js so that the existing

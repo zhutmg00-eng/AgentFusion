@@ -6,7 +6,7 @@ import path from "node:path";
 import { localFind, localGrep, expandBraces, compileGlobMatcher } from "../src/engine/local_search.js";
 import { repairToolArguments, enrichToolError, enhanceSessionToolAccuracy } from "../src/engine/tool_accuracy.js";
 import { createEngine } from "../src/engine/runtime.js";
-import { BotRunner } from "../src/engine/bot.js";
+import { HarnessRunner } from "../src/harness/runner.js";
 
 function makeFixtureTree() {
   const dir = fs.mkdtempSync(path.join(TEST_TEMP_DIR, "实习 调研-"));
@@ -154,7 +154,7 @@ test("repairToolArguments normalizes quoted paths, room/memory/skill aliases, cs
   assert.match(bashHint, /powershell/i);
 });
 
-test("real pi BotRunner session with PI_OFFLINE=1 and empty PATH runs grep, find, read-on-dir, read-EOF, and ls-on-file without errors", async () => {
+test("real pi HarnessRunner session with PI_OFFLINE=1 and empty PATH runs grep, find, read-on-dir, read-EOF, and ls-on-file without errors", async () => {
   const fixtureDir = makeFixtureTree();
   const origPath = process.env.PATH;
   const origOffline = process.env.PI_OFFLINE;
@@ -167,10 +167,11 @@ test("real pi BotRunner session with PI_OFFLINE=1 and empty PATH runs grep, find
     defaultModel: "deepseek/deepseek-v4.1-flash",
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ data: [{ id: "deepseek/deepseek-v4.1-flash" }] }) }),
   });
-  const runner = new BotRunner({
-    bot: { id: "coder", model: "deepseek/deepseek-v4.1-flash" },
+  const runner = new HarnessRunner({
+    sessionId: "resilience-1",
+    model: "deepseek/deepseek-v4.1-flash",
     engine,
-    cwd: fixtureDir,
+    project: { name: "fixture", root_path: fixtureDir },
   });
 
   try {
@@ -210,7 +211,7 @@ test("real pi BotRunner session with PI_OFFLINE=1 and empty PATH runs grep, find
   }
 });
 
-test("live BotRunner.run() tool-call loop executes offline grep & find fallbacks end-to-end with ok=true", async () => {
+test("live HarnessRunner.run() tool-call loop executes offline grep & find fallbacks end-to-end with ok=true", async () => {
   const fixtureDir = makeFixtureTree();
   const origPath = process.env.PATH;
   const origOffline = process.env.PI_OFFLINE;
@@ -224,10 +225,12 @@ test("live BotRunner.run() tool-call loop executes offline grep & find fallbacks
     defaultModel: "deepseek/deepseek-v4.1-flash",
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ data: [{ id: "deepseek/deepseek-v4.1-flash" }] }) }),
   });
-  const runner = new BotRunner({
-    bot: { id: "explore", model: "deepseek/deepseek-v4.1-flash" },
+  const runner = new HarnessRunner({
+    sessionId: "resilience-2",
+    model: "deepseek/deepseek-v4.1-flash",
     engine,
-    cwd: fixtureDir,
+    readOnly: true,
+    project: { name: "explore", root_path: fixtureDir },
   });
 
   const sentBodies = [];
@@ -271,7 +274,7 @@ test("live BotRunner.run() tool-call loop executes offline grep & find fallbacks
     assert.match(joined, /brief\.md:2: 第一行：可达科技/);
     assert.match(joined, /sub\/report\.docx/);
     assert.ok(!/not available|could not be downloaded/i.test(joined), "no missing rg/fd errors");
-    assert.ok(res.toolResults.every((r) => r.ok === true), `all tool calls succeeded: ${JSON.stringify(res.toolResults)}`);
+    assert.ok(res.toolCalls.length === 2 && res.toolCalls.every((call) => call.ok === true), `all tool calls succeeded: ${JSON.stringify(res.toolCalls)}`);
   } finally {
     globalThis.fetch = origFetch;
     process.env.PATH = origPath;

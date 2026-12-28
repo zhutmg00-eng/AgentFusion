@@ -10,7 +10,7 @@ import {
   fetchGatewayModels,
   normalizeModel,
 } from "../src/engine/runtime.js";
-import { RoomManager } from "../src/rooms/manager.js";
+import { HarnessRunner } from "../src/harness/runner.js";
 import {
   parseModelInfo,
   formatModelShort,
@@ -144,24 +144,20 @@ test("frontend models.js groups multi-vendor models, formats short labels, and b
   assert.equal(/\p{Extended_Pictographic}/u.test(html), false, "options HTML must contain zero emojis");
 });
 
-test("RoomManager.syncBotModel hot-swaps active room runners across rooms", async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-sync-model-"));
-  try {
-    const rm = new RoomManager({ dataDir: tmpDir });
-    const swaps = [];
-    const fakeRoom = {
-      room_id: "room-1",
-      _runners: new Map([
-        ["coder", { async setModel(id) { swaps.push(["coder", id]); } }],
-        ["reviewer", { async setModel(id) { swaps.push(["reviewer", id]); } }],
-      ]),
-    };
-    rm.rooms.set("room-1", fakeRoom);
+test("HarnessRunner.setModel hot-swaps the live pi session model and degrades cleanly without one", async () => {
+  const models = { m1: { id: "m1" }, "claude-sonnet-4": { id: "claude-sonnet-4" } };
+  const swaps = [];
+  const runner = new HarnessRunner({ sessionId: "model-1", engine: { getModel: (id) => models[id] || null } });
 
-    const updated = await rm.syncBotModel("coder", "claude-sonnet-4");
-    assert.equal(updated, 1);
-    assert.deepEqual(swaps, [["coder", "claude-sonnet-4"]]);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  // No live session yet: records the preference and reports that nothing was swapped.
+  assert.equal(await runner.setModel("claude-sonnet-4"), false);
+  assert.equal(runner.modelId, "claude-sonnet-4");
+  assert.equal(await runner.setModel("unknown-model"), false);
+
+  runner.session = { async setModel(model) { swaps.push(model.id); } };
+  assert.equal(await runner.setModel("claude-sonnet-4"), true);
+  assert.deepEqual(swaps, ["claude-sonnet-4"]);
+  assert.equal(await runner.setModel("unknown-model"), false);
+  assert.deepEqual(swaps, ["claude-sonnet-4"]);
+  runner.dispose();
 });

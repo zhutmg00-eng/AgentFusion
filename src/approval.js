@@ -106,9 +106,11 @@ const BROWSER_READONLY_TOOL_RE = /^(?:browser_snapshot|browser_screenshot|browse
 const COMPUTER_READONLY_TOOL_RE = /^(?:computer_list_windows|computer_screenshot|computer_wait|computer_uia_list|computer_uia_inspect)$/i;
 const COMPUTER_CONTROL_TOOL_RE = /^(?:computer_focus_window|computer_click|computer_drag|computer_type|computer_fill_table|computer_uia_set_value|computer_hotkey|computer_scroll)$/i;
 const NETWORK_TOOL_RE = /^(?:web_fetch|webfetch|fetch|http|http_request|web_search|curl|wget|browser_\w+)$/i;
-const ROOM_READONLY_TOOL_RE = /^(?:room_list_members|room_file_list|room_file_read|skill_list)$/;
+const ROOM_READONLY_TOOL_RE = /^(?:room_list_members|room_file_list|room_file_read|task_file_list|task_file_read|skill_list)$/;
 const ROOM_PRIVILEGED_TOOL_RE = /^(?:room_grant_permission|room_revoke_permission)$/;
 const ROOM_TOOL_RE = /^room_/;
+// 单一 harness 自有工具：任务文件空间 / 记忆 / 原生子代理委派，属于产品主流程（smart 放行）。
+const HARNESS_SELF_TOOL_RE = /^(?:task_file_(?:save|move)|memory|subagent)$/i;
 // 只读 shell 命令白名单：smart 放行，ask 仍要问（ask 把一切「执行」交给人）。
 const SHELL_READONLY_RE = /^(?:ls|dir|pwd|cd|cat|type|head|tail|echo|where|which|whoami|hostname|date|tree|wc|findstr|rg)\b|^git\s+(?:status|diff|log|show|branch|remote|rev-parse)\b|^node\s+(?:--version|-v)\b|^npm\s+--version\b/;
 // 构建 / 测试类命令白名单（Hermes smart 由辅助模型判定，我们只能用白名单 + 危险符过滤）：
@@ -359,6 +361,10 @@ function classify(toolName, input, toolMeta = null) {
   }
   if (NETWORK_TOOL_RE.test(toolName)) return { kind: "network", readOnly: false, passive: false, why: "网络访问" };
   if (DELETE_TOOL_RE.test(toolName)) return { kind: "delete", readOnly: false, passive: false, why: "删除操作" };
+  if (HARNESS_SELF_TOOL_RE.test(toolName)) {
+    // 任务文件落盘 / 记忆 / 委派子代理：只落在会话自己的沙箱里，属于产品主流程。
+    return { kind: "write", readOnly: false, passive: false, smartAllow: true, why: "任务文件 / 记忆 / 子代理委派（会话内）" };
+  }
   if (ROOM_TOOL_RE.test(toolName)) {
     // 群文件落盘/移动等：写的是**本群自己的**文件空间，属于产品主流程（文件管家 per-round 都要做）。
     return { kind: "write", readOnly: false, passive: false, smartAllow: true, why: "群文件 / 群状态变更（房间内）" };

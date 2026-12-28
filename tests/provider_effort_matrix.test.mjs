@@ -1,8 +1,7 @@
 import "./_helpers/env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BotRunner } from "../src/engine/bot.js";
-import { ChiefRunner } from "../src/engine/chief.js";
+import { HarnessRunner } from "../src/harness/runner.js";
 import { createEngine } from "../src/engine/runtime.js";
 import { PROVIDER_ENDPOINTS } from "../src/engine/provider_config.js";
 
@@ -78,8 +77,8 @@ test("OpenAI reasoning model serializes reasoning_effort, enforces strict unsupp
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ data: [{ id: modelId }, { id: "gpt-4o-mini" }] }) }),
   });
   const requests = [];
-  const runner = new BotRunner({ bot: { id: "oa_reason", model: modelId, thinking_level: "off" }, engine, tools: [], readOnly: true });
-  const plain = new BotRunner({ bot: { id: "oa_plain", model: "gpt-4o-mini", thinking_level: "off" }, engine, tools: [], readOnly: true });
+  const runner = new HarnessRunner({ sessionId: "oa_reason", model: modelId, thinkingLevel: "off", engine: engine, readOnly: true });
+  const plain = new HarnessRunner({ sessionId: "oa_plain", model: "gpt-4o-mini", thinkingLevel: "off", engine: engine, readOnly: true });
   try {
     await withMockFetch(async (target, options) => {
       assert.equal(new URL(String(target)).origin, "https://api.openai.com");
@@ -160,7 +159,7 @@ test("OpenRouter and Groq serialize provider-specific reasoning payloads and res
       defaultModel: spec.modelId,
       fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ data: [{ id: spec.modelId, reasoning: true }] }) }),
     });
-    const runner = new BotRunner({ bot: { id: `bot_${spec.provider}`, model: spec.modelId, thinking_level: "off" }, engine, tools: [], readOnly: true });
+    const runner = new HarnessRunner({ sessionId: `bot_${spec.provider}`, model: spec.modelId, thinkingLevel: "off", engine: engine, readOnly: true });
     const captured = [];
     try {
       await withMockFetch(async (target, options) => {
@@ -183,7 +182,7 @@ test("OpenRouter and Groq serialize provider-specific reasoning payloads and res
   }
 });
 
-test("DeepSeek distinguishes official effort-capable models from non-effort models and fails cleanly in Chief/DM", async () => {
+test("DeepSeek distinguishes official effort-capable models from non-effort models and fails cleanly in the main harness", async () => {
   const engine = await createEngine({
     provider: "deepseek",
     apiKey: "test-ds-key",
@@ -194,9 +193,9 @@ test("DeepSeek distinguishes official effort-capable models from non-effort mode
       json: async () => ({ data: [{ id: "deepseek-v4-pro" }, { id: "deepseek-chat" }, { id: "deepseek-reasoner" }] }),
     }),
   });
-  const pro = new BotRunner({ bot: { id: "ds_pro", model: "deepseek-v4-pro", thinking_level: "off" }, engine, tools: [], readOnly: true });
-  const reasoner = new BotRunner({ bot: { id: "ds_reasoner", model: "deepseek-reasoner", thinking_level: "off" }, engine, tools: [], readOnly: true });
-  const chief = new ChiefRunner({ engine, events: { publish: async () => {} } });
+  const pro = new HarnessRunner({ sessionId: "ds_pro", model: "deepseek-v4-pro", thinkingLevel: "off", engine: engine, readOnly: true });
+  const reasoner = new HarnessRunner({ sessionId: "ds_reasoner", model: "deepseek-reasoner", thinkingLevel: "off", engine: engine, readOnly: true });
+  const chief = new HarnessRunner({ sessionId: "chief", engine, events: { publish: async () => {} } });
   const requests = [];
   try {
     await withMockFetch(async (target, options) => {
@@ -231,7 +230,7 @@ test("DeepSeek distinguishes official effort-capable models from non-effort mode
       assert.equal(requests.at(-1).reasoning_effort, undefined);
 
       // Chief on deepseek-chat: explicit "high" returns helpful error; default succeeds cleanly.
-      const chiefErr = await chief.run({ prompt: "Strict chief", thinkingLevel: "high" });
+      const chiefErr = await chief.run({ prompt: "Strict chief", thinkingLevel: "high", strictThinkingLevel: true });
       assert.match(chiefErr.error || "", /当前模型不支持所选思考强度/);
       assert.match(chiefErr.error || "", /默认/);
       const chiefDefault = await chief.run({ prompt: "Default chief" });
@@ -268,7 +267,7 @@ test("fail-closed providers (Gemini, GLM, Z.AI, Qwen, Kimi, Ollama, LM Studio, c
     const model = engine.getModel(spec.modelId);
     assert.equal(model.compat?.supportsReasoningEffort, false, `${spec.provider} keeps supportsReasoningEffort=false`);
 
-    const runner = new BotRunner({ bot: { id: `fc_${spec.provider}`, model: spec.modelId, thinking_level: "off" }, engine, tools: [], readOnly: true });
+    const runner = new HarnessRunner({ sessionId: `fc_${spec.provider}`, model: spec.modelId, thinkingLevel: "off", engine: engine, readOnly: true });
     const bodies = [];
     try {
       await withMockFetch(async (_target, options) => {
@@ -318,7 +317,7 @@ test("OpenCode-Go Responses transport and loopback Anthropic/OpenAI custom gatew
       }),
     }),
   });
-  const ocRunner = new BotRunner({ bot: { id: "oc_bot", model: "o3-mini", thinking_level: "off" }, engine: ocEngine, tools: [], readOnly: true });
+  const ocRunner = new HarnessRunner({ sessionId: "oc_bot", model: "o3-mini", thinkingLevel: "off", engine: ocEngine, readOnly: true });
   const ocBodies = [];
   try {
     await withMockFetch(async (target, options) => {
@@ -351,7 +350,7 @@ test("OpenCode-Go Responses transport and loopback Anthropic/OpenAI custom gatew
   });
   const anthModel = localEngine.getModel("zcode/claude-sonnet-4");
   assert.equal(anthModel.api, "anthropic-messages");
-  const anthRunner = new BotRunner({ bot: { id: "anth_bot", model: "zcode/claude-sonnet-4", thinking_level: "off" }, engine: localEngine, tools: [], readOnly: true });
+  const anthRunner = new HarnessRunner({ sessionId: "anth_bot", model: "zcode/claude-sonnet-4", thinkingLevel: "off", engine: localEngine, readOnly: true });
   const anthBodies = [];
   try {
     await withMockFetch(async (target, options) => {

@@ -1,4 +1,6 @@
-# CONTRACT_ROOM — 群聊房间（Group Room）行为契约
+# CONTRACT_ROOM — 群聊房间（Group Room）行为契约（历史）
+
+> **0.4.0 起已废弃**：群聊 / 房间 / 成员 / 小群形态已被单一 harness + 原生 `subagent` 工具取代，当前架构见 [HARNESS_ARCH.md](HARNESS_ARCH.md) 与 [API.md](API.md)。本文档仅作历史参考。
 
 > **来源**：对 `D:\能力测试\agentharness\agentharness` 的只读逆向（2026-11-06），以 Python 实现为唯一事实来源。
 > **用途**：`fusion` 的 Node.js 重实现必须与本文件一致；与 `docs/FUSION_SPEC.md` §5 冲突时，**以本文件描述的 Python 行为为准**，并在实现处标注差异。

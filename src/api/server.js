@@ -1,32 +1,19 @@
 /**
  * AgentFusion HTTP API — REST + SSE + static hosting, built on node:http only.
  *
- * Authoritative contract: docs/CONTRACT_API.md (reverse-engineered from
- * agentharness/cli/commands/server.py — the Python server the bundled web UI was
- * written against). Where FUSION_SPEC and CONTRACT_API disagree, the contract wins.
+ * 0.4.0 single-harness surface (see docs/HARNESS_ARCH.md and docs/API.md):
+ *   - /api/sessions*   one task = one HarnessSession (main agent + native subagents)
+ *   - /api/presets     task presets that configure that single harness
+ *   - /api/agents      subagent profiles (built-in + user/project markdown files)
+ *   - /api/thread/:id/events, /api/events (SSE), /api/context, /api/stats, /api/health
+ *   - kept infrastructure: settings, models, projects, skills, hooks, approvals,
+ *     memory, mcp, plugins, automation, perf, diagnostics, update, cdrive audit
  *
- *   E01 GET  /api/health              E16 POST /api/hooks/reload
- *   E02 GET  /api/stats               E17 GET  /api/rooms
- *   E03 GET  /api/context             E18 POST /api/rooms
- *   E04 GET  /api/settings            E19 GET  /api/rooms/{id}
- *   E05 PUT  /api/settings            E20 PUT  /api/rooms/{id}
- *   E06 GET  /api/models              E21 GET  /api/rooms/{id}/messages
- *   E07 GET  /api/bots                E22 GET  /api/rooms/{id}/files
- *   E08 GET  /api/bots/{id}           E23 GET  /api/rooms/{id}/files/{file_id}
- *   E09 PUT  /api/bots/{id}           E24 POST /api/rooms/{id}/say
- *   E10 GET  /api/avatars             E25 GET  /api/thread/{thread_id}/events
- *   E11 GET  /api/avatars/{k}/{id}    E26 GET  /api/events          (SSE)
- *   E12 POST /api/avatars/{k}/{id}    E27 GET  /api/tickets
- *   E13 DEL  /api/avatars/{k}/{id}    E28 GET  /api/threads
- *   E14 GET  /api/skills              E29 POST /api/task
- *   E15 GET  /api/hooks
- *   S1 GET /  S2 GET /static/*  S3 GET /favicon.ico   + global OPTIONS 204
+ * Removed in 0.4.0 (now 404): rooms / bots / avatars / dms / workbench tasks /
+ * tickets / task. docs/CONTRACT_API.md is the historical Python-port contract.
  *
- * No third-party dependencies: node:http, node:fs, node:path, node:crypto only.
- *
- * SSE frames are exactly `data: {"topic","sender","payload"}\n\n` with a
- * `: keepalive\n\n` comment every 15 s (CONTRACT_API §9.1). Persisted replay
- * (E25) is where seq/ts/thread_id live.
+ * SSE frames carry JSON payloads; persisted events include `id: <seq>` and live
+ * ephemeral `turn_event` frames omit it. `: keepalive` comments are sent every 15 s.
  */
 import http from "node:http";
 import fs from "node:fs";
@@ -53,9 +40,13 @@ import { createUpdateChecker } from "../update_status.js";
 import { normalizeProviderSettings } from "../engine/provider_config.js";
 import { acceptableModelId, verifyProviderCompletion } from "../engine/provider_verify.js";
 import { checkedApiKey, createProviderVault } from "../provider_credentials.js";
-import { CONTEXT_EVENT_LIMIT, roomContextReport } from "../rooms/context_monitor.js";
-import { DirectChatManager } from "../dm/manager.js";
 import { validateTaskEffort } from "../engine/task_effort.js";
+import { HarnessManager } from "../harness/manager.js";
+import { HarnessSession } from "../harness/session.js";
+import { listPresets, getPreset, DEFAULT_PRESET_KEY } from "../harness/presets.js";
+import { listAgents, agentSummary } from "../harness/agents.js";
+import { resolveSessionFilePath } from "../harness/files.js";
+import { CONTEXT_EVENT_LIMIT, roomContextReport } from "../harness/context_monitor.js";
 
 function readChatEffort(body) {
   try { return validateTaskEffort(body.thinking_level); }
@@ -110,9 +101,6 @@ const TEXT_FILE_EXTS = new Set([
   ".html", ".css", ".yml", ".yaml", ".csv", ".log", ".sh", ".ps1",
   ".toml", ".ini", ".cfg", ".xml", ".svg",
 ]);
-
-const CHIEF_ID = "ChiefRouter";
-const CHIEF_ALIASES = new Set(["chiefrouter", "chief", "router"]);
 
 /* ------------------------------------------------------------------ basics */
 
@@ -369,8 +357,8 @@ function pickFunction(mod, names) {
 
 /**
  * Build the app: store → event bus → engine → skills → hooks → archetypes →
- * rooms → chief. Every module is optional at startup: a failure is recorded in
- * `app.errors` and the HTTP server still boots (static UI + /api/health).
+ * harness → automation/extensions. Every module is optional at startup: a failure
+ * is recorded in `app.errors` and the HTTP server still boots (static UI + /api/health).
  */
 export async function createApp(options = {}) {
   ensureDirs();
@@ -383,13 +371,9 @@ export async function createApp(options = {}) {
     store: null,
     events: null,
     engine: null,
-    rooms: null,
+    harness: null,
     skills: null,
     hooksModule: null,
-    archetypesModule: null,
-    chiefModule: null,
-    runChief: null,
-    defaultBots: [],
     wiring: {},
     errors: {},
     ownsStore: false,
@@ -517,34 +501,6 @@ export async function createApp(options = {}) {
     }
   } else {
     app.wiring.hooks = "injected";
-  }
-
-  /* archetypes (default bot roster) */
-  {
-    const archeMod = options.archetypes || (await tryImportModule("../engine/archetypes.js", "archetypes", app));
-    app.archetypesModule = archeMod;
-    const buildDefaultBots = pickFunction(archeMod, ["buildDefaultBots"]);
-    if (buildDefaultBots) {
-      try {
-        const bots = await buildDefaultBots();
-        if (Array.isArray(bots)) app.defaultBots = bots;
-      } catch (err) {
-        log.warn("buildDefaultBots failed:", errorMessage(err));
-      }
-    } else {
-      const buildBot = pickFunction(archeMod, ["buildBot"]);
-      const ids = Array.isArray(archeMod?.DEFAULT_BOT_IDS) ? archeMod.DEFAULT_BOT_IDS : [];
-      if (buildBot) {
-        for (const id of ids) {
-          try {
-            const bot = await buildBot(id);
-            if (bot && typeof bot === "object") app.defaultBots.push(bot);
-          } catch (err) {
-            log.warn("buildBot failed for", id, errorMessage(err));
-          }
-        }
-      }
-    }
   }
 
   /* Hermes 吸收层：审批 / 技能遥测 / 技能策展 / 持久记忆（整进程单例，见 docs/hermes/） */
@@ -680,54 +636,6 @@ export async function createApp(options = {}) {
     log.warn("plugin manager init degraded:", errorMessage(err));
   }
 
-  /* rooms */
-  app.rooms = options.rooms || null;
-  if (!app.rooms) {
-    const managerMod = await tryImportModule("../rooms/manager.js", "rooms", app);
-    const RoomManager = managerMod?.RoomManager || managerMod?.default?.RoomManager || managerMod?.default;
-    if (typeof RoomManager === "function") {
-      try {
-        app.rooms = new RoomManager({
-          store: app.store,
-          events: app.events,
-          engine: app.engine,
-          hooks: app.hooksModule,
-          skills: app.skills,
-          archetypes: app.archetypesModule,
-          bots: app.defaultBots,
-          approval: app.approval,
-          memory: app.memory,
-          telemetry: app.telemetry,
-          curator: app.curator,
-          automation: app.automation,
-          mcpManager: app.mcp || null,
-          pluginManager: app.plugins || null,
-        });
-        app.wiring.rooms = "ok";
-        if (typeof app.rooms.restore === "function") await app.rooms.restore();
-      } catch (err) {
-        app.rooms = null;
-        app.errors.rooms = errorMessage(err);
-        app.wiring.rooms = `failed: ${errorMessage(err)}`;
-        log.error("room manager init failed:", errorMessage(err));
-      }
-    }
-  } else {
-    app.wiring.rooms = "injected";
-  }
-
-  /* chief runner (single-agent session) */
-  {
-    const chiefMod = options.chief || (await tryImportModule("../engine/chief.js", "chief", app));
-    app.chiefModule = chiefMod;
-    app.runChief = pickFunction(chiefMod, ["runChief"]) || null;
-    app.chiefTools = Array.isArray(chiefMod?.CHIEF_TOOLS) ? chiefMod.CHIEF_TOOLS : [];
-    app.disposeChief = pickFunction(chiefMod, ["disposeChief"]);
-  }
-
-  /* seed the default roster when the database has no bots yet */
-  await seedDefaultBots(app);
-
   /* Performance monitor (live memory % + token processing speed ring buffer) */
   app.perfMonitor = options.perfMonitor || new PerfMonitor();
   if (typeof app.perfMonitor.start === "function" && options.startPerfTimer !== false) {
@@ -736,7 +644,7 @@ export async function createApp(options = {}) {
   if (app.events?.subscribe) {
     app._unsubPerfEvents = app.events.subscribe((evt) => {
       const topic = String(evt?.topic || "");
-      const m = topic.match(/^worker\.([^.]+)\.(turn_started|turn_completed|cache_checked|tool_accuracy)$/);
+      const m = topic.match(/^harness\.([^.]+)\.(turn_started|turn_completed|cache_checked|tool_accuracy)$/);
       if (!m) return;
       const [, botId, kind] = m;
       const p = evt.payload || {};
@@ -765,21 +673,37 @@ export async function createApp(options = {}) {
     });
   }
 
-  /* Direct 1-on-1 Private Chat manager */
-  app.dm = options.dm || new DirectChatManager({
-    store: app.store,
-    events: app.events,
-    engine: app.engine,
-    hooks: app.hooksModule,
-    skills: app.skills,
-    archetypes: app.archetypesModule,
-    approval: app.approval,
-    memory: app.memory,
-    automation: app.automation,
-    perfMonitor: app.perfMonitor,
-    mcpManager: app.mcp || null,
-    pluginManager: app.plugins || null,
-  });
+  /* Single harness manager (replaces rooms / chief / private chat) */
+  app.harness = options.harness || null;
+  if (!app.harness) {
+    try {
+      const harnessDeps = {
+        store: app.store,
+        events: app.events,
+        engine: app.engine,
+        hooks: app.hooksModule,
+        skills: app.skills,
+        approval: app.approval,
+        memory: app.memory,
+        telemetry: app.telemetry,
+        automation: app.automation,
+        mcpManager: app.mcp || null,
+        pluginManager: app.plugins || null,
+      };
+      app.harness = typeof options.harnessFactory === "function"
+        ? options.harnessFactory(harnessDeps)
+        : new HarnessManager(harnessDeps);
+      app.wiring.harness = "ok";
+      if (typeof app.harness.restore === "function") await app.harness.restore();
+    } catch (err) {
+      app.harness = null;
+      app.errors.harness = errorMessage(err);
+      app.wiring.harness = `failed: ${errorMessage(err)}`;
+      log.error("harness manager init failed:", errorMessage(err));
+    }
+  } else {
+    app.wiring.harness = "injected";
+  }
 
   return app;
 }
@@ -840,27 +764,6 @@ function syncProjectWorkspaceRoots(app) {
   }
 }
 
-async function seedDefaultBots(app) {
-  if (!app.store || !app.defaultBots?.length) return;
-  let current = [];
-  try {
-    current = app.store.listBots?.() || [];
-  } catch (err) {
-    log.warn("listBots failed:", errorMessage(err));
-    return;
-  }
-  if (current.length) return;
-  for (const bot of app.defaultBots) {
-    if (!bot?.id) continue;
-    try {
-      app.store.upsertBot({ ...bot, state: bot.state || "idle" });
-    } catch (err) {
-      log.warn("seed bot failed:", bot.id, errorMessage(err));
-    }
-  }
-  log.info(`seeded ${app.defaultBots.length} default bots`);
-}
-
 async function disposeApp(app) {
   try {
     app._unsubPerfEvents?.();
@@ -873,20 +776,9 @@ async function disposeApp(app) {
     log.debug("perfMonitor.dispose failed:", errorMessage(err));
   }
   try {
-    app.dm?.dispose?.();
+    app.harness?.dispose?.();
   } catch (err) {
-    log.debug("dm.dispose failed:", errorMessage(err));
-  }
-  try {
-    app.rooms?.disposeAll?.();
-    app.rooms?.dispose?.();
-  } catch (err) {
-    log.debug("rooms.dispose failed:", errorMessage(err));
-  }
-  try {
-    app.disposeChief?.();
-  } catch (err) {
-    log.debug("disposeChief failed:", errorMessage(err));
+    log.debug("harness.dispose failed:", errorMessage(err));
   }
   try {
     await app.plugins?.dispose?.();
@@ -995,541 +887,6 @@ function modelCapacity(app, modelId) {
     context: toInt(hit?.context_length ?? hit?.contextWindow, 0) || 1_000_000,
     output: toInt(hit?.max_output_tokens ?? hit?.maxTokens, 0) || null,
   };
-}
-
-/* ------------------------------------------------------------------- bots */
-
-function chiefConfig(app) {
-  const stored = readKV(app, "chief_config", {}) || {};
-  const explicitModel = typeof stored?.model === "string" ? stored.model.trim() : "";
-  const base = {
-    id: CHIEF_ID,
-    name: "Chief Router",
-    role: "router",
-    archetype: "router",
-    label: "Chief",
-    badge: "🧭",
-    tagline: "总调度 · 任务拓扑分解",
-    state: "idle",
-    model: currentModel(app),
-    model_override: explicitModel,
-    thinking_level: String(stored?.thinking_level || "off"),
-    temperature: 0,
-    system_prompt: "You are the Chief Router orchestrating autonomous subagents.",
-    allowed_tools: app.chiefTools?.length
-      ? [...app.chiefTools]
-      : ["read", "write", "edit", "bash", "grep", "find", "ls"],
-    read_only: true,
-    can_use_browser: false,
-    can_use_computer: false,
-    max_subtasks: 8,
-    max_parallel: 2,
-  };
-  const merged = { ...base, ...(stored && typeof stored === "object" ? stored : {}) };
-  merged.id = CHIEF_ID;
-  merged.role = "router";
-  merged.archetype = "router";
-  merged.model_override = explicitModel;
-  merged.model = explicitModel || currentModel(app);
-  merged.thinking_level = String(merged.thinking_level || "off");
-  merged.can_use_browser = Boolean(merged.can_use_browser);
-  merged.can_use_computer = Boolean(merged.can_use_computer);
-  merged.tools = merged.allowed_tools;
-  return merged;
-}
-
-/** Normalise a stored bot record into the polymorphic contract shape. */
-function botConfigView(app, bot) {
-  const record = bot && typeof bot === "object" ? bot : {};
-  const id = String(record.id || record.bot_id || "");
-  const readOnly = Boolean(record.read_only ?? record.readOnly ?? false);
-  const tools = Array.isArray(record.allowed_tools)
-    ? record.allowed_tools
-    : Array.isArray(record.tools)
-      ? record.tools
-      : [];
-  const name = String(record.name || id);
-  const rawModel = typeof record.model === "string" ? record.model.trim() : "";
-  const globalDefault = currentModel(app);
-  const overridesMap = readStoredSettings(app).archetype_model_overrides || {};
-  const trackedOverride = typeof overridesMap[id] === "string" ? overridesMap[id].trim() : "";
-  const explicitModel = trackedOverride
-    || (rawModel && rawModel !== globalDefault && rawModel !== DEFAULT_MODEL ? rawModel : "");
-  return {
-    ...record,
-    id,
-    name,
-    role: String(record.role || "worker"),
-    archetype: String(record.archetype || id),
-    label: String(record.label || name || id),
-    badge: String(record.badge || record.emoji || "🤖"),
-    tagline: String(record.tagline || ""),
-    state: String(record.state || "idle"),
-    model_override: explicitModel,
-    model: explicitModel || globalDefault,
-    thinking_level: String(record.thinking_level || "off"),
-    temperature: toFloat(record.temperature, 0),
-    system_prompt: String(record.system_prompt || record.systemPrompt || ""),
-    allowed_tools: tools,
-    tools,
-    read_only: readOnly,
-    can_use_browser: Boolean(record.can_use_browser),
-    can_use_computer: Boolean(record.can_use_computer),
-    // Hermes 式工具面（src/toolsets.js）：null 表示该 bot 仍走 allowed_tools 白名单。
-    toolsets: Array.isArray(record.toolsets) ? record.toolsets : null,
-    toolset_role: record.toolset_role ? String(record.toolset_role) : null,
-    disabled_toolsets: Array.isArray(record.disabled_toolsets) ? record.disabled_toolsets : [],
-    max_iterations: toInt(record.max_iterations, readOnly ? 15 : 30),
-    timeout_seconds: toFloat(record.timeout_seconds, 120),
-  };
-}
-
-function storedBotRows(app) {
-  try {
-    const rows = app.store?.listBots?.() || [];
-    return Array.isArray(rows) ? rows.filter(Boolean) : [];
-  } catch (err) {
-    log.warn("listBots failed:", errorMessage(err));
-    return [];
-  }
-}
-
-function botRoster(app) {
-  const bots = [chiefConfig(app)];
-  const rows = storedBotRows(app);
-  const source = rows.length ? rows : app.defaultBots || [];
-  const seen = new Set([CHIEF_ID.toLowerCase()]);
-  for (const row of source) {
-    const view = botConfigView(app, row);
-    if (!view.id || seen.has(view.id.toLowerCase())) continue;
-    if (CHIEF_ALIASES.has(view.id.toLowerCase())) continue;
-    seen.add(view.id.toLowerCase());
-    bots.push(view);
-  }
-  return bots;
-}
-
-function knownWorkerIds(app) {
-  const ids = new Set();
-  for (const row of storedBotRows(app)) ids.add(String(row.id || "").toLowerCase());
-  for (const row of app.defaultBots || []) ids.add(String(row.id || "").toLowerCase());
-  return ids;
-}
-
-/** Strict roster lookup — FUSION_SPEC's archetypeOf() falls back to `general`,
- *  so it must not be used to decide whether a member id exists. */
-function isKnownWorker(app, botId) {
-  const key = String(botId || "").trim().toLowerCase();
-  if (!key) return false;
-  if (CHIEF_ALIASES.has(key)) return true;
-  return knownWorkerIds(app).has(key);
-}
-
-function findBot(app, botId) {
-  const raw = String(botId || "").trim();
-  if (!raw) return null;
-  if (CHIEF_ALIASES.has(raw.toLowerCase())) return chiefConfig(app);
-  const exact = storedBotRows(app).find((row) => String(row.id) === raw);
-  if (exact) return botConfigView(app, exact);
-  const lower = raw.toLowerCase();
-  const ci = storedBotRows(app).find((row) => String(row.id).toLowerCase() === lower);
-  if (ci) return botConfigView(app, ci);
-  const fromDefaults = (app.defaultBots || []).find((row) => String(row.id).toLowerCase() === lower);
-  if (fromDefaults) return botConfigView(app, fromDefaults);
-  // documented alias: general → general-purpose
-  if (lower === "general") {
-    const general = (app.defaultBots || []).find((row) => String(row.id).toLowerCase() === "general-purpose");
-    if (general) return botConfigView(app, general);
-  }
-  return null;
-}
-
-function updateChiefConfig(app, patch) {
-  const current = chiefConfig(app);
-  const stored = readKV(app, "chief_config", {}) || {};
-  const next = { ...current, ...stored };
-  if (typeof patch.name === "string") next.name = patch.name.trim() || next.name;
-  if (typeof patch.badge === "string") next.badge = patch.badge.trim().slice(0, 8) || next.badge;
-  if (typeof patch.tagline === "string") next.tagline = patch.tagline.trim().slice(0, 80);
-  if (patch.model !== undefined) {
-    next.model = typeof patch.model === "string" ? patch.model.trim() : "";
-  }
-  if (typeof patch.thinking_level === "string" && ["off", "low", "medium", "high"].includes(patch.thinking_level)) {
-    next.thinking_level = patch.thinking_level;
-  }
-  if (patch.temperature !== undefined) next.temperature = clamp(toFloat(patch.temperature, 0), 0, 2);
-  if (typeof patch.system_prompt === "string") next.system_prompt = patch.system_prompt.trim();
-  if (patch.max_subtasks !== undefined) next.max_subtasks = Math.max(1, toInt(patch.max_subtasks, next.max_subtasks));
-  if (patch.max_parallel !== undefined) next.max_parallel = Math.max(1, toInt(patch.max_parallel, next.max_parallel));
-  if (patch.can_use_browser !== undefined) next.can_use_browser = Boolean(patch.can_use_browser);
-  if (patch.can_use_computer !== undefined) next.can_use_computer = Boolean(patch.can_use_computer);
-  if (Array.isArray(patch.allowed_tools)) next.allowed_tools = patch.allowed_tools.map(String);
-  next.tools = next.allowed_tools;
-  next.id = CHIEF_ID;
-  next.role = "router";
-  next.archetype = "router";
-  writeKV(app, "chief_config", next);
-  return chiefConfig(app);
-}
-
-function updateStoredBot(app, botId, patch) {
-  const row = storedBotRows(app).find((b) => String(b.id) === String(botId));
-  if (!row) return null;
-  const next = { ...row, id: String(botId) };
-  if (typeof patch.name === "string") next.name = patch.name.trim() || next.name;
-  if (typeof patch.badge === "string") next.badge = patch.badge.trim().slice(0, 8);
-  if (typeof patch.tagline === "string") next.tagline = patch.tagline.trim().slice(0, 80);
-  if (patch.model !== undefined) {
-    const clean = typeof patch.model === "string" ? patch.model.trim() : "";
-    next.model = clean;
-    const storedSettings = readStoredSettings(app);
-    const overrides = { ...(storedSettings.archetype_model_overrides || {}) };
-    if (clean) overrides[String(botId)] = clean;
-    else delete overrides[String(botId)];
-    writeKV(app, "settings", { ...storedSettings, archetype_model_overrides: overrides });
-  }
-  if (typeof patch.thinking_level === "string" && ["off", "low", "medium", "high"].includes(patch.thinking_level)) {
-    next.thinking_level = patch.thinking_level;
-  }
-  if (patch.temperature !== undefined) next.temperature = clamp(toFloat(patch.temperature, 0), 0, 2);
-  if (typeof patch.system_prompt === "string") next.system_prompt = patch.system_prompt.trim();
-  if (patch.max_iterations !== undefined) next.max_iterations = Math.max(1, toInt(patch.max_iterations, 30));
-  if (patch.timeout_seconds !== undefined) next.timeout_seconds = Math.max(1, toFloat(patch.timeout_seconds, 120));
-  if (Array.isArray(patch.allowed_tools)) {
-    const existing = Array.isArray(row.allowed_tools) ? row.allowed_tools : row.tools || [];
-    // narrowing only, mirroring the Python mandate semantics
-    const narrowed = patch.allowed_tools.map(String).filter((tool) => existing.includes(tool));
-    next.allowed_tools = narrowed;
-    next.tools = narrowed;
-    // 显式改白名单意味着「回到手写工具列表」：清掉工具面字段，否则 bot.js 会忽略上面这份列表。
-    next.toolsets = null;
-    next.toolset_role = null;
-  }
-  if (Array.isArray(patch.toolsets)) next.toolsets = patch.toolsets.map(String).filter(Boolean);
-  if (Array.isArray(patch.disabled_toolsets)) next.disabled_toolsets = patch.disabled_toolsets.map(String).filter(Boolean);
-  if (typeof patch.toolset_role === "string" && patch.toolset_role.trim()) next.toolset_role = patch.toolset_role.trim();
-  if (typeof patch.label === "string" && patch.label.trim()) next.label = patch.label.trim();
-  if (patch.can_use_browser !== undefined) next.can_use_browser = Boolean(patch.can_use_browser);
-  if (patch.can_use_computer !== undefined) next.can_use_computer = Boolean(patch.can_use_computer);
-  try {
-    app.store?.upsertBot?.(next);
-  } catch (err) {
-    const e = new Error(`failed to persist bot: ${errorMessage(err)}`);
-    e.status = 500;
-    throw e;
-  }
-  return botConfigView(app, next);
-}
-
-/* ------------------------------------------------------------------- rooms */
-
-function storeRoomRow(app, roomId) {
-  try {
-    return app.store?.getRoom?.(roomId) || null;
-  } catch (err) {
-    log.warn("getRoom failed:", roomId, errorMessage(err));
-    return null;
-  }
-}
-
-function storeRoomMembers(app, roomId) {
-  try {
-    const rows = app.store?.listRoomMembers?.(roomId) || [];
-    return Array.isArray(rows) ? rows : [];
-  } catch {
-    return [];
-  }
-}
-
-function storeRoomFiles(app, roomId) {
-  try {
-    const rows = app.store?.listRoomFiles?.(roomId) || [];
-    return Array.isArray(rows) ? rows : [];
-  } catch {
-    return [];
-  }
-}
-
-function getRoomObject(app, roomId) {
-  const rooms = app.rooms;
-  if (rooms && typeof rooms.get === "function") {
-    try {
-      return rooms.get(roomId) || null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-function roomFallbackSnapshot(app, roomId) {
-  const row = storeRoomRow(app, roomId);
-  if (!row) return null;
-  const members = storeRoomMembers(app, roomId);
-  const permissions = {};
-  const memberIds = [];
-  for (const member of members) {
-    const id = member.bot_id || member.botId;
-    if (!id) continue;
-    memberIds.push(String(id));
-    const raw = member.permissions ?? member.permissions_json ?? member.permissionsJson ?? {};
-    permissions[String(id)] = typeof raw === "string" ? safeJsonParse(raw, {}) : raw;
-  }
-  return {
-    room_id: row.room_id || roomId,
-    title: row.title || "",
-    members: memberIds,
-    owner_id: row.owner_id ?? null,
-    parent_room_id: row.parent_room_id ?? null,
-    topic: row.topic || "",
-    context_policy: row.context_policy || "shared",
-    orchestrator_mode: row.owner_id === "boss" ? "dispatch" : "legacy",
-    status: row.status || "active",
-    relays: 0,
-    message_count: 0,
-    file_count: storeRoomFiles(app, roomId).length,
-    updated_at: row.updated_at || row.created_at || isoNow(),
-    member_permissions: permissions,
-  };
-}
-
-/** Room → the 14-key contract object (extra keys are tolerated by the UI). */
-function roomSnapshot(app, roomId) {
-  const room = getRoomObject(app, roomId);
-  if (room) {
-    let snap = null;
-    try {
-      if (typeof room.snapshot === "function") snap = room.snapshot();
-      else if (typeof room.toDict === "function") snap = room.toDict();
-      else if (typeof room.toJSON === "function") snap = room.toJSON();
-    } catch (err) {
-      log.warn("room.snapshot failed:", roomId, errorMessage(err));
-    }
-    if (!snap || typeof snap !== "object") {
-      const fallback = roomFallbackSnapshot(app, roomId) || {};
-      snap = {
-        ...fallback,
-        room_id: roomId,
-        title: room.title ?? fallback.title ?? "",
-        members: Array.isArray(room.members) ? [...room.members] : fallback.members || [],
-        owner_id: room.owner_id ?? fallback.owner_id ?? null,
-        topic: room.topic ?? fallback.topic ?? "",
-        context_policy: room.context_policy ?? fallback.context_policy ?? "shared",
-        status: room.status ?? fallback.status ?? "active",
-        member_permissions: (() => {
-          const out = {};
-          for (const [id, perm] of Object.entries(room.member_permissions || {})) {
-            out[id] = typeof perm?.toDict === "function" ? perm.toDict() : perm;
-          }
-          return Object.keys(out).length ? out : fallback.member_permissions || {};
-        })(),
-      };
-    }
-    const merged = { ...snap, room_id: snap.room_id || roomId };
-    if (Array.isArray(merged.members)) merged.members = merged.members.map(String);
-    const permissions = merged.member_permissions || {};
-    for (const [id, perm] of Object.entries(permissions)) {
-      if (perm && typeof perm.toDict === "function") permissions[id] = perm.toDict();
-    }
-    merged.member_permissions = permissions;
-    if (merged.title === undefined) merged.title = "";
-    if (merged.topic === undefined) merged.topic = "";
-    if (merged.status === undefined) merged.status = "active";
-    if (merged.parent_room_id === undefined) merged.parent_room_id = null;
-    if (merged.orchestrator_mode === undefined) {
-      merged.orchestrator_mode = merged.owner_id === "boss" ? "dispatch" : "legacy";
-    }
-    if (merged.relays === undefined) merged.relays = 0;
-    if (merged.message_count === undefined) merged.message_count = 0;
-    if (merged.file_count === undefined) merged.file_count = storeRoomFiles(app, roomId).length;
-    if (!merged.updated_at) merged.updated_at = isoNow();
-    return merged;
-  }
-  return roomFallbackSnapshot(app, roomId);
-}
-
-function allRooms(app) {
-  if (app.rooms) {
-    try {
-      if (typeof app.rooms.snapshotAll === "function") {
-        const list = app.rooms.snapshotAll();
-        if (Array.isArray(list)) return list.filter(Boolean).map((room) => ({
-          ...room,
-          room_id: room.room_id || room.id,
-        }));
-      }
-      if (typeof app.rooms.list === "function") {
-        const rooms = app.rooms.list() || [];
-        const out = [];
-        for (const room of rooms) {
-          const id = typeof room === "string" ? room : room?.room_id || room?.id;
-          if (!id) continue;
-          const snap = roomSnapshot(app, id);
-          if (snap) out.push(snap);
-        }
-        return out;
-      }
-    } catch (err) {
-      log.warn("room listing failed:", errorMessage(err));
-    }
-  }
-  let rows = [];
-  try {
-    rows = app.store?.listRooms?.() || [];
-  } catch (err) {
-    log.warn("listRooms failed:", errorMessage(err));
-    return [];
-  }
-  if (!Array.isArray(rows)) return [];
-  return rows.map((row) => roomFallbackSnapshot(app, row.room_id || row.roomId || row.id)).filter(Boolean);
-}
-
-function roomExists(app, roomId) {
-  if (getRoomObject(app, roomId)) return true;
-  return Boolean(storeRoomRow(app, roomId));
-}
-
-/* --------------------------------------------------- room messages / files */
-
-function normalizeMessage(row) {
-  if (!row || typeof row !== "object") return row;
-  return {
-    seq: toInt(row.seq, 0),
-    speaker: String(row.speaker ?? ""),
-    content: String(row.content ?? ""),
-    kind: String(row.kind || "message"),
-    ts: row.ts ?? null,
-  };
-}
-
-function listRoomMessages(app, roomId, { afterSeq = 0, limit = 500 } = {}) {
-  if (limit === 0) return [];
-  const store = app.store;
-  if (limit >= 0 && typeof store?.listRoomMessagePage === "function") {
-    try {
-      return store.listRoomMessagePage(roomId, { afterSeq, limit }).map(normalizeMessage);
-    } catch (err) {
-      log.warn("listRoomMessagePage failed:", roomId, errorMessage(err));
-      return [];
-    }
-  }
-  // Legacy store adapters are still supported.
-  const fn = store?.listRoomMessages;
-  if (typeof fn !== "function") return [];
-  let rows = null;
-  try {
-    rows = fn.call(app.store, roomId, 0);
-  } catch {
-    try {
-      rows = fn.call(app.store, roomId, { after_seq: afterSeq, limit });
-    } catch (err) {
-      log.warn("listRoomMessages failed:", roomId, errorMessage(err));
-      return [];
-    }
-  }
-  if (!Array.isArray(rows)) rows = Array.isArray(rows?.messages) ? rows.messages : [];
-  let mapped = rows.map(normalizeMessage);
-  if (afterSeq > 0) mapped = mapped.filter((m) => toInt(m.seq, 0) > afterSeq);
-  if (limit >= 0) mapped = mapped.slice(0, limit);
-  return mapped;
-}
-
-function roomFileEntries(app, roomId) {
-  const rows = storeRoomFiles(app, roomId);
-  return rows.map((row) => ({
-    file_id: String(row.file_id || ""),
-    path: String(row.path || ""),
-    description: String(row.description || ""),
-    tags: Array.isArray(row.tags) ? row.tags : safeJsonParse(row.tags_json, []),
-    updated_at: row.updated_at ?? null,
-  }));
-}
-
-function roomFileRoot(roomId) {
-  return path.resolve(DIRS.rooms, String(roomId), "files");
-}
-
-/** Resolve a stored relative-posix path inside the room file space (E23). */
-function resolveRoomFilePath(roomId, relPath) {
-  const root = assertNotC(roomFileRoot(roomId), "room files root");
-  const raw = String(relPath ?? "");
-  if (!raw) return null;
-  if (path.isAbsolute(raw)) {
-    const abs = path.resolve(raw);
-    const insideRoot = abs === root || abs.startsWith(root + path.sep);
-    const insideWorkspace = abs.startsWith(path.resolve(DIRS.workspace) + path.sep);
-    return insideRoot || insideWorkspace ? abs : null;
-  }
-  const parts = raw.split(/[\\/]+/).filter(Boolean);
-  if (!parts.length || parts.some((part) => part === "..")) return null;
-  const abs = path.resolve(root, ...parts);
-  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
-  return abs;
-}
-
-/** E23 file preview. Returns {status, body} for the route. */
-function filePreview(app, roomId, fileId) {
-  const entry = roomFileEntries(app, roomId).find((f) => f.file_id === fileId);
-  if (!entry) return { status: 404, body: { error: "file not found" } };
-  const abs = getRoomObject(app, roomId)?.settings?.workbench
-    ? resolveTaskArtifact(roomId, entry.path)
-    : resolveRoomFilePath(roomId, entry.path);
-  if (!abs) return { status: 404, body: { error: "file is outside the workspace or missing" } };
-  let stat;
-  try {
-    stat = fs.statSync(abs);
-  } catch {
-    return { status: 404, body: { error: "file is outside the workspace or missing" } };
-  }
-  if (!stat.isFile()) return { status: 404, body: { error: "file is outside the workspace or missing" } };
-  const ext = path.extname(abs).toLowerCase();
-  const isBinary = !TEXT_FILE_EXTS.has(ext);
-  let content = "";
-  let truncated = false;
-  if (!isBinary) {
-    try {
-      const fd = fs.openSync(abs, "r");
-      try {
-        const length = Math.min(stat.size, MAX_FILE_PREVIEW_BYTES);
-        const buf = Buffer.alloc(length);
-        if (length > 0) fs.readSync(fd, buf, 0, length, 0);
-        content = buf.toString("utf8");
-        truncated = stat.size > MAX_FILE_PREVIEW_BYTES;
-      } finally {
-        fs.closeSync(fd);
-      }
-    } catch (err) {
-      return { status: 500, body: { error: `read failed: ${errorMessage(err)}` } };
-    }
-  }
-  return {
-    status: 200,
-    body: {
-      room_id: roomId,
-      file_id: entry.file_id,
-      path: entry.path,
-      description: entry.description,
-      tags: entry.tags,
-      updated_at: entry.updated_at,
-      size: stat.size,
-      binary: isBinary,
-      truncated,
-      content,
-    },
-  };
-}
-
-function resolveTaskArtifact(roomId, relPath) {
-  try {
-    const abs = resolveRoomFilePath(roomId, relPath);
-    if (!abs) return null;
-    const root = path.join(fs.realpathSync(DIRS.rooms), roomId, "files");
-    const real = fs.realpathSync(abs);
-    const relative = path.relative(root, real);
-    return relative && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== ".." ? real : null;
-  } catch {
-    return null;
-  }
 }
 
 /* ------------------------------------------------------------------ settings */
@@ -1845,158 +1202,6 @@ function hooksView(app) {
   };
 }
 
-/* ---------------------------------------------------------------- avatars */
-
-const AVATAR_KINDS = new Set(["bot", "room", "user"]);
-const AVATAR_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
-const AVATAR_MAX_BYTES = 3 * 1024 * 1024;
-const AVATAR_EXTS = ["jpg", "png", "webp", "gif"];
-
-function sniffImage(buf) {
-  if (!buf || buf.length < 4) return null;
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: "jpg", mime: "image/jpeg" };
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { ext: "png", mime: "image/png" };
-  if (buf.subarray(0, 4).toString("latin1") === "GIF8") return { ext: "gif", mime: "image/gif" };
-  if (
-    buf.length >= 12 &&
-    buf.subarray(0, 4).toString("latin1") === "RIFF" &&
-    buf.subarray(8, 12).toString("latin1") === "WEBP"
-  ) {
-    return { ext: "webp", mime: "image/webp" };
-  }
-  return null;
-}
-
-function avatarExtMime(ext) {
-  switch (String(ext || "").toLowerCase()) {
-    case "jpg":
-    case "jpeg":
-      return "image/jpeg";
-    case "png":
-      return "image/png";
-    case "gif":
-      return "image/gif";
-    case "webp":
-      return "image/webp";
-    default:
-      return "application/octet-stream";
-  }
-}
-
-function avatarDir() {
-  const dir = assertNotC(DIRS.avatars, "avatar dir");
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
-
-/** E10 — {"<kind>:<id>": {url, version, mime}}. */
-function listAvatars() {
-  const dir = avatarDir();
-  const out = {};
-  let entries = [];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const ext = path.extname(entry.name).toLowerCase().replace(/^\./, "");
-    const stem = entry.name.slice(0, entry.name.length - (ext.length ? ext.length + 1 : 0));
-    const sep = stem.indexOf("-");
-    if (sep < 0) continue;
-    const kind = stem.slice(0, sep);
-    const id = stem.slice(sep + 1);
-    if (!AVATAR_KINDS.has(kind) || !AVATAR_ID_RE.test(id)) continue;
-    let stat;
-    try {
-      stat = fs.statSync(path.join(dir, entry.name));
-    } catch {
-      continue;
-    }
-    const version = Math.floor(stat.mtimeMs);
-    out[`${kind}:${id}`] = {
-      url: `/api/avatars/${kind}/${id}?v=${version}`,
-      version,
-      mime: avatarExtMime(ext),
-    };
-  }
-  return out;
-}
-
-function findAvatarFile(kind, id) {
-  if (!AVATAR_KINDS.has(kind) || !AVATAR_ID_RE.test(id)) return null;
-  const dir = avatarDir();
-  for (const ext of AVATAR_EXTS) {
-    const candidate = path.join(dir, `${kind}-${id}.${ext}`);
-    try {
-      if (fs.statSync(candidate).isFile()) return { file: candidate, mime: avatarExtMime(ext) };
-    } catch {
-      /* keep looking */
-    }
-  }
-  return null;
-}
-
-function saveAvatar(kind, id, dataB64) {
-  const bad = (message) => {
-    const err = new Error(message);
-    err.status = 400;
-    return err;
-  };
-  if (!AVATAR_KINDS.has(kind)) throw bad("unknown avatar kind");
-  if (!AVATAR_ID_RE.test(id)) throw bad("invalid avatar id");
-  if (typeof dataB64 !== "string" || !dataB64.trim()) throw bad("image data is required");
-  const payload = dataB64.includes(",") ? dataB64.slice(dataB64.indexOf(",") + 1) : dataB64;
-  let raw;
-  try {
-    raw = Buffer.from(payload, "base64");
-  } catch {
-    throw bad("image data is not valid base64");
-  }
-  if (!raw || !raw.length) throw bad("image data is not valid base64");
-  if (raw.length > AVATAR_MAX_BYTES) throw bad("image is too large (max 3 MiB)");
-  const sniffed = sniffImage(raw);
-  if (!sniffed) throw bad("unsupported image format (jpeg/png/webp/gif only)");
-  const dir = avatarDir();
-  for (const ext of [...AVATAR_EXTS, "jpeg"]) {
-    try {
-      fs.unlinkSync(path.join(dir, `${kind}-${id}.${ext}`));
-    } catch {
-      /* not present */
-    }
-  }
-  const target = path.join(dir, `${kind}-${id}.${sniffed.ext}`);
-  const temp = `${target}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(temp, raw);
-  fs.renameSync(temp, target);
-  const stat = fs.statSync(target);
-  const version = Math.floor(stat.mtimeMs);
-  return {
-    kind,
-    id,
-    url: `/api/avatars/${kind}/${id}?v=${version}`,
-    version,
-    mime: sniffed.mime,
-    updated_at: isoNow(),
-  };
-}
-
-function deleteAvatar(kind, id) {
-  if (!AVATAR_KINDS.has(kind) || !AVATAR_ID_RE.test(id)) return false;
-  const dir = avatarDir();
-  let removed = false;
-  for (const ext of [...AVATAR_EXTS, "jpeg"]) {
-    try {
-      fs.unlinkSync(path.join(dir, `${kind}-${id}.${ext}`));
-      removed = true;
-    } catch {
-      /* not present */
-    }
-  }
-  return removed;
-}
-
 /* --------------------------------------------------------- events / stats */
 
 function normalizeEvent(row) {
@@ -2090,13 +1295,15 @@ function contextPayload(app, threadId = null) {
   const maxContext = capacity.context || 1_000_000;
   const compactThreshold = Math.round(maxContext * COMPACT_THRESHOLD_RATIO);
 
+  const sessionId = threadId
+    ? (String(threadId).startsWith("session:") ? String(threadId).slice(8) : (getSessionObject(app, threadId) ? String(threadId) : null))
+    : null;
   let messages = [];
-  if (threadId && String(threadId).startsWith("room:")) {
-    messages = listRoomMessages(app, String(threadId).slice(5), { limit: 1000 });
+  if (sessionId) {
+    messages = getSessionObject(app, sessionId)?.messages || [];
   } else if (!threadId) {
-    for (const room of allRooms(app)) {
-      if (!room?.room_id) continue;
-      messages = messages.concat(listRoomMessages(app, room.room_id, { limit: 300 }));
+    for (const session of app.harness?.list?.() || []) {
+      messages = messages.concat(session.messages.slice(-300));
       if (messages.length > 1500) break;
     }
   }
@@ -2106,7 +1313,7 @@ function contextPayload(app, threadId = null) {
     usage.cache_read + usage.prompt > 0
       ? Number((usage.cache_read / (usage.prompt + usage.cache_read)).toFixed(4))
       : 0;
-  const bots = (usage.rows || [])
+  const workers = (usage.rows || [])
     .map((row) => ({
       bot_id: String(row.bot_id || row.botId || ""),
       tokens: toInt(row.input_tokens ?? row.prompt_tokens, 0) + toInt(row.output_tokens ?? row.completion_tokens, 0),
@@ -2115,6 +1322,7 @@ function contextPayload(app, threadId = null) {
     .filter((row) => row.bot_id);
   return {
     thread_id: threadId,
+    session_id: sessionId,
     model,
     max_context_tokens: maxContext,
     compact_threshold_tokens: compactThreshold,
@@ -2130,60 +1338,20 @@ function contextPayload(app, threadId = null) {
     },
     cache_hit_rate: cacheHitRate,
     compaction: { count: 0, needed: activeTokens >= compactThreshold },
-    bots,
+    workers,
     estimated: true,
     messages: messages.length,
   };
 }
 
-function ticketView(ticket) {
-  if (!ticket || typeof ticket !== "object") return null;
-  const state = ticket.state || ticket.status || "queued";
-  const outcome =
-    ticket.outcome == null
-      ? null
-      : typeof ticket.outcome === "string"
-        ? ticket.outcome
-        : ticket.outcome.summary ?? null;
-  return {
-    ...ticket,
-    id: String(ticket.id || ""),
-    state: typeof state === "string" ? state : String(state?.value ?? state),
-    title: String(ticket.title || ticket.prompt || ""),
-    thread_id: ticket.thread_id ?? null,
-    outcome,
-    created_at: ticket.created_at ?? ticket.createdAt ?? null,
-  };
-}
-
-function listTickets(app, limit = 50) {
-  const fn = app.store?.listTickets;
-  if (typeof fn !== "function") return [];
-  let rows = [];
-  try {
-    rows = fn.call(app.store, limit);
-  } catch (err) {
-    try {
-      rows = fn.call(app.store, { limit });
-    } catch {
-      log.warn("listTickets failed:", errorMessage(err));
-      return [];
-    }
-  }
-  if (!Array.isArray(rows)) rows = Array.isArray(rows?.tickets) ? rows.tickets : [];
-  return rows.map(ticketView).filter(Boolean);
-}
-
 function statsPayload(app) {
   const usage = usageTotals(app);
-  const tickets = listTickets(app, 200);
-  const ticketsByState = {};
-  for (const ticket of tickets) {
-    const state = String(ticket.state || "unknown");
-    ticketsByState[state] = (ticketsByState[state] || 0) + 1;
+  const sessions = app.harness?.summaries?.() || [];
+  const sessionsByState = {};
+  for (const item of sessions) {
+    const state = String(item.state || "unknown");
+    sessionsByState[state] = (sessionsByState[state] || 0) + 1;
   }
-  const rooms = allRooms(app);
-  const threadIds = new Set(tickets.map((ticket) => ticket.thread_id).filter(Boolean));
   return {
     tokens: {
       prompt: usage.prompt,
@@ -2192,10 +1360,10 @@ function statsPayload(app) {
       cache_write: usage.cache_write,
     },
     counts: {
-      threads: threadIds.size,
-      tickets: tickets.length,
-      tickets_by_state: ticketsByState,
-      rooms: rooms.length,
+      sessions: sessions.length,
+      sessions_by_state: sessionsByState,
+      subruns: sessions.reduce((n, item) => n + (Number(item.subrun_count) || 0), 0),
+      agents: listAgents({ projectDir: activeProjectDir(app) }).length,
     },
     context: contextPayload(app, null),
   };
@@ -2356,157 +1524,106 @@ function handleSse(app, req, res, url) {
   res.on("error", cleanup);
 }
 
-/* ------------------------------------------------------------- room actions */
+/* ----------------------------------------------------------- harness actions */
 
-function normalizeMemberPermissions(app, room, patch) {
-  const next = {};
-  for (const key of ["can_speak", "context_access", "can_create_subgroup", "can_use_browser", "can_use_computer", "allowed_tool_overrides"]) {
-    if (patch[key] !== undefined) next[key] = patch[key];
-  }
-  if (next.can_use_browser !== undefined) next.can_use_browser = Boolean(next.can_use_browser);
-  if (next.can_use_computer !== undefined) next.can_use_computer = Boolean(next.can_use_computer);
-  if (next.context_access !== undefined && !["full", "summary", "none"].includes(next.context_access)) {
-    delete next.context_access;
-  }
-  return next;
-}
-
-function persistRoomRow(app, roomId, patch) {
-  const row = storeRoomRow(app, roomId);
-  if (!row) return;
+function getSessionObject(app, sessionId) {
   try {
-    app.store.upsertRoom({ ...row, ...patch, room_id: roomId });
-  } catch (err) {
-    log.warn("persist room failed:", roomId, errorMessage(err));
+    return app.harness?.get?.(sessionId) || null;
+  } catch {
+    return null;
   }
 }
 
-async function createRoom(app, body) {
-  const membersRaw = body.members;
-  const members = Array.isArray(membersRaw) ? membersRaw.map((m) => String(m).trim()).filter(Boolean) : [];
-  if (!Array.isArray(membersRaw) || members.length < 2) {
-    return { status: 400, body: { error: "members must be a list with at least 2 bot ids" } };
-  }
-  if (!app.rooms || typeof app.rooms.create !== "function") {
-    return { status: 503, body: { error: "room manager unavailable" } };
-  }
-  const includeRoles = Boolean(body.include_roles ?? body.include_librarian);
-  const title = typeof body.title === "string" ? body.title : "";
-  const topic = typeof body.topic === "string" ? body.topic : "";
-  const contextPolicy = typeof body.context_policy === "string" && body.context_policy ? body.context_policy : "shared";
-  const ownerId = body.owner_id ? String(body.owner_id) : null;
-
-  // CONTRACT §E18: unknown member ids → 400 (the room manager itself may be lax).
-  const unknown = [...new Set(members.filter((id) => !isKnownWorker(app, id)))];
-  if (unknown.length) {
-    return { status: 400, body: { error: `Unknown worker(s) for room: [${unknown.map((id) => `'${id}'`).join(", ")}]` } };
-  }
-  // CONTRACT §E18: the owner must be one of the final members.
-  const effectiveMembers = new Set(members);
-  if (includeRoles) {
-    effectiveMembers.add("boss");
-    effectiveMembers.add("librarian");
-  }
-  const effectiveOwner = ownerId || (includeRoles ? "boss" : null);
-  if (effectiveOwner && !effectiveMembers.has(effectiveOwner)) {
-    return { status: 400, body: { error: `Owner '${effectiveOwner}' must be one of the room members.` } };
-  }
-
-  const projectId = body.project_id ? String(body.project_id).trim() : null;
-  let created;
+function resolveTaskArtifact(sessionId, relPath) {
   try {
-    created = await app.rooms.create({
-      title,
-      owner_id: ownerId,
-      members,
-      context_policy: contextPolicy,
-      topic,
-      project_id: projectId,
-      include_librarian: includeRoles,
-      include_roles: includeRoles,
-    });
-  } catch (err) {
-    return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
+    const abs = resolveSessionFilePath(sessionId, relPath);
+    if (!abs) return null;
+    const root = fs.realpathSync(path.join(DIRS.harness, "files", String(sessionId)));
+    const real = fs.realpathSync(abs);
+    const relative = path.relative(root, real);
+    return relative && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== ".." ? real : null;
+  } catch {
+    return null;
   }
-  const roomId =
-    typeof created === "string" ? created : created?.room_id || created?.roomId || created?.id || created?.room?.room_id;
-  if (!roomId) return { status: 500, body: { error: "room manager did not return a room id" } };
-
-  const snapshot = roomSnapshot(app, roomId);
-  const resultingMembers = Array.isArray(snapshot?.members) && snapshot.members.length ? snapshot.members : members;
-  const out = { room_id: roomId, members: resultingMembers };
-  if (includeRoles || title || ownerId || contextPolicy !== "shared") {
-    out.owner_id = snapshot?.owner_id ?? (ownerId || (includeRoles ? "boss" : null));
-    out.title = title;
-    out.context_policy = contextPolicy;
-  }
-  return { status: 201, body: out };
 }
 
-async function roomSay(app, roomId, content, thinkingLevel) {
-  // CONTRACT §E24: content is validated *before* the room lookup.
-  if (typeof content !== "string" || !content.trim()) {
-    return { status: 400, body: { error: "content is required" } };
+function sessionFilePreview(app, sessionId, fileId) {
+  const session = getSessionObject(app, sessionId);
+  const entry = session?.fileSpace.list().find((f) => f.file_id === fileId);
+  if (!entry) return { status: 404, body: { error: "file not found" } };
+  const abs = resolveTaskArtifact(sessionId, entry.path);
+  if (!abs) return { status: 404, body: { error: "file is outside the task file space or missing" } };
+  let stat;
+  try {
+    stat = fs.statSync(abs);
+  } catch {
+    return { status: 404, body: { error: "file is outside the task file space or missing" } };
   }
-  const room = getRoomObject(app, roomId);
-  if (!room) {
-    if (!storeRoomRow(app, roomId)) return { status: 404, body: { error: `Unknown room '${roomId}'.` } };
-    return { status: 503, body: { error: "room runtime unavailable" } };
+  if (!stat.isFile()) return { status: 404, body: { error: "file is outside the task file space or missing" } };
+  const ext = path.extname(abs).toLowerCase();
+  const isBinary = !TEXT_FILE_EXTS.has(ext);
+  let content = "";
+  let truncated = false;
+  if (!isBinary) {
+    try {
+      const fd = fs.openSync(abs, "r");
+      try {
+        const length = Math.min(stat.size, MAX_FILE_PREVIEW_BYTES);
+        const buf = Buffer.alloc(length);
+        if (length > 0) fs.readSync(fd, buf, 0, length, 0);
+        content = buf.toString("utf8");
+        truncated = stat.size > MAX_FILE_PREVIEW_BYTES;
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (err) {
+      return { status: 500, body: { error: `read failed: ${errorMessage(err)}` } };
+    }
   }
-  if (typeof room.say !== "function") return { status: 503, body: { error: "room runtime unavailable" } };
-  if (room.settings?.workbench) {
-    // A task has one foreground run. Check and queue it before acknowledging
-    // the request, so simultaneous sends get a clear conflict response.
-    return { status: 200, body: await room.say({ speaker: "user", content, thinkingLevel }) };
-  }
-  // Fire-and-forget: the round runs in the background and is observable via SSE.
-  Promise.resolve()
-    .then(() => room.say({ speaker: "user", content, thinkingLevel }))
-    .catch((err) => log.error("room.say failed:", roomId, errorMessage(err)));
-  return { status: 200, body: { status: "accepted", room_id: roomId } };
+  return {
+    status: 200,
+    body: {
+      session_id: sessionId,
+      file_id: entry.file_id,
+      path: entry.path,
+      name: path.posix.basename(entry.path),
+      description: entry.description || "",
+      tags: Array.isArray(entry.tags) ? entry.tags : [],
+      updated_at: entry.updated_at || null,
+      size: stat.size,
+      binary: isBinary,
+      truncated,
+      content,
+    },
+  };
 }
 
-const WORKBENCH_PRESETS = new Map([
-  ["operate", {
-    members: ["boss"],
-    topic: "直接使用已授权的浏览器与桌面工具完成任务，核对交付结果。",
-    disabled: ["exec", "file_write", "delegate"],
-  }],
-  ["collaborate", {
-    members: ["boss", "coder", "librarian", "reviewer"],
-    topic: "先分派工作，再汇报实际完成项、尚待处理项和生成的 file_id。需要交付文档时使用群文件。",
-    disabled: [],
-  }],
-  ["document", {
-    members: ["boss", "writer", "librarian", "reviewer"],
-    topic: "按顺序分派：writer 撰写，librarian 用 room_file_save 保存为 Markdown 并返回 file_id，reviewer 按 file_id 读回复核。对话资料与交付物只用群文件工具，不为它们扫描项目目录。尊重用户要求的文件名。",
-    disabled: ["exec", "file_write"],
-  }],
-  ["research", {
-    members: ["boss", "explore", "planner", "reviewer", "librarian"],
-    topic: "使用内置 deep-research 完成资料调研。由群主分派：explore 对主题分线取证；复杂课题可让 planner 独立界定范围和来源口径；reviewer 核对关键结论或抽查引用；librarian 将核过的 Markdown 报告保存在群文件并回报 file_id。简单问题省掉不必要的分派。输入附件按 file_id 读；只使用已授权的只读材料和公开来源，不得为了联网授予权限、跑命令或用登录网站。无法读取网页时如实标明仅基于附件/项目或哪些事实待验证。结论先行，附来源、时间范围、未解决问题。",
-    disabled: ["exec", "file_write"],
-  }],
-  ["review", {
-    members: ["boss", "coder", "reviewer", "librarian"],
-    topic: "检查用户指定的项目材料或变更。保留源文件，指出具体发现与依据，再用群文件交付审阅报告。",
-    disabled: ["exec", "file_write", "mcp", "plugins", "web"],
-  }],
-]);
-
-async function createWorkbenchTask(app, body) {
+async function createHarnessSession(app, body = {}) {
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
-  const preset = WORKBENCH_PRESETS.get(body.preset);
-  if (!prompt || prompt.length > 16000) return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
+  const presetKey = body.preset === undefined || body.preset === null || body.preset === "" ? DEFAULT_PRESET_KEY : String(body.preset);
+  const preset = getPreset(presetKey);
   if (!preset) return { status: 400, body: { error: "请选择有效的任务方式" } };
-  if (typeof body.request_id !== "string" || !/^[0-9a-f]{32}$/.test(body.request_id)) {
+  if (!prompt && body.allow_empty !== true) return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
+  if (prompt.length > 16000) return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
+  let thinkingLevel;
+  try {
+    thinkingLevel = readChatEffort(body);
+  } catch (err) {
+    return { status: 400, body: { error: errorMessage(err) } };
+  }
+  const requestId = body.request_id === undefined || body.request_id === null || body.request_id === ""
+    ? null
+    : String(body.request_id);
+  if (requestId !== null && !/^[0-9a-f]{32}$/.test(requestId)) {
     return { status: 400, body: { error: "无效的任务请求标识" } };
   }
-  const projectId = body.project_id ?? app.store?.getActiveProjectId?.();
-  if (projectId != null && (typeof projectId !== "string" || !app.store?.getProject?.(projectId))) {
-    return { status: 404, body: { error: "找不到指定的项目" } };
+  const projectId = body.project_id === undefined
+    ? (app.store?.getActiveProjectId?.() || null)
+    : (body.project_id === null || body.project_id === "" ? null : String(body.project_id));
+  if (projectId != null && !app.store?.getProject?.(projectId)) {
+    return { status: 400, body: { error: "找不到指定的项目" } };
   }
-  if (!app.rooms?.create || !app.store) return { status: 503, body: { error: "任务执行服务尚未就绪" } };
+  if (!app.harness?.create || !app.store) return { status: 503, body: { error: "任务执行服务尚未就绪" } };
   const inputs = body.inputs ?? [];
   if (!Array.isArray(inputs) || inputs.length > 3 || inputs.some((file) =>
     typeof file?.name !== "string" || file.name.length > 180 || /[\\/\u0000-\u001f]/.test(file.name) ||
@@ -2514,386 +1631,68 @@ async function createWorkbenchTask(app, body) {
     Buffer.byteLength(file.content, "utf8") > 100 * 1024)) {
     return { status: 400, body: { error: "资料仅接受 TXT、Markdown、CSV、JSON、YAML 或 LOG，最多 3 份，每份限 100 KB" } };
   }
-
-  const roomId = `task-${body.request_id}`;
-  const existing = getRoomObject(app, roomId);
-  if (existing?.settings?.workbench) return { status: 200, body: roomSnapshot(app, roomId) };
+  const sessionId = requestId
+    ? `task-${requestId}`
+    : (typeof body.session_id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(body.session_id) ? body.session_id : null);
+  if (sessionId) {
+    const existing = getSessionObject(app, sessionId);
+    if (existing) return { status: 200, body: existing.snapshot() };
+  }
   const firstLine = prompt.split(/\r?\n|[。！？!?]|\.(?=\s|$)/, 1)[0].trim();
-  const title = Array.from(firstLine || prompt.replace(/\s+/g, " ")).slice(0, 44).join("");
-  await app.rooms.create({
-    workbench_id: roomId,
-    title,
-    owner_id: "boss",
-    members: preset.members,
-    project_id: projectId,
-    topic: preset.topic,
-    settings: {
-      workbench: { preset: body.preset, state: "queued", error: null },
-      disabled_toolsets: preset.disabled,
-      watchdog_timeout_ms: 90_000,
-    },
-  });
-  const room = getRoomObject(app, roomId);
+  const title = (typeof body.title === "string" && body.title.trim())
+    ? body.title.trim().slice(0, 80)
+    : Array.from(firstLine || prompt.replace(/\s+/g, " ") || preset.label).slice(0, 44).join("");
+  let session;
+  try {
+    session = app.harness.create({
+      session_id: sessionId || undefined,
+      title,
+      preset: preset.key,
+      project_id: projectId,
+      settings: body.settings && typeof body.settings === "object" ? body.settings : {},
+    });
+  } catch (err) {
+    return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
+  }
   try {
     for (const [index, file] of inputs.entries()) {
-      await room.fileSpace.save({
-        name: `inputs/${index + 1}-${file.name}`,
-        content: file.content,
-        description: "任务输入资料",
-        tags: ["workbench-input"],
-        actor: "user",
-      });
+      await session.saveInputFile(file, index);
     }
-    await room.say({ speaker: "user", content: prompt });
   } catch (err) {
-    room.setWorkbenchState("attention", errorMessage(err));
+    session._persistState("attention", `保存输入资料失败：${errorMessage(err)}`);
+    return { status: 500, body: { error: errorMessage(err) } };
   }
-  return { status: 201, body: roomSnapshot(app, roomId) };
-}
-
-async function updateRoom(app, roomId, body) {
-  const room = getRoomObject(app, roomId);
-  const row = storeRoomRow(app, roomId);
-  if (!room && !row) return { status: 404, body: { error: "room not found" } };
-
-  const applied = {};
-  const before = roomSnapshot(app, roomId) || {};
-
-  // 1) title
-  if (typeof body.title === "string") {
-    const title = body.title.trim().slice(0, 80);
-    if (room) {
-      try {
-        if (typeof room.setTitle === "function") await room.setTitle(title);
-        else room.title = title;
-      } catch (err) {
-        return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
-      }
-    }
-    persistRoomRow(app, roomId, { title });
-    applied.title = title;
-  }
-
-  // 2) topic
-  if (typeof body.topic === "string") {
-    const topic = body.topic.trim().slice(0, 200);
-    if (room) {
-      try {
-        if (typeof room.setTopic === "function") await room.setTopic(topic);
-        else room.topic = topic;
-      } catch (err) {
-        return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
-      }
-    }
-    persistRoomRow(app, roomId, { topic });
-    applied.topic = topic;
-  }
-
-  // 3) member_permissions (existing members only)
-  if (body.member_permissions && typeof body.member_permissions === "object" && !Array.isArray(body.member_permissions)) {
-    const memberIds = new Set(
-      (Array.isArray(before.members) ? before.members : storeRoomMembers(app, roomId).map((m) => m.bot_id)).map(String),
-    );
-    for (const [memberId, fields] of Object.entries(body.member_permissions)) {
-      if (!fields || typeof fields !== "object" || Array.isArray(fields)) continue;
-      if (!memberIds.has(String(memberId))) continue;
-      const patch = normalizeMemberPermissions(app, room, fields);
-      if (!Object.keys(patch).length) continue;
-      if (room && typeof room.grantPermission === "function") {
-        try {
-          await room.grantPermission(String(memberId), patch);
-        } catch (err) {
-          return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
-        }
-      }
-      try {
-        app.store?.setMemberPermissions?.(roomId, String(memberId), patch);
-      } catch (err) {
-        log.warn("member permission persist failed:", roomId, memberId, errorMessage(err));
-      }
-      try {
-        await app.events?.publish?.({
-          topic: `room.${roomId}.permission_changed`,
-          sender: "server",
-          payload: { member: String(memberId), permissions: { ...(before.member_permissions?.[memberId] || {}), ...patch } },
-          thread_id: `room:${roomId}`,
-        });
-      } catch (err) {
-        log.debug("permission_changed publish failed:", errorMessage(err));
-      }
-    }
-    applied.member_permissions = true;
-  }
-
-  // 4) add_members
-  if (Array.isArray(body.add_members) && body.add_members.length) {
-    const existing = new Set(
-      (Array.isArray(before.members) ? before.members : storeRoomMembers(app, roomId).map((m) => m.bot_id)).map(String),
-    );
-    const added = [];
-    for (const rawId of body.add_members) {
-      const id = String(rawId ?? "").trim();
-      if (!id || existing.has(id) || added.includes(id)) continue;
-      if (!isKnownWorker(app, id)) return { status: 400, body: { error: `Unknown worker '${id}'` } };
-      if (room) {
-        const add =
-          (typeof room.addMember === "function" && room.addMember.bind(room)) ||
-          (typeof room.registerMember === "function" && room.registerMember.bind(room)) ||
-          null;
-        if (add) {
-          try {
-            await add(id);
-          } catch (err) {
-            return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
-          }
-        } else if (Array.isArray(room.members) && !room.members.includes(id)) {
-          room.members.push(id);
-        }
-      }
-      existing.add(id);
-      added.push(id);
-    }
-    if (added.length) {
-      try {
-        const rows = storeRoomMembers(app, roomId).map((m) => ({
-          bot_id: m.bot_id,
-          permissions: m.permissions || {},
-        }));
-        for (const id of added) rows.push({ bot_id: id, permissions: {} });
-        app.store?.setRoomMembers?.(roomId, rows);
-      } catch (err) {
-        log.warn("add_members persist failed:", roomId, errorMessage(err));
-      }
-      applied.add_members = added;
-    }
-  }
-
-  // 5) context_policy
-  if (body.context_policy !== undefined) {
-    const policy = String(body.context_policy);
-    if (!["shared", "summary", "isolated"].includes(policy)) {
-      return {
-        status: 400,
-        body: { error: `Invalid context policy '${policy}'. Valid: ('shared', 'summary', 'isolated')` },
-      };
-    }
-    if (room) {
-      try {
-        if (typeof room.setContextPolicy === "function") await room.setContextPolicy(policy);
-        else room.context_policy = policy;
-      } catch (err) {
-        return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
-      }
-    }
-    persistRoomRow(app, roomId, { context_policy: policy });
-    applied.context_policy = policy;
-  }
-
-  // 6) settings（房间级工具面裁剪等；也接受顶层 disabled_toolsets 简写）
-  const settingsPatch = {};
-  if (body.settings && typeof body.settings === "object" && !Array.isArray(body.settings)) {
-    Object.assign(settingsPatch, body.settings);
-  }
-  if (body.disabled_toolsets !== undefined) settingsPatch.disabled_toolsets = body.disabled_toolsets;
-  if (Object.keys(settingsPatch).length) {
-    if (settingsPatch.subgroup_lifecycle !== undefined && !["dispose", "keep"].includes(String(settingsPatch.subgroup_lifecycle))) {
-      return { status: 400, body: { error: "Invalid subgroup_lifecycle. Valid: ('dispose', 'keep')" } };
-    }
-    if (settingsPatch.auto_propose_skills !== undefined && !["off", "observed", "always"].includes(String(settingsPatch.auto_propose_skills))) {
-      return { status: 400, body: { error: "Invalid auto_propose_skills. Valid: ('off', 'observed', 'always')" } };
-    }
-    if (room && typeof room.setSettings === "function") {
-      try {
-        applied.settings = await room.setSettings(settingsPatch);
-      } catch (err) {
-        return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
-      }
-    } else {
-      const current = row?.settings && typeof row.settings === "object" ? row.settings : {};
-      const next = { ...current, ...settingsPatch };
-      persistRoomRow(app, roomId, { settings: next });
-      applied.settings = next;
-    }
-  }
-
-  // 7) project_id（绑定项目目录）
-  if (body.project_id !== undefined) {
-    const nextPid = body.project_id ? String(body.project_id).trim() : null;
-    if (nextPid && !app.store?.getProject?.(nextPid)) {
-      return { status: 400, body: { error: `Unknown project '${nextPid}'` } };
-    }
-    if (room && typeof room.setProject === "function") {
-      try {
-        await room.setProject(nextPid);
-      } catch (err) {
-        return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
-      }
-    }
-    persistRoomRow(app, roomId, { project_id: nextPid });
-    applied.project_id = nextPid;
-  }
-
-  if (applied.title || applied.topic || applied.context_policy || applied.project_id !== undefined) {
-    persistRoomRow(app, roomId, {
-      ...(applied.title !== undefined ? { title: applied.title } : {}),
-      ...(applied.topic !== undefined ? { topic: applied.topic } : {}),
-      ...(applied.context_policy !== undefined ? { context_policy: applied.context_policy } : {}),
-      ...(applied.project_id !== undefined ? { project_id: applied.project_id } : {}),
-    });
-  }
-
-  let snapshot = roomSnapshot(app, roomId) || { ...before, room_id: roomId };
-  if (applied.title !== undefined) snapshot.title = applied.title;
-  if (applied.topic !== undefined) snapshot.topic = applied.topic;
-  if (applied.context_policy !== undefined) snapshot.context_policy = applied.context_policy;
-  if (applied.project_id !== undefined) snapshot.project_id = applied.project_id;
-  try {
-    await app.events?.publish?.({
-      topic: `room.${roomId}.updated`,
-      sender: "server",
-      payload: snapshot,
-      thread_id: `room:${roomId}`,
-    });
-  } catch (err) {
-    log.debug("room.updated publish failed:", errorMessage(err));
-  }
-  return { status: 200, body: snapshot };
-}
-
-/* ------------------------------------------------------------------- chief */
-
-async function markTicketFailure(app, ticket, message) {
-  try {
-    app.store?.updateTicket?.(ticket.id, { ...ticket, state: "failed", error: message, updated_at: isoNow() });
-  } catch (err) {
-    log.warn("updateTicket failed:", ticket.id, errorMessage(err));
-  }
-  try {
-    await app.events?.publish?.({
-      topic: "harness.task.failed",
-      sender: "server",
-      payload: { ticket_id: ticket.id, thread_id: ticket.thread_id, error: message },
-      thread_id: ticket.thread_id,
-    });
-  } catch {
-    /* ignore */
-  }
-}
-
-async function runChiefForTicket(app, ticket, prompt, thinkingLevel) {
-  if (typeof app.runChief !== "function") {
-    await markTicketFailure(app, ticket, "chief runtime unavailable");
-    return;
-  }
-  try {
-    app.store?.updateTicket?.(ticket.id, { ...ticket, state: "working", updated_at: isoNow() });
-    const result = await app.runChief({
-      prompt,
-      engine: app.engine,
-      events: app.events,
-      store: app.store,
-      hooks: app.hooksModule,
-      mcpManager: app.mcp || null,
-      pluginManager: app.plugins || null,
-      thread_id: ticket.thread_id,
-      ticket_id: ticket.id,
-      publishTaskEvents: false,
-      thinkingLevel,
-    });
-    if (result?.error) throw new Error(result.error);
-    const text = typeof result === "string" ? result : result?.text || result?.summary || "";
-    const threadId = (typeof result === "object" && result?.thread_id) || ticket.thread_id;
-    app.store?.updateTicket?.(ticket.id, {
-      ...ticket,
-      state: "ready",
-      outcome: text,
-      thread_id: threadId,
-      updated_at: isoNow(),
-    });
+  if (prompt) {
     try {
-      await app.events?.publish?.({
-        topic: "harness.task.completed",
-        sender: "server",
-        payload: { ticket_id: ticket.id, thread_id: threadId, outcome: text },
-        thread_id: threadId,
-      });
+      await session.say({ speaker: "user", content: prompt, thinkingLevel });
     } catch (err) {
-      log.debug("task.completed publish failed:", errorMessage(err));
+      return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
     }
-  } catch (err) {
-    const message = errorMessage(err);
-    log.error("runChief failed:", message);
-    await markTicketFailure(app, ticket, message);
   }
-}
-
-function submitTask(app, prompt, thinkingLevel) {
-  const ticketId = `tk_${crypto.randomBytes(6).toString("hex")}`;
-  const threadId = `chief:${crypto.randomBytes(6).toString("hex")}`;
-  const now = isoNow();
-  const ticket = {
-    id: ticketId,
-    state: "queued",
-    title: prompt.slice(0, 60),
-    prompt,
-    thread_id: threadId,
-    created_at: now,
-    updated_at: now,
-  };
-  try {
-    app.store?.createTicket?.(ticket);
-  } catch (err) {
-    log.warn("createTicket failed:", errorMessage(err));
-  }
-  Promise.resolve()
-    .then(() =>
-      app.events?.publish?.({
-        topic: "harness.task.submitted",
-        sender: "runtime",
-        payload: { ticket_id: ticketId, thread_id: threadId, prompt },
-        thread_id: threadId,
-      }),
-    )
-    .catch((err) => log.debug("task.submitted publish failed:", errorMessage(err)));
-  setImmediate(() => {
-    runChiefForTicket(app, ticket, prompt, thinkingLevel).catch((err) => log.error("chief task crashed:", errorMessage(err)));
-  });
-  return { ticket_id: ticketId, thread_id: threadId };
+  return { status: 201, body: session.snapshot() };
 }
 
 /* --------------------------------------------------------------- dispatcher */
 
 const ROUTES = {
-  taskArtifact: /^\/api\/workbench\/tasks\/([^/]+)\/artifacts\/([^/]+)\/download$/,
-  taskAccept: /^\/api\/workbench\/tasks\/([^/]+)\/accept$/,
-  bot: /^\/api\/bots\/([^/]+)$/,
-  avatar: /^\/api\/avatars\/([^/]+)\/([^/]+)$/,
-  roomMessages: /^\/api\/rooms\/([^/]+)\/messages$/,
-  roomFiles: /^\/api\/rooms\/([^/]+)\/files$/,
-  roomEvidence: /^\/api\/rooms\/([^/]+)\/evidence$/,
-  roomLearn: /^\/api\/rooms\/([^/]+)\/learn$/,
-  roomFile: /^\/api\/rooms\/([^/]+)\/files\/([^/]+)$/,
-  roomSay: /^\/api\/rooms\/([^/]+)\/say$/,
-  roomAbort: /^\/api\/rooms\/([^/]+)\/abort$/,
-  room: /^\/api\/rooms\/([^/]+)$/,
+  session: /^\/api\/sessions\/([^/]+)$/,
+  sessionMessages: /^\/api\/sessions\/([^/]+)\/messages$/,
+  sessionAbort: /^\/api\/sessions\/([^/]+)\/abort$/,
+  sessionAccept: /^\/api\/sessions\/([^/]+)\/accept$/,
+  sessionFiles: /^\/api\/sessions\/([^/]+)\/files$/,
+  sessionContext: /^\/api\/sessions\/([^/]+)\/context$/,
+  sessionFile: /^\/api\/sessions\/([^/]+)\/files\/([^/]+)$/,
+  sessionArtifact: /^\/api\/sessions\/([^/]+)\/artifacts\/([^/]+)\/download$/,
   threadEvents: /^\/api\/thread\/([^/]+)\/events$/,
-  // Hermes 吸收层（docs/hermes/）：审批单 / 技能提案 / 记忆条目
   approvalResolve: /^\/api\/approvals\/([^/]+)$/,
   skillProposalReview: /^\/api\/skills\/proposals\/([^/]+)\/review$/,
   skillProposalAdopt: /^\/api\/skills\/proposals\/([^/]+)\/adopt$/,
   memoryEntry: /^\/api\/memory\/([^/]+)$/,
-  // 自动化操控产物（Browser Use / Computer Use 截图）
   automationArtifact: /^\/api\/automation\/artifacts\/([^/]+)$/,
-  // 项目管理（指定本地目录操作）
   projectActivate: /^\/api\/projects\/([^/]+)\/activate$/,
   projectTree: /^\/api\/projects\/([^/]+)\/tree$/,
   projectFile: /^\/api\/projects\/([^/]+)\/file$/,
   project: /^\/api\/projects\/([^/]+)$/,
-  // 1v1 私聊
-  dmMessages: /^\/api\/dm\/([^/]+)\/messages$/,
-  dmSay: /^\/api\/dm\/([^/]+)\/say$/,
-  dmAbort: /^\/api\/dm\/([^/]+)\/abort$/,
-  dmBot: /^\/api\/dm\/([^/]+)$/,
 };
 
 function badPathId(decoded) {
@@ -2932,38 +1731,141 @@ async function handleApi(app, req, res, url) {
     return sendJson(res, 200, status);
   }
 
-  if (method === "POST" && pathname === "/api/workbench/tasks") {
-    const result = await createWorkbenchTask(app, await readJson(req));
+  if (method === "GET" && pathname === "/api/presets") {
+    return sendJson(res, 200, { presets: listPresets(), default_preset: DEFAULT_PRESET_KEY });
+  }
+
+  if (method === "GET" && pathname === "/api/agents") {
+    const projectDir = activeProjectDir(app);
+    return sendJson(res, 200, { agents: listAgents({ projectDir }).map(agentSummary) });
+  }
+
+  if (method === "GET" && pathname === "/api/sessions") {
+    const projectId = url.searchParams.get("project_id");
+    let list = app.harness?.summaries?.() || [];
+    if (projectId) list = list.filter((item) => item.project_id === projectId);
+    return sendJson(res, 200, { sessions: list, active_project_id: app.store?.getActiveProjectId?.() || null });
+  }
+
+  if (method === "POST" && pathname === "/api/sessions") {
+    const result = await createHarnessSession(app, await readJson(req));
     return sendJson(res, result.status, result.body);
   }
 
-  const acceptTask = method === "POST" && pathname.match(ROUTES.taskAccept);
-  if (acceptTask) {
-    const roomId = safeDecode(acceptTask[1]);
-    const room = badPathId(roomId) ? null : getRoomObject(app, roomId);
-    const status = room?.settings?.workbench?.state;
-    if (!status) return notFound(res, "任务不存在");
-    if (status !== "ready" && status !== "accepted") {
-      return sendJson(res, 409, { error: "当前任务还未完成执行" });
+  const sessionMatch = pathname.match(ROUTES.session);
+  if (sessionMatch) {
+    const sessionId = safeDecode(sessionMatch[1]);
+    if (badPathId(sessionId)) return notFound(res, "session not found");
+    const session = getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    if (method === "GET") return sendJson(res, 200, session.snapshot());
+    if (method === "DELETE") return sendJson(res, 200, app.harness.delete(sessionId));
+    if (method === "PATCH" || method === "PUT") {
+      const body = await readJson(req);
+      if (typeof body.title === "string") session.setTitle(body.title);
+      if (body.project_id !== undefined) {
+        try { await session.setProject(body.project_id); }
+        catch (err) { return sendJson(res, statusForError(err, 400), { error: errorMessage(err) }); }
+      }
+      if (body.settings && typeof body.settings === "object") {
+        for (const key of ["allow_browser", "allow_computer", "thinking_level", "subagents_enabled", "task_file_write", "disabled_toolsets"]) {
+          if (Object.hasOwn(body.settings, key)) session.settings[key] = body.settings[key];
+        }
+        app.store?.patchHarnessSession?.(sessionId, { settings: session.settings });
+        session._runner?.dispose?.();
+        session._runner = null;
+      }
+      return sendJson(res, 200, session.snapshot());
     }
-    if (status === "ready") {
-      room.setWorkbenchState("accepted");
-      await room.emit("updated", room.snapshot());
-    }
-    return sendJson(res, 200, roomSnapshot(app, roomId));
+    return sendJson(res, 405, { error: "method not allowed" });
   }
 
-  const artifact = method === "GET" && pathname.match(ROUTES.taskArtifact);
-  if (artifact) {
-    const roomId = safeDecode(artifact[1]);
-    const fileId = safeDecode(artifact[2]);
-    if (badPathId(roomId) || badPathId(fileId) || !getRoomObject(app, roomId)?.settings?.workbench) {
-      return notFound(res, "任务交付物不存在");
+  const sessionMessagesMatch = pathname.match(ROUTES.sessionMessages);
+  if (sessionMessagesMatch && method === "POST") {
+    const sessionId = safeDecode(sessionMessagesMatch[1]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    const body = await readJson(req);
+    let thinkingLevel;
+    try { thinkingLevel = readChatEffort(body); }
+    catch (err) { return sendJson(res, 400, { error: errorMessage(err) }); }
+    try {
+      const result = await session.say({ speaker: "user", content: body.content, thinkingLevel });
+      return sendJson(res, 202, { ...result, session: session.summary() });
+    } catch (err) {
+      return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });
     }
-    const entry = roomFileEntries(app, roomId).find((file) => file.file_id === fileId);
-    const file = entry && resolveTaskArtifact(roomId, entry.path);
+  }
+
+  const sessionAbortMatch = pathname.match(ROUTES.sessionAbort);
+  if (sessionAbortMatch && method === "POST") {
+    const sessionId = safeDecode(sessionAbortMatch[1]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    const body = await readJson(req).catch(() => ({}));
+    const requestedTurn = body.turn_id ?? body.round_id ?? null;
+    const matchesTurn = requestedTurn == null || requestedTurn === session.last_round_id;
+    const aborted = Boolean(session.busy && matchesTurn && session.abort("已手动停止"));
+    return sendJson(res, 200, { ok: true, session_id: sessionId, aborted });
+  }
+
+  const sessionAcceptMatch = pathname.match(ROUTES.sessionAccept);
+  if (sessionAcceptMatch && method === "POST") {
+    const sessionId = safeDecode(sessionAcceptMatch[1]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    try { return sendJson(res, 200, session.accept()); }
+    catch (err) { return sendJson(res, statusForError(err, 409), { error: errorMessage(err) }); }
+  }
+
+  const sessionContextMatch = pathname.match(ROUTES.sessionContext);
+  if (sessionContextMatch && method === "GET") {
+    const sessionId = safeDecode(sessionContextMatch[1]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    const records = app.store?.listSessionContextEvents?.(sessionId, CONTEXT_EVENT_LIMIT + 1) || [];
+    return sendJson(res, 200, { ...roomContextReport(sessionId, records), session_id: sessionId });
+  }
+
+  const sessionFilesMatch = pathname.match(ROUTES.sessionFiles);
+  if (sessionFilesMatch && method === "GET") {
+    const sessionId = safeDecode(sessionFilesMatch[1]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    return sendJson(res, 200, { session_id: sessionId, files: session.filesView() });
+  }
+
+  const sessionFileMatch = pathname.match(ROUTES.sessionFile);
+  if (sessionFileMatch) {
+    const sessionId = safeDecode(sessionFileMatch[1]);
+    const fileId = safeDecode(sessionFileMatch[2]);
+    const session = badPathId(sessionId) || badPathId(fileId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session or file not found");
+    if (method === "GET") {
+      const result = sessionFilePreview(app, sessionId, fileId);
+      return sendJson(res, result.status, result.body);
+    }
+    if (method === "DELETE") {
+      try {
+        const rec = await session.deleteFile(fileId);
+        return sendJson(res, 200, { ok: true, file_id: rec.file_id });
+      } catch (err) {
+        return sendJson(res, statusForError(err, 404), { error: errorMessage(err) });
+      }
+    }
+    return sendJson(res, 405, { error: "method not allowed" });
+  }
+
+  const sessionArtifactMatch = pathname.match(ROUTES.sessionArtifact);
+  if (sessionArtifactMatch && method === "GET") {
+    const sessionId = safeDecode(sessionArtifactMatch[1]);
+    const fileId = safeDecode(sessionArtifactMatch[2]);
+    const session = badPathId(sessionId) || badPathId(fileId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "交付物不存在");
+    const entry = session.fileSpace.list().find((file) => file.file_id === fileId);
+    const file = entry && resolveTaskArtifact(sessionId, entry.path);
     const stat = file && statFile(file);
-    if (!stat) return notFound(res, "任务交付物不存在");
+    if (!stat) return notFound(res, "交付物不存在");
     return sendFile(res, file, stat, path.basename(file));
   }
 
@@ -2971,7 +1873,7 @@ async function handleApi(app, req, res, url) {
   if (method === "GET" && pathname === "/api/health") {
     const catalog = modelCatalog(app);
     const gatewayStatus = app.engine?.gatewayStatus || {};
-    const rooms = allRooms(app);
+    const sessions = app.harness?.summaries?.() || [];
     return sendJson(res, 200, {
       status: "ok",
       model: currentModel(app),
@@ -2989,8 +1891,9 @@ async function handleApi(app, req, res, url) {
         models: catalog.models.length,
         error: gatewayStatus.error || null,
       },
-      rooms: rooms.length,
-      bots: botRoster(app).length,
+      sessions: sessions.length,
+      agents: listAgents({ projectDir: activeProjectDir(app) }).length,
+      presets: listPresets().length,
       sse_clients: app.sse.size,
       requests: app.stats.requests,
       uptime_ms: Date.now() - app.startedAt,
@@ -3045,7 +1948,8 @@ async function handleApi(app, req, res, url) {
 
   /* E03 context */
   if (method === "GET" && pathname === "/api/context") {
-    const threadId = url.searchParams.get("thread_id") || null;
+    const sessionId = url.searchParams.get("session_id");
+    const threadId = url.searchParams.get("thread_id") || (sessionId ? `session:${sessionId}` : null);
     return sendJson(res, 200, contextPayload(app, threadId));
   }
 
@@ -3117,114 +2021,6 @@ async function handleApi(app, req, res, url) {
       is_fallback: catalog.isFallback,
     });
   }
-
-  /* E07 bots */
-  if (method === "GET" && pathname === "/api/bots") {
-    return sendJson(res, 200, { bots: botRoster(app) });
-  }
-
-  /* E08 / E09 one bot */
-  const botMatch = pathname.match(ROUTES.bot);
-  if (botMatch) {
-    const botId = safeDecode(botMatch[1]);
-    if (badPathId(botId)) return notFound(res, "not found");
-    if (method === "GET") {
-      const bot = findBot(app, botId);
-      if (!bot) return notFound(res, `Bot '${botId}' not found`);
-      return sendJson(res, 200, bot);
-    }
-    if (method === "PUT") {
-      const body = await readJson(req);
-      const isChief = CHIEF_ALIASES.has(botId.toLowerCase());
-      try {
-        let updated = null;
-        if (isChief) updated = updateChiefConfig(app, body);
-        else {
-          const existing = findBot(app, botId);
-          if (!existing) return notFound(res, `Bot '${botId}' not found`);
-          updated = updateStoredBot(app, botId, body);
-          if (!updated) {
-            // archetype-only bot: only `model` has an effect
-            updated = { ...existing };
-            if (body.model !== undefined) {
-              const clean = typeof body.model === "string" ? body.model.trim() : "";
-              updated.model_override = clean;
-              updated.model = clean || currentModel(app);
-              const overrides = { ...(readStoredSettings(app).archetype_model_overrides || {}) };
-              if (clean) overrides[updated.archetype || botId] = clean;
-              else delete overrides[updated.archetype || botId];
-              writeKV(app, "settings", { ...readStoredSettings(app), archetype_model_overrides: overrides });
-            }
-          }
-        }
-        if (body.model !== undefined && updated?.model) {
-          try {
-            await app.engine?.ensureModel?.(updated.model);
-            await app.rooms?.syncBotModel?.(botId, updated.model);
-            await app.dm?.syncBot?.(botId);
-          } catch (err) {
-            log.warn("bot model runtime sync failed:", botId, errorMessage(err));
-          }
-        }
-        if (body.can_use_browser !== undefined || body.can_use_computer !== undefined) {
-          try {
-            await app.rooms?.syncBotCapabilities?.(botId, {
-              ...(body.can_use_browser !== undefined ? { can_use_browser: Boolean(body.can_use_browser) } : {}),
-              ...(body.can_use_computer !== undefined ? { can_use_computer: Boolean(body.can_use_computer) } : {}),
-            });
-            await app.dm?.syncBot?.(botId);
-          } catch (err) {
-            log.warn("bot capability runtime sync failed:", botId, errorMessage(err));
-          }
-        }
-        try {
-          await app.events?.publish?.({ topic: `bot.${botId}.updated`, sender: "server", payload: updated });
-        } catch (err) {
-          log.debug("bot.updated publish failed:", errorMessage(err));
-        }
-        return sendJson(res, 200, updated);
-      } catch (err) {
-        return sendJson(res, statusForError(err, 500), { error: errorMessage(err) });
-      }
-    }
-    return sendJson(res, 405, { error: "method not allowed" });
-  }
-
-  /* E10 avatars index */
-  if (method === "GET" && pathname === "/api/avatars") {
-    return sendJson(res, 200, { avatars: listAvatars() });
-  }
-
-  /* E11–E13 one avatar */
-  const avatarMatch = pathname.match(ROUTES.avatar);
-  if (avatarMatch) {
-    const kind = safeDecode(avatarMatch[1]);
-    const id = safeDecode(avatarMatch[2]);
-    if (method === "GET") {
-      const hit = findAvatarFile(kind, id);
-      if (!hit) return notFound(res, "avatar not found");
-      let payload;
-      try {
-        payload = fs.readFileSync(hit.file);
-      } catch {
-        return notFound(res, "avatar not found");
-      }
-      return sendBuffer(res, 200, payload, { contentType: hit.mime, cacheControl: "public, max-age=3600" });
-    }
-    if (method === "POST") {
-      const body = await readJson(req);
-      try {
-        return sendJson(res, 201, saveAvatar(kind, id, body.data));
-      } catch (err) {
-        return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });
-      }
-    }
-    if (method === "DELETE") {
-      return sendJson(res, 200, { removed: Boolean(deleteAvatar(kind, id)) });
-    }
-    return sendJson(res, 405, { error: "method not allowed" });
-  }
-  if (pathname.startsWith("/api/avatars/")) return notFound(res, "avatar not found");
 
   /* E14 skills */
   if (method === "GET" && pathname === "/api/skills") {
@@ -3473,77 +2269,6 @@ async function handleApi(app, req, res, url) {
     return sendJson(res, 405, { error: "method not allowed" });
   }
 
-  /* ---------------------------------------------------------------- 1v1 Direct Messages (私聊) */
-  if (method === "GET" && pathname === "/api/dms") {
-    return sendJson(res, 200, {
-      dms: app.dm ? app.dm.listConversations() : [],
-      active_project_id: app.store?.getActiveProjectId?.() || null,
-    });
-  }
-
-  const dmMessagesMatch = pathname.match(ROUTES.dmMessages);
-  if (dmMessagesMatch) {
-    const botId = safeDecode(dmMessagesMatch[1]);
-    if (badPathId(botId) || !findBot(app, botId)) return notFound(res, `Bot '${botId}' not found`);
-    if (method === "GET") {
-      const limit = clamp(qInt(url, "limit", 200), 1, 2000);
-      const messages = app.dm ? app.dm.getMessages(botId, limit) : [];
-      const projectId = app.store?.getDmProjectId?.(botId) || null;
-      const effectiveProject = app.dm?.resolveProject?.(botId) || null;
-      return sendJson(res, 200, {
-        bot_id: botId,
-        messages,
-        project_id: projectId,
-        effective_project: effectiveProject,
-        busy: Boolean(app.dm?.isBusy?.(botId)),
-      });
-    }
-    if (method === "DELETE") {
-      const result = app.dm ? app.dm.clear(botId) : { ok: true, bot_id: botId };
-      return sendJson(res, 200, result);
-    }
-    return sendJson(res, 405, { error: "method not allowed" });
-  }
-
-  const dmSayMatch = pathname.match(ROUTES.dmSay);
-  if (dmSayMatch && method === "POST") {
-    const botId = safeDecode(dmSayMatch[1]);
-    if (badPathId(botId) || !findBot(app, botId)) return notFound(res, `Bot '${botId}' not found`);
-    if (!app.dm) return sendJson(res, 503, { error: "direct chat runtime unavailable" });
-    const body = await readJson(req);
-    try {
-      const resPayload = app.dm.say(botId, body.content, {
-        projectId: body.project_id !== undefined ? body.project_id : undefined,
-        thinkingLevel: readChatEffort(body),
-      });
-      return sendJson(res, 200, resPayload);
-    } catch (err) {
-      return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });
-    }
-  }
-
-  const dmAbortMatch = pathname.match(ROUTES.dmAbort);
-  if (dmAbortMatch && method === "POST") {
-    const botId = safeDecode(dmAbortMatch[1]);
-    if (badPathId(botId) || !findBot(app, botId)) return notFound(res, `Bot '${botId}' not found`);
-    const aborted = Boolean(app.dm?.abort?.(botId));
-    return sendJson(res, 200, { ok: true, bot_id: botId, aborted });
-  }
-
-  const dmBotMatch = pathname.match(ROUTES.dmBot);
-  if (dmBotMatch && method === "PUT") {
-    const botId = safeDecode(dmBotMatch[1]);
-    if (badPathId(botId) || !findBot(app, botId)) return notFound(res, `Bot '${botId}' not found`);
-    if (!app.dm) return sendJson(res, 503, { error: "direct chat runtime unavailable" });
-    const body = await readJson(req);
-    try {
-      const updated = app.dm.setProject(botId, body.project_id ?? null);
-      return sendJson(res, 200, updated);
-    } catch (err) {
-      return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });
-    }
-  }
-
   /* ---------------------------------------------------------------- Hermes 吸收层 */
   /* 工具集清单：设置页展示「哪个身份拿到哪些面」，同时给调试用。 */
   if (method === "GET" && pathname === "/api/toolsets") {
@@ -3557,7 +2282,7 @@ async function handleApi(app, req, res, url) {
   if (pathname.startsWith("/api/approval")) {
     const approval = app.approval;
     if (!approval) return sendJson(res, 404, { error: "approval layer not available" });
-    const roomId = url.searchParams.get("room_id") || undefined;
+    const roomId = url.searchParams.get("session_id") || url.searchParams.get("room_id") || undefined;
     const botId = url.searchParams.get("bot_id") || undefined;
 
     if (method === "GET" && pathname === "/api/approvals") {
@@ -3579,12 +2304,12 @@ async function handleApi(app, req, res, url) {
     if (pathname === "/api/approval/mode" && (method === "GET" || method === "PUT")) {
       if (method === "GET") return sendJson(res, 200, { mode: approval.getMode(roomId || "global") });
       const body = await readJson(req);
-      const result = approval.setMode(body.mode, { scopeKey: body.room_id || roomId || "global", by: body.by || "user" });
+      const result = approval.setMode(body.mode, { scopeKey: body.session_id || body.room_id || roomId || "global", by: body.by || "user" });
       return sendJson(res, result.ok === false ? 400 : 200, result);
     }
     if (method === "POST" && pathname === "/api/approvals/clear") {
       const body = await readJson(req);
-      return sendJson(res, 200, approval.clearSession({ roomId: body.room_id, botId: body.bot_id }));
+      return sendJson(res, 200, approval.clearSession({ roomId: body.session_id || body.room_id, botId: body.bot_id }));
     }
     const resolveMatch = pathname.match(ROUTES.approvalResolve);
     if (resolveMatch && method === "POST") {
@@ -3686,7 +2411,7 @@ async function handleApi(app, req, res, url) {
       return sendJson(res, 200, {
         entries: memory.list({
           scope: url.searchParams.get("scope") || undefined,
-          roomId: url.searchParams.get("room_id") || undefined,
+          roomId: url.searchParams.get("session_id") || url.searchParams.get("room_id") || undefined,
           botId: url.searchParams.get("bot_id") || undefined,
           target: url.searchParams.get("target") || undefined,
           limit: clamp(qInt(url, "limit", 100), 1, 500),
@@ -3698,7 +2423,7 @@ async function handleApi(app, req, res, url) {
     try {
       const entry = memory.save({
         scope: body.scope,
-        roomId: body.room_id,
+        roomId: body.session_id || body.room_id,
         botId: body.bot_id,
         target: body.target,
         content: body.content,
@@ -3718,7 +2443,7 @@ async function handleApi(app, req, res, url) {
       results: memory.search({
         query: url.searchParams.get("q") || "",
         scope: url.searchParams.get("scope") || undefined,
-        roomId: url.searchParams.get("room_id") || undefined,
+        roomId: url.searchParams.get("session_id") || url.searchParams.get("room_id") || undefined,
         botId: url.searchParams.get("bot_id") || undefined,
         target: url.searchParams.get("target") || undefined,
         limit: clamp(qInt(url, "limit", 10), 1, 100),
@@ -3752,161 +2477,6 @@ async function handleApi(app, req, res, url) {
     }
   }
 
-  /* E17 / E18 rooms */
-  if (method === "GET" && pathname === "/api/rooms") {
-    return sendJson(res, 200, { rooms: allRooms(app) });
-  }
-  if (method === "POST" && pathname === "/api/rooms") {
-    const body = await readJson(req);
-    const result = await createRoom(app, body);
-    return sendJson(res, result.status, result.body);
-  }
-
-  const roomContextMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/context$/);
-  if (roomContextMatch && method === "GET") {
-    const roomId = safeDecode(roomContextMatch[1]);
-    if (badPathId(roomId) || !roomExists(app, roomId)) return notFound(res, "room not found");
-    const records = app.store?.listRoomContextEvents?.(roomId, CONTEXT_EVENT_LIMIT + 1) || [];
-    return sendJson(res, 200, roomContextReport(roomId, records));
-  }
-
-  /* E21 messages */
-  const messagesMatch = pathname.match(ROUTES.roomMessages);
-  if (messagesMatch && method === "GET") {
-    const roomId = safeDecode(messagesMatch[1]);
-    if (badPathId(roomId) || !roomExists(app, roomId)) return notFound(res, "room not found");
-    const afterSeq = Math.max(0, qInt(url, "after_seq", 0));
-    const limit = clamp(qInt(url, "limit", 500), 0, 5000);
-    const messages = listRoomMessages(app, roomId, { afterSeq, limit });
-    // E21 附带证据阶梯状态（observed/prepared/mismatch；没有记录 = null，表示"没判定"而非"仅声明"）。
-    let evidenceBySeq = new Map();
-    try {
-      const evidence = getRoomObject(app, roomId)?.evidenceStore;
-      if (evidence && messages.length) {
-        const records = typeof evidence.listStatuses === "function"
-          ? evidence.listStatuses({ roomId, firstSeq: messages[0].seq, lastSeq: messages.at(-1).seq })
-          : evidence.list({ roomId, limit: 1000 });
-        for (const rec of records) evidenceBySeq.set(Number(rec.message_seq), rec.status);
-      }
-    } catch (err) {
-      log.warn("evidence lookup for messages failed:", roomId, errorMessage(err));
-    }
-    return sendJson(res, 200, {
-      room_id: roomId,
-      messages: messages.map((m) => ({ ...m, evidence: evidenceBySeq.get(Number(m.seq)) ?? null })),
-    });
-  }
-
-  /* E29 evidence：房间内每个成员回合的证据判定（observed / prepared / mismatch） */
-  const evidenceMatch = pathname.match(ROUTES.roomEvidence);
-  if (evidenceMatch && method === "GET") {
-    const roomId = safeDecode(evidenceMatch[1]);
-    if (badPathId(roomId) || !roomExists(app, roomId)) return notFound(res, "room not found");
-    const room = getRoomObject(app, roomId);
-    let evidence = null;
-    try {
-      evidence = room?.evidenceStore || null;
-    } catch (err) {
-      log.warn("evidence store unavailable:", roomId, errorMessage(err));
-    }
-    if (!evidence) return sendJson(res, 404, { error: "evidence layer not available" });
-    return sendJson(res, 200, {
-      room_id: roomId,
-      summary: evidence.summary({ roomId }),
-      records: evidence.list({ roomId, limit: clamp(qInt(url, "limit", 50), 1, 500) }),
-    });
-  }
-
-  /* E30 learn：手动把最近一轮经验沉淀成技能提案（对应 Hermes 的「the workflow we just went through」） */
-  const learnMatch = pathname.match(ROUTES.roomLearn);
-  if (learnMatch && method === "POST") {
-    const roomId = safeDecode(learnMatch[1]);
-    if (badPathId(roomId) || !roomExists(app, roomId)) return notFound(res, "room not found");
-    const room = getRoomObject(app, roomId);
-    if (!room || typeof room.proposeLearningSkill !== "function") {
-      return sendJson(res, 503, { error: "learning loop not available" });
-    }
-    const body = await readJson(req).catch(() => ({}));
-    let turns = null;
-    try {
-      turns = typeof room.recentTurns === "function" ? room.recentTurns({ max: 12 }) : null;
-    } catch (err) {
-      log.warn("recentTurns failed:", roomId, errorMessage(err));
-    }
-    try {
-      const result = await room.proposeLearningSkill({
-        instruction: body.instruction || "",
-        turns,
-        force: body.force !== false,
-      });
-      return sendJson(res, result.ok ? 201 : 200, result);
-    } catch (err) {
-      return sendJson(res, 500, { error: errorMessage(err) });
-    }
-  }
-
-  /* E22 files */
-  const filesMatch = pathname.match(ROUTES.roomFiles);
-  if (filesMatch && method === "GET") {
-    const roomId = safeDecode(filesMatch[1]);
-    if (badPathId(roomId) || !roomExists(app, roomId)) return notFound(res, "room not found");
-    return sendJson(res, 200, { room_id: roomId, files: roomFileEntries(app, roomId) });
-  }
-
-  /* E23 one file */
-  const fileMatch = pathname.match(ROUTES.roomFile);
-  if (fileMatch && method === "GET") {
-    const roomId = safeDecode(fileMatch[1]);
-    const fileId = safeDecode(fileMatch[2]);
-    if (badPathId(roomId) || badPathId(fileId) || !roomExists(app, roomId)) {
-      return notFound(res, "room or file not found");
-    }
-    const result = filePreview(app, roomId, fileId);
-    return sendJson(res, result.status, result.body);
-  }
-
-  /* E24 say */
-  const sayMatch = pathname.match(ROUTES.roomSay);
-  if (sayMatch && method === "POST") {
-    const roomId = safeDecode(sayMatch[1]);
-    if (badPathId(roomId)) return notFound(res, "room not found");
-    const body = await readJson(req);
-    const result = await roomSay(app, roomId, body.content, readChatEffort(body));
-    return sendJson(res, result.status, result.body);
-  }
-
-  const abortMatch = pathname.match(ROUTES.roomAbort);
-  if (abortMatch && method === "POST") {
-    const roomId = safeDecode(abortMatch[1]);
-    if (badPathId(roomId) || !roomExists(app, roomId)) return notFound(res, "room not found");
-    const body = await readJson(req);
-    if (body.round_id != null && typeof body.round_id !== "string") {
-      return sendJson(res, 400, { error: "round_id must be a string" });
-    }
-    const room = getRoomObject(app, roomId);
-    if (!room || typeof room.abortRound !== "function") {
-      return sendJson(res, 503, { error: "room runtime unavailable" });
-    }
-    const matchesRound = body.round_id == null || body.round_id === room.last_round_id;
-    const aborted = room.round_running > 0 && matchesRound && room.abortRound("Stopped by the operator");
-    return sendJson(res, 200, { ok: true, room_id: roomId, aborted });
-  }
-
-  /* E19 / E20 single room */
-  const roomMatch = pathname.match(ROUTES.room);
-  if (roomMatch && (method === "GET" || method === "PUT")) {
-    const roomId = safeDecode(roomMatch[1]);
-    if (badPathId(roomId)) return notFound(res, "room not found");
-    if (method === "GET") {
-      const snapshot = roomSnapshot(app, roomId);
-      if (!snapshot) return notFound(res, "room not found");
-      return sendJson(res, 200, snapshot);
-    }
-    const body = await readJson(req);
-    const result = await updateRoom(app, roomId, body);
-    return sendJson(res, result.status, result.body);
-  }
-
   /* E25 persisted event replay */
   const threadMatch = pathname.match(ROUTES.threadEvents);
   if (threadMatch && method === "GET") {
@@ -3914,58 +2484,13 @@ async function handleApi(app, req, res, url) {
     if (!threadId || threadId.includes("/")) return notFound(res, "not found");
     const afterSeq = Math.max(0, qInt(url, "after_seq", 0));
     const limit = clamp(qInt(url, "limit", 500), 0, 5000);
-    if (url.searchParams.get("view") === "timeline" && threadId.startsWith("room:")) {
-      const roomId = threadId.slice(5);
-      if (!roomSnapshot(app, roomId)) return notFound(res, "room not found");
-      return sendJson(res, 200, { thread_id: threadId, ...app.store.recentRoomTimeline(roomId, afterSeq, Math.min(1200, limit)) });
-    }
-    let events = listEvents(app, { threadId, afterSeq, limit });
-    if (!events.length && threadId.startsWith("room:")) {
-      // tolerate a backend that persisted the bare room id as thread_id
-      events = listEvents(app, { threadId: threadId.slice(5), afterSeq, limit });
-    }
-    if (!events.length && threadId.startsWith("chief:")) {
-      const ticketId = threadId.slice(6);
-      const recent = listEvents(app, { afterSeq, limit: clamp(limit * 4, limit, 5000) });
-      events = recent.filter(
-        (event) =>
-          event.thread_id === threadId ||
-          event.payload?.thread_id === threadId ||
-          event.payload?.ticket_id === ticketId,
-      );
-    }
+    const events = listEvents(app, { threadId, afterSeq, limit });
     return sendJson(res, 200, { thread_id: threadId, events });
   }
 
   /* E26 SSE */
   if (method === "GET" && pathname === "/api/events") {
     return handleSse(app, req, res, url);
-  }
-
-  /* E27 tickets */
-  if (method === "GET" && pathname === "/api/tickets") {
-    return sendJson(res, 200, listTickets(app, 50));
-  }
-
-  /* E28 threads */
-  if (method === "GET" && pathname === "/api/threads") {
-    const threads = listTickets(app, 50)
-      .filter((ticket) => ticket.thread_id)
-      .map((ticket) => ({
-        id: ticket.thread_id,
-        source_id: "cli",
-        status: ["working", "queued"].includes(String(ticket.state)) ? "active" : "idle",
-        subscriptions: [ticket.id],
-      }));
-    return sendJson(res, 200, threads);
-  }
-
-  /* E29 task */
-  if (method === "POST" && pathname === "/api/task") {
-    const body = await readJson(req);
-    const prompt = typeof body.prompt === "string" ? body.prompt : "";
-    if (!prompt.trim()) return sendJson(res, 400, { error: "prompt is required" });
-    return sendJson(res, 202, submitTask(app, prompt, readChatEffort(body)));
   }
 
   /* diagnostics (extra, AgentFusion-only) */

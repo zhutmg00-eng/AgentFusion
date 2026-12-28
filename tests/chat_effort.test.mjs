@@ -1,7 +1,12 @@
 import "./_helpers/env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BotRunner } from "../src/engine/bot.js";
+import path from "node:path";
+import { TEST_DATA_ROOT } from "./_helpers/env.mjs";
+import { HarnessRunner } from "../src/harness/runner.js";
+import { HarnessManager } from "../src/harness/manager.js";
+import { Store } from "../src/store.js";
+import { EventBus } from "../src/events.js";
 import { createEngine } from "../src/engine/runtime.js";
 
 function fakeSession(initial = "medium") {
@@ -16,7 +21,7 @@ function fakeSession(initial = "medium") {
 }
 
 test("turn-local effort restores after SDK failure and does not leak to a queued turn", async () => {
-  const runner = new BotRunner({bot:{id:"writer"}});
+  const runner = new HarnessRunner({});
   const session = fakeSession();
   runner.ensureSession = async () => session;
   session.prompt = async function(prompt) {
@@ -27,6 +32,7 @@ test("turn-local effort restores after SDK failure and does not leak to a queued
   assert.match(first.error,/controlled test failure/);
   assert.equal(next.error,undefined);
   assert.deepEqual(session.reads,[["fail","high"],["default","medium"]]);
+  assert.equal(session.thinkingLevel, "medium");
 });
 
 
@@ -36,7 +42,7 @@ test("real pi session serializes each official DeepSeek effort on its own HTTP r
     provider:"deepseek", apiKey:"test-key-not-real", defaultModel:modelId,
     fetchImpl:async () => ({ok:true,status:200,json:async () => ({data:[{id:modelId}]})}),
   });
-  const runner = new BotRunner({bot:{id:"wire",model:modelId,thinking_level:"off"},engine,tools:[],readOnly:true});
+  const runner = new HarnessRunner({engine,model:modelId,thinkingLevel:"off",readOnly:true,allowSubagents:false});
   const fetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (target, options) => {
@@ -62,31 +68,72 @@ test("real pi session serializes each official DeepSeek effort on its own HTTP r
     assert.equal(runner.session.thinkingLevel,"off");
   } finally {
     globalThis.fetch=fetch;
-    await runner.dispose();
+    runner.dispose();
   }
 });
 
 
 
-test("HTTP carries independent per-turn effort for Chief, DM and a room, rejects invalid levels", async () => {
+test("HTTP carries independent per-turn effort for harness sessions and rejects invalid levels", async () => {
   const {startServer} = await import("../src/api/server.js");
   const server = await startServer({host:"127.0.0.1",port:0,skipGateway:true});
   try {
-    let chief,dm,group;
-    const gotChief = new Promise(resolve=>{chief=resolve;});
-    const gotDm = new Promise(resolve=>{dm=resolve;});
-    const gotRoom = new Promise(resolve=>{group=resolve;});
-    server.app.runChief = async input => { chief(input.thinkingLevel); return {text:"done"}; };
-    server.app.dm.say = (_id,_text,options) => { dm(options.thinkingLevel); return {status:"accepted"}; };
-    const room=await server.app.rooms.create({title:"普通群聊",owner_id:"boss",members:["boss","reviewer"]});
-    server.app.rooms.get(room.room_id).runRound=async input => group(input.thinkingLevel);
+    const got = [];
+    const create = server.app.harness.create.bind(server.app.harness);
+    server.app.harness.create = (input) => {
+      const session = create(input);
+      session._enqueueTurn = () => Promise.resolve();
+      const say = session.say.bind(session);
+      session.say = async (options) => {
+        got.push(options.thinkingLevel);
+        return say(options);
+      };
+      return session;
+    };
     const post = (route,body) => fetch(server.url+route,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-    const routes = [["/api/task",{prompt:"one"},"high"],["/api/dm/reviewer/say",{content:"two"},"max"],
-      ["/api/rooms/"+room.room_id+"/say",{content:"three"},"low"]];
-    for(const [route,body,level] of routes) {
-      assert.equal((await post(route,{...body,thinking_level:{malformed:true}})).status,400);
-      assert.ok((await post(route,{...body,thinking_level:level})).ok);
-    }
-    assert.deepEqual(await Promise.all([gotChief,gotDm,gotRoom]),["high","max","low"]);
+    assert.equal((await post("/api/sessions",{prompt:"one",thinking_level:{malformed:true}})).status,400);
+    assert.equal((await post("/api/sessions",{prompt:"one",thinking_level:"turbo"})).status,400);
+    const created = await post("/api/sessions",{preset:"collaborate",prompt:"one",thinking_level:"high"});
+    assert.equal(created.status,201);
+    const sessionId = (await created.json()).session_id;
+    const follow = (body) => post("/api/sessions/"+sessionId+"/messages",body);
+    assert.equal((await follow({content:"two",thinking_level:{malformed:true}})).status,400);
+    assert.equal((await follow({content:"two",thinking_level:"turbo"})).status,400);
+    assert.equal((await follow({content:"two",thinking_level:"max"})).status,202);
+    assert.equal((await follow({content:"three",thinking_level:"low"})).status,202);
+    assert.equal((await follow({content:"four"})).status,202);
+    assert.deepEqual(got,["high","max","low",undefined]);
   } finally {await server.close();}
+});
+
+test("HarnessSession applies an explicit thinking_level strictly per turn and keeps omitted/off turns non-strict", async (t) => {
+  const store = new Store(path.join(TEST_DATA_ROOT, "data", "effort-session.db"));
+  const events = new EventBus(store);
+  t.after(() => store.close());
+  const calls = [];
+  const manager = new HarnessManager({
+    store, events, engine: null,
+    runnerFactory: () => ({
+      engine: null,
+      run: async (options) => {
+        calls.push({ thinkingLevel: options.thinkingLevel, strict: options.strictThinkingLevel, prompt: options.prompt });
+        return { text: "ok", segments: ["ok"], toolsUsed: [], ms: 1, model: "m" };
+      },
+      dispose() {},
+    }),
+  });
+  const session = manager.create({ session_id: "effort-sess", preset: "collaborate" });
+  await session.say({ content: "explicit", thinkingLevel: "high" });
+  await session.waitForIdle();
+  await session.say({ content: "default" });
+  await session.waitForIdle();
+  await session.say({ content: "off", thinkingLevel: "off" });
+  await session.waitForIdle();
+  assert.deepEqual(calls, [
+    { thinkingLevel: "high", strict: true, prompt: "explicit" },
+    { thinkingLevel: undefined, strict: false, prompt: "default" },
+    { thinkingLevel: "off", strict: false, prompt: "off" },
+  ]);
+  assert.equal(session.state, "ready");
+  manager.dispose();
 });

@@ -61,6 +61,33 @@ export class EventBus {
     return out;
   }
 
+  /**
+   * Fan out a high-frequency live event (token deltas, subagent activity)
+   * without persisting it to SQLite. SSE clients receive it in real time; replay
+   * and the events table stay bounded because final states are persisted separately.
+   */
+  publishEphemeral(input = {}) {
+    const topic = String(input.topic || "").trim();
+    if (!topic) return null;
+    const evt = {
+      seq: null,
+      ts: Date.now() / 1000,
+      topic,
+      sender: input.sender || "system",
+      payload: input.payload || {},
+      thread_id: input.thread_id === undefined ? null : input.thread_id,
+      ephemeral: true,
+    };
+    for (const fn of Array.from(this.listeners)) {
+      try {
+        fn(evt);
+      } catch (err) {
+        log.warn("listener failed", topic, err?.message || err);
+      }
+    }
+    return evt;
+  }
+
   list({ thread_id = undefined, after_seq = 0, limit = 2000 } = {}) {
     return this.store.listEvents({ thread_id, after_seq, limit });
   }

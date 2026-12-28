@@ -1,11 +1,11 @@
 /**
- * Group file space for one room.
+ * Task file space for one harness session.
  *
- * Vision requirement: a dedicated file agent (librarian) organizes group files,
- * and when a file's address changes every member is told in real time. Members
- * therefore reference files by stable `file_id`, never by path.
+ * Every session owns a small file store for inputs (attachments the user sent)
+ * and deliverables (files the assistant saves with `task_file_save`). Files are
+ * referenced by a stable 8-hex `file_id`; moving a file keeps its `file_id`.
  *
- * Disk layout: <DATA>/rooms/<roomId>/files/<relative posix path>
+ * Disk layout: <DATA>/harness/files/<sessionId>/<relative posix path>
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -13,7 +13,7 @@ import crypto from "node:crypto";
 import { DIRS, assertNotC } from "../config.js";
 import { createLogger } from "../log.js";
 
-const log = createLogger("files");
+const log = createLogger("harness.files");
 const MAX_READ_BYTES = 200_000;
 const MAX_PAGED_READ_BYTES = 2_000_000;
 const PAGE_CHARS = 6000;
@@ -22,11 +22,10 @@ function toPosix(p) {
   return String(p).replaceAll("\\", "/");
 }
 
-function sanitizeRelative(input, fallbackName = "file.md") {
+export function sanitizeRelative(input, fallbackName = "file.md") {
   let raw = String(input ?? "").trim();
   raw = raw.replaceAll("\\", "/");
   if (!raw) raw = fallbackName;
-  // Drop drive letters / leading slashes, collapse traversal.
   raw = raw.replace(/^[a-zA-Z]:/, "").replace(/^\/+/, "");
   const parts = [];
   for (const part of raw.split("/")) {
@@ -39,19 +38,19 @@ function sanitizeRelative(input, fallbackName = "file.md") {
 
 export class FileSpace {
   /**
-   * @param {{roomId:string, root?:string, store:object, events:object}} options
+   * @param {{sessionId:string, root?:string, store:object, events?:object}} options
    */
-  constructor({ roomId, root, store, events }) {
-    if (!roomId) throw new Error("FileSpace requires roomId");
-    this.roomId = String(roomId);
+  constructor({ sessionId, root, store, events }) {
+    if (!sessionId) throw new Error("FileSpace requires sessionId");
+    this.sessionId = String(sessionId);
     this.store = store;
     this.events = events;
-    this.root = assertNotC(root || path.join(DIRS.rooms, this.roomId, "files"), "room files root");
+    this.root = assertNotC(root || path.join(DIRS.harness, "files", this.sessionId), "session files root");
     fs.mkdirSync(this.root, { recursive: true });
   }
 
   get threadId() {
-    return `room:${this.roomId}`;
+    return `session:${this.sessionId}`;
   }
 
   absPath(relPath) {
@@ -59,7 +58,7 @@ export class FileSpace {
     const abs = path.resolve(this.root, rel);
     const rootWithSep = this.root.endsWith(path.sep) ? this.root : this.root + path.sep;
     if (abs !== this.root && !abs.startsWith(rootWithSep)) {
-      throw new Error(`path escapes room file space: ${relPath}`);
+      throw new Error(`path escapes session file space: ${relPath}`);
     }
     return { abs, rel: toPosix(path.relative(this.root, abs)) };
   }
@@ -72,9 +71,9 @@ export class FileSpace {
     }
   }
 
-  /** @returns {Array<{room_id,file_id,path,description,tags,updated_at}>} */
+  /** @returns {Array<{session_id,file_id,path,description,tags,updated_at}>} */
   list() {
-    return this.store.listRoomFiles(this.roomId);
+    return this.store.listHarnessFiles(this.sessionId);
   }
 
   index() {
@@ -84,7 +83,7 @@ export class FileSpace {
   }
 
   get(fileId) {
-    return this.store.getRoomFile(this.roomId, fileId);
+    return this.store.getHarnessFile(this.sessionId, fileId);
   }
 
   fileIdForPath(relPath) {
@@ -97,7 +96,7 @@ export class FileSpace {
    * Save (create or overwrite at the same path) a text file.
    * @returns {Promise<{file_id:string,path:string,name:string,description:string,tags:string[],updated_at:string}>}
    */
-  async save({ name, content, description = "", tags = [], actor = "librarian" } = {}) {
+  async save({ name, content, description = "", tags = [], actor = "assistant" } = {}) {
     if (content === undefined || content === null) throw new Error("content is required");
     const { abs, rel } = this.absPath(name);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -105,7 +104,7 @@ export class FileSpace {
 
     const existing = this.list().find((f) => f.path === rel);
     const fileId = existing?.file_id || crypto.randomBytes(4).toString("hex");
-    const rec = this.store.upsertRoomFile(this.roomId, {
+    const rec = this.store.upsertHarnessFile(this.sessionId, {
       file_id: fileId,
       path: rel,
       description,
@@ -122,18 +121,18 @@ export class FileSpace {
       replaced: Boolean(existing),
     };
     await this.events?.publish?.({
-      topic: `room.${this.roomId}.file_saved`,
+      topic: `session.${this.sessionId}.file_saved`,
       sender: actor,
       payload,
       thread_id: this.threadId,
     });
-    log.info("saved", this.roomId, rec.file_id, rec.path);
+    log.info("saved", this.sessionId, rec.file_id, rec.path);
     return rec;
   }
 
   /** Read a file by stable file_id. */
   read({ fileId } = {}) {
-    const rec = this.store.getRoomFile(this.roomId, fileId);
+    const rec = this.store.getHarnessFile(this.sessionId, fileId);
     if (!rec) throw new Error(`file_id not found: ${fileId}`);
     const { abs } = this.absPath(rec.path);
     if (!fs.existsSync(abs)) {
@@ -156,11 +155,11 @@ export class FileSpace {
     };
   }
 
-  _roomFileIdHint(fileId) {
+  _fileIdHint(fileId) {
     const input = String(fileId).toLowerCase();
     if (!/^[0-9a-f]{7,9}$/.test(input)) return null;
     let near = null;
-    for (const { file_id: id } of this.store.listRoomFiles?.(this.roomId) || []) {
+    for (const { file_id: id } of this.store.listHarnessFiles?.(this.sessionId) || []) {
       if (typeof id !== "string" || !/^[0-9a-f]{8}$/.test(id)) continue;
       let first = 0;
       while (first < input.length && input[first] === id[first]) first++;
@@ -182,17 +181,17 @@ export class FileSpace {
    * Never return an incomplete page without an explicit continuation.
    */
   readPage({ fileId, startLine = 1, lineCount = 60, startColumn = 1, contains = "" } = {}) {
-    const rec = this.store.getRoomFile(this.roomId, fileId);
+    const rec = this.store.getHarnessFile(this.sessionId, fileId);
     if (!rec) {
-      const hint = this._roomFileIdHint(fileId);
+      const hint = this._fileIdHint(fileId);
       const recovery = hint ? `\nVerify file_id=${hint} and retry with the exact ID. No file was read.`
-        : "\nUse room_file_list to find the exact file_id. No file was read.";
-      throw Object.assign(new Error("file_id not found: " + fileId + recovery), { code: "ROOM_FILE_ID_NOT_FOUND" });
+        : "\nUse task_file_list to find the exact file_id. No file was read.";
+      throw Object.assign(new Error("file_id not found: " + fileId + recovery), { code: "SESSION_FILE_ID_NOT_FOUND" });
     }
     const { abs } = this.absPath(rec.path);
     const stat = fs.statSync(abs);
     if (!stat.isFile()) throw new Error("不是普通文件：" + rec.path);
-    if (stat.size > MAX_PAGED_READ_BYTES) throw new Error("文件超过 2 MB，请先分割后再通过群文件读取。");
+    if (stat.size > MAX_PAGED_READ_BYTES) throw new Error("文件超过 2 MB，请先分割后再通过任务文件读取。");
     const positiveInt = (value, name, max = Number.MAX_SAFE_INTEGER) => {
       if (!Number.isSafeInteger(value) || value < 1 || value > max)
         throw new Error(name + " 必须是 1 到 " + max + " 的整数。");
@@ -246,12 +245,9 @@ export class FileSpace {
     };
   }
 
-  /**
-   * Move/rename a file. Members keep using the same file_id; everyone is notified
-   * so nobody looks for the old path.
-   */
-  async move({ fileId, path: newPath, description, actor = "librarian" } = {}) {
-    const rec = this.store.getRoomFile(this.roomId, fileId);
+  /** Move/rename a file. The file_id is preserved. */
+  async move({ fileId, path: newPath, description, actor = "assistant" } = {}) {
+    const rec = this.store.getHarnessFile(this.sessionId, fileId);
     if (!rec) throw new Error(`file_id not found: ${fileId}`);
     const target = newPath || rec.path;
     const { abs: oldAbs } = this.absPath(rec.path);
@@ -261,7 +257,7 @@ export class FileSpace {
       if (fs.existsSync(newAbs)) throw new Error(`target already exists: ${newRel}`);
       fs.renameSync(oldAbs, newAbs);
     }
-    const next = this.store.upsertRoomFile(this.roomId, {
+    const next = this.store.upsertHarnessFile(this.sessionId, {
       file_id: rec.file_id,
       path: newRel,
       description: description === undefined ? rec.description : description,
@@ -277,24 +273,17 @@ export class FileSpace {
       actor,
     };
     await this.events?.publish?.({
-      topic: `room.${this.roomId}.file_moved`,
+      topic: `session.${this.sessionId}.file_moved`,
       sender: actor,
       payload,
       thread_id: this.threadId,
     });
-    // Real-time sync requirement: put a notice in front of every member's next turn.
-    this.store.addNotice?.({
-      parent_room_id: this.roomId,
-      child_room_id: null,
-      kind: "file_moved",
-      text: `群文件「${payload.name}」地址已变更：${rec.path} → ${next.path}。请继续使用 file_id ${next.file_id} 读取，不要缓存旧路径。`,
-    });
-    log.info("moved", this.roomId, next.file_id, rec.path, "→", next.path);
+    log.info("moved", this.sessionId, next.file_id, rec.path, "→", next.path);
     return next;
   }
 
-  remove({ fileId, actor = "librarian" } = {}) {
-    const rec = this.store.getRoomFile(this.roomId, fileId);
+  remove({ fileId, actor = "assistant" } = {}) {
+    const rec = this.store.getHarnessFile(this.sessionId, fileId);
     if (!rec) throw new Error(`file_id not found: ${fileId}`);
     try {
       const { abs } = this.absPath(rec.path);
@@ -307,13 +296,13 @@ export class FileSpace {
   }
 
   deleteRow(fileId) {
-    this.store.deleteRoomFile(this.roomId, fileId);
+    this.store.deleteHarnessFile(this.sessionId, fileId);
   }
 
-  /** Compact index text injected into member instructions. */
+  /** Compact index text injected into the model prompt. */
   indexText({ max = 40 } = {}) {
     const files = this.list().slice(0, max);
-    if (!files.length) return "（群文件空间为空）";
+    if (!files.length) return "（任务文件空间为空）";
     return files
       .map((f) => `- file_id=${f.file_id} · ${path.posix.basename(f.path)}${f.description ? ` — ${f.description}` : ""}`)
       .join("\n");
@@ -322,4 +311,27 @@ export class FileSpace {
 
 export function createFileSpace(options) {
   return new FileSpace(options);
+}
+
+/** Absolute root of a session's file space (used by HTTP download/preview). */
+export function sessionFileRoot(sessionId) {
+  return assertNotC(path.join(DIRS.harness, "files", String(sessionId)), "session files root");
+}
+
+/** Resolve a stored relative path inside the session file space; rejects traversal. */
+export function resolveSessionFilePath(sessionId, relPath, { allowWorkspace = false } = {}) {
+  const root = path.resolve(sessionFileRoot(sessionId));
+  const raw = String(relPath ?? "");
+  if (!raw) return null;
+  if (path.isAbsolute(raw)) {
+    const abs = path.resolve(raw);
+    const insideRoot = abs === root || abs.startsWith(root + path.sep);
+    const insideWorkspace = allowWorkspace && abs.startsWith(path.resolve(DIRS.workspace) + path.sep);
+    return insideRoot || insideWorkspace ? abs : null;
+  }
+  const parts = raw.split(/[\\/]+/).filter(Boolean);
+  if (!parts.length || parts.some((part) => part === "..")) return null;
+  const abs = path.resolve(root, ...parts);
+  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
+  return abs;
 }

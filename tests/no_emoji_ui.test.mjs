@@ -4,8 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { avatar, roleIconSvg, brandMarkSvg, profileFor } from "../web/js/avatars.js";
-import { roomSkeletonHTML } from "../web/js/ui.js";
+import { ICONS, escapeHtml, escapeAttr } from "../web/js/ui.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -38,51 +37,40 @@ describe("Zero-Emoji Frontend & Geometric SVG Iconography", () => {
     assert.deepEqual(violations, [], `Found unexpected emojis:\n${violations.join("\n")}`);
   });
 
-  it("renders crisp geometric SVG emblems and strips any backend emoji metadata", () => {
-    const builtInRoles = ["chief", "boss", "coder", "reviewer", "librarian", "explore", "plan", "writer", "analyst", "general"];
-    for (const id of builtInRoles) {
-      const bot = { id, name: `Bot ${id}`, emoji: "🤖🔥🧠" };
-      const prof = profileFor(id, bot);
-      assert.equal(prof.emoji, "", `profileFor(${id}) must not expose emoji`);
-
-      const avHtml = avatar(id, 32, { bot });
-      assert.match(avHtml, /<svg\b/i, `avatar(${id}) must render inline SVG`);
-      assert.equal(EMOJI_RX.test(avHtml), false, `avatar(${id}) must not contain emojis`);
-
-      const roleSvg = roleIconSvg(id, bot);
-      assert.match(roleSvg, /<svg\b/i, `roleIconSvg(${id}) must render inline SVG`);
-      assert.equal(EMOJI_RX.test(roleSvg), false, `roleIconSvg(${id}) must not contain emojis`);
+  it("ships geometric SVG icons in ui.js and escapes user text without emojis", () => {
+    const entries = Object.entries(ICONS);
+    assert.ok(entries.length >= 30, "the shared icon set should cover the harness UI");
+    for (const [name, svg] of entries) {
+      assert.match(svg, /^<svg\b/i, `ICONS.${name} must be inline SVG`);
+      assert.match(svg, /viewBox="0 0 20 20"/);
+      assert.equal(EMOJI_RX.test(svg), false, `ICONS.${name} must not contain emojis`);
     }
+    assert.equal(escapeHtml(`<img src=x onerror="alert(1)">`), "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    assert.equal(escapeAttr("a\nb"), "a b");
 
-    const customHtml = avatar("custom_bot", 32, { bot: { id: "custom_bot", name: "Custom Bot", emoji: "🚀" } });
-    assert.match(customHtml, /class="avatar mono/, "custom bot renders clean monogram avatar");
-    assert.equal(EMOJI_RX.test(customHtml), false, "custom bot avatar must not contain emojis");
-
-    const mark = brandMarkSvg(28);
-    assert.match(mark, /<svg\b/i);
-    assert.equal(EMOJI_RX.test(mark), false);
+    const html = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
+    assert.match(html, /class="brand-mark"/);
+    assert.match(html, /<svg\b/);
   });
 
-  it("renders staggered room-list skeleton loader rows with reduced-motion CSS support", () => {
-    const html = roomSkeletonHTML(4);
-    const rows = html.match(/class="room-skeleton-row"/g) || [];
-    assert.equal(rows.length, 4);
-    assert.match(html, /--skel-i:0/);
-    assert.match(html, /--skel-i:3/);
-    assert.match(html, /aria-hidden="true"/);
-    assert.match(html, /class="skel-block skel-avatar"/);
-    assert.match(html, /class="skel-block skel-line is-title"/);
-    assert.match(html, /class="skel-block skel-line is-sub"/);
-    assert.equal(EMOJI_RX.test(html), false);
-
-    const clamped = roomSkeletonHTML(99);
-    assert.equal((clamped.match(/class="room-skeleton-row"/g) || []).length, 8);
-
+  it("ships the single-harness workbench styles with dark theme, responsive layout and reduced-motion support", () => {
     const css = fs.readFileSync(path.join(ROOT, "web", "app.css"), "utf8");
-    assert.match(css, /\.room-skeleton-row\s*\{/);
-    assert.match(css, /@keyframes\s+skel-shimmer/);
-    assert.match(css, /@keyframes\s+room-enter/);
-    assert.match(css, /\.sidebar\.is-rail\s+\.room-skeleton-row/);
+    assert.match(css, /\[data-theme="dark"\]\s*\{/);
     assert.match(css, /prefers-reduced-motion:\s*reduce/);
+    assert.match(css, /@media\s*\(max-width:\s*900px\)/);
+    assert.match(css, /@media\s*\(max-width:\s*620px\)/);
+    assert.match(css, /\.subrun-card\s*\{/);
+    assert.match(css, /\.preset-card\s*\{/);
+    assert.match(css, /\.tool-row\s*\{/);
+    assert.match(css, /\.approval-card\s*\{/);
+    assert.doesNotMatch(css, /\.room-skeleton-row/);
+
+    const html = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
+    for (const id of ["btn-new-task", "btn-nav-workbench", "project-list", "session-list", "btn-settings", "inspector"]) {
+      assert.ok(html.includes(`id="${id}"`), `index.html should keep the single-harness control #${id}`);
+    }
+    assert.doesNotMatch(html, /群聊|Chief|私聊|智能体成员/);
+    assert.ok(html.includes('src="/static/js/app.js"'));
+    assert.ok(!/https?:\/\//.test(html), "index.html should not load external CDN assets");
   });
 });

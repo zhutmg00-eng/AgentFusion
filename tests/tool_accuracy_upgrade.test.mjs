@@ -34,10 +34,10 @@ import {
 import { checkToolCall } from "../src/hooks.js";
 import { stableStringify } from "../src/engine/cache_optimizer.js";
 import { isKnownToolset, isDynamicToolset, filterDynamicTools } from "../src/toolsets.js";
-import { buildBot, extensionPolicyForBot } from "../src/engine/archetypes.js";
 import { Store } from "../src/store.js";
 import { createApproval } from "../src/approval.js";
-import { createRoomTools } from "../src/rooms/tools.js";
+import { HarnessRunner } from "../src/harness/runner.js";
+import { getPreset } from "../src/harness/presets.js";
 
 describe("Tool Calling Upgrade — MCP/Plugin Resolution, Schema Coercion & Validation", () => {
   it("resolves MCP and plugin qualified names and unique bare names without guessing ambiguous ones", () => {
@@ -244,7 +244,7 @@ describe("Tool Calling Upgrade — MCP/Plugin Resolution, Schema Coercion & Vali
     assert.equal(norm.$id, undefined);
   });
 
-  it("integrates MCP & Plugins cleanly into toolsets, archetypes, approval, and createRoomTools", () => {
+  it("integrates MCP & Plugins cleanly into toolsets, approval, and the harness tool surface", () => {
     // Toolsets
     assert.equal(isKnownToolset("mcp"), true);
     assert.equal(isKnownToolset("plugins"), true);
@@ -264,14 +264,6 @@ describe("Tool Calling Upgrade — MCP/Plugin Resolution, Schema Coercion & Vali
       filterDynamicTools(mockTools, { readOnly: true }).map((t) => t.name),
       ["mcp__srv__read"],
     );
-
-    // Archetypes extension policy
-    const coder = buildBot("coder");
-    assert.equal(extensionPolicyForBot(coder).mcp, true);
-    assert.equal(extensionPolicyForBot({ ...coder, disabled_toolsets: ["mcp"] }).mcp, false);
-    const boss = buildBot("boss");
-    assert.equal(extensionPolicyForBot(boss).mcp, false);
-    assert.equal(extensionPolicyForBot(boss, { can_use_mcp: true }).mcp, true);
 
     // Approval classification for MCP & Plugin tools
     const store = new Store(path.join(TEST_DB_DIR, "approval-mcp.db"));
@@ -298,14 +290,7 @@ describe("Tool Calling Upgrade — MCP/Plugin Resolution, Schema Coercion & Vali
     assert.equal(roPlugin.decision, "allow");
     assert.equal(roPlugin.patternKey, "plugin:notes:list");
 
-    // createRoomTools mounts MCP + Plugin tools when passed
-    const fakeRoom = {
-      room_id: "r-ext",
-      owner_id: "boss",
-      isOwner: () => false,
-      listMembers: () => [],
-      botArchetype: () => "coder",
-    };
+    // The main harness mounts MCP + Plugin tools; disabled toolsets, read-only presets and subagents filter them out.
     const fakeMcp = {
       getCustomTools: () => [
         { name: "mcp__demo__ping", description: "Ping", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [{ type: "text", text: "ok" }] }) },
@@ -316,15 +301,32 @@ describe("Tool Calling Upgrade — MCP/Plugin Resolution, Schema Coercion & Vali
         { name: "plugin__demo__hello", description: "Hello", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [{ type: "text", text: "hi" }] }) },
       ],
     };
-    const roomTools = createRoomTools({
-      room: fakeRoom,
-      botId: "coder",
-      permissions: { can_use_mcp: true, can_use_plugins: true },
-      mcpManager: fakeMcp,
-      pluginManager: fakePlug,
-    });
-    assert.ok(roomTools.some((t) => t.name === "mcp__demo__ping"));
-    assert.ok(roomTools.some((t) => t.name === "plugin__demo__hello"));
+    const namesFor = (options) => new HarnessRunner({ sessionId: "ext-harness", mcpManager: fakeMcp, pluginManager: fakePlug, ...options }).activeToolNames();
+
+    const full = namesFor({ preset: getPreset("collaborate") });
+    assert.ok(full.includes("mcp__demo__ping"));
+    assert.ok(full.includes("plugin__demo__hello"));
+
+    const noMcp = namesFor({ preset: getPreset("collaborate"), disabledToolsets: ["mcp"] });
+    assert.ok(!noMcp.includes("mcp__demo__ping"));
+    assert.ok(noMcp.includes("plugin__demo__hello"));
+
+    const noPlugins = namesFor({ preset: getPreset("collaborate"), disabledToolsets: ["plugins"] });
+    assert.ok(noPlugins.includes("mcp__demo__ping"));
+    assert.ok(!noPlugins.includes("plugin__demo__hello"));
+
+    // Review preset is read-only and disables mcp/plugins/web.
+    const review = namesFor({ preset: getPreset("review") });
+    assert.ok(!review.includes("mcp__demo__ping"));
+    assert.ok(!review.includes("plugin__demo__hello"));
+
+    // Read-only runners drop non-read-only dynamic tools; subagents never mount MCP/plugin tools.
+    const readOnly = namesFor({ preset: getPreset("collaborate"), readOnly: true });
+    assert.ok(!readOnly.includes("mcp__demo__ping"));
+    assert.ok(!readOnly.includes("plugin__demo__hello"));
+    const child = namesFor({ preset: getPreset("collaborate"), role: "subagent" });
+    assert.ok(!child.includes("mcp__demo__ping"));
+    assert.ok(!child.includes("plugin__demo__hello"));
   });
 
   it("supports self-healing <tool_use_error> wrapping, orphan tool_use backfill, concurrency batching, and Windows DOS/ADS path guards", async () => {

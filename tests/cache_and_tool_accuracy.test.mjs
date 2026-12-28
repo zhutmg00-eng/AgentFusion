@@ -32,9 +32,7 @@ import {
 import { PerfMonitor } from "../src/perf_monitor.js";
 import { computeTurnTelemetry } from "../src/engine/telemetry.js";
 import { createEngine } from "../src/engine/runtime.js";
-import { BotRunner } from "../src/engine/bot.js";
-import { buildBot } from "../src/engine/archetypes.js";
-import { DirectChatManager } from "../src/dm/manager.js";
+import { HarnessRunner } from "../src/harness/runner.js";
 
 describe("Prompt Cache Optimizer (dsh Three Assembly Lines & OpenCode Breakpoints)", () => {
   it("canonicalizes tool order and nested JSON Schema keys for byte-identical prefix hashes", () => {
@@ -401,7 +399,7 @@ describe("OpenCode 6-Strategy Multi-Pass Fuzzy Edit Engine", () => {
   });
 });
 
-describe("Staleness Tracker, Doom-Loop Guard, Error Enricher & Live BotRunner + PerfMonitor", () => {
+describe("Staleness Tracker, Doom-Loop Guard, Error Enricher & Live HarnessRunner + PerfMonitor", () => {
   it("detects external file modifications, blocks doom loops, and enriches ENOENT errors", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-acc-"));
     try {
@@ -444,17 +442,17 @@ describe("Staleness Tracker, Doom-Loop Guard, Error Enricher & Live BotRunner + 
     }
   });
 
-  it("enhances live BotRunner session edit tool with arg repair + fuzzy fallback and tracks optimization metrics in PerfMonitor", async () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "af-bot-acc-"));
-    const prevDataRoot = process.env.FUSION_DATA_ROOT;
+  it("enhances live HarnessRunner session edit tool with arg repair + fuzzy fallback and tracks optimization metrics in PerfMonitor", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "af-harness-acc-"));
     try {
       const engine = await createEngine({ skipGateway: true });
-      const bot = buildBot("coder");
-      const runner = new BotRunner({ bot, engine, cwd: tmpRoot, roomContext: { roomId: "r-opt", roomTitle: "优化室" } });
+      const project = { name: "优化室", root_path: tmpRoot };
+      const runner = new HarnessRunner({ sessionId: "r-opt", engine, project });
       const session = await runner.ensureSession();
 
-      // Verify static room appendix (no mutable files/timestamps)
-      assert.ok(session.systemPrompt.includes("r-opt"));
+      // Verify the static system prompt carries the project binding (no mutable files/timestamps)
+      assert.ok(runner.buildSystemPrompt().includes("优化室"));
+      assert.ok(runner.buildSystemPrompt().includes(tmpRoot));
 
       // Verify edit tool has wrapped prepareArguments & fuzzy execute recovery
       const targetFile = path.join(tmpRoot, "demo.js");
@@ -478,7 +476,6 @@ describe("Staleness Tracker, Doom-Loop Guard, Error Enricher & Live BotRunner + 
 
       runner.dispose();
     } finally {
-      if (prevDataRoot !== undefined) process.env.FUSION_DATA_ROOT = prevDataRoot;
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
 
@@ -513,24 +510,24 @@ describe("Staleness Tracker, Doom-Loop Guard, Error Enricher & Live BotRunner + 
     pm.dispose();
   });
 
-  it("emits DM project header only on first turn or project change (dsh delta runtime facts)", () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-dm-delta-"));
+  it("emits the deferred project reminder only on first turn or project change (delta runtime facts)", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-harness-delta-"));
     try {
-      const dm = new DirectChatManager({});
       const proj = { id: "p1", name: "MyApp", root_path: tmpDir };
-      // Simulate ready runner on turn 2
-      dm._runners.set("coder", { isReady: true });
+      const runner = new HarnessRunner({ sessionId: "delta-1", project: proj });
 
-      const p1 = dm._buildPrompt("coder", "First message", proj);
-      assert.ok(p1.includes("当前绑定的项目工作目录"));
+      const p1 = runner._decoratePrompt("First message");
+      assert.ok(p1.startsWith("First message"));
+      assert.ok(p1.includes("MyApp"), "first turn injects the project reminder");
 
-      const p2 = dm._buildPrompt("coder", "Second message", proj);
-      assert.ok(!p2.includes("当前绑定的项目工作目录"), "second turn with unchanged project should omit redundant header");
-      assert.ok(p2.includes("Second message"));
+      const p2 = runner._decoratePrompt("Second message");
+      assert.equal(p2, "Second message", "unchanged project facts are not repeated on later turns");
 
-      const proj2 = { id: "p2", name: "OtherApp", root_path: tmpDir };
-      const p3 = dm._buildPrompt("coder", "Third message", proj2);
-      assert.ok(p3.includes("OtherApp"), "project switch should re-emit updated delta header");
+      runner.project = { id: "p2", name: "OtherApp", root_path: tmpDir };
+      const p3 = runner._decoratePrompt("Third message");
+      assert.ok(p3.startsWith("Third message"));
+      assert.ok(p3.includes("OtherApp"), "project switch re-emits an updated reminder");
+      assert.ok(!p3.includes("MyApp"));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

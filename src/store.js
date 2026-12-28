@@ -1,13 +1,14 @@
 /**
  * SQLite persistence for AgentFusion (node:sqlite, no third-party deps).
  *
- * Tables follow docs/FUSION_SPEC.md §4; the method surface follows §3 plus a few
- * helpers used by the room engine and the HTTP layer.
+ * Primary tables: harness_sessions / harness_messages / harness_files /
+ * harness_subruns (single-harness architecture) plus events, usage, projects
+ * and appr_/mem_/skill_ tables owned by their modules. Legacy rooms/dm columns
+ * remain in the schema so old databases open without migration loss.
  *
  * Everything lives under DATA_ROOT (default D:\AgentFusion) — see config.js.
  */
 import { DatabaseSync } from "node:sqlite";
-import { timelineKinds, publicTimelineEvent } from "./rooms/public_timeline.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -110,6 +111,57 @@ CREATE TABLE IF NOT EXISTS dm_messages(
   ts TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_dm_messages_bot ON dm_messages(bot_id, id);
+CREATE TABLE IF NOT EXISTS harness_sessions(
+  session_id TEXT PRIMARY KEY,
+  title TEXT,
+  preset TEXT DEFAULT 'collaborate',
+  project_id TEXT,
+  status TEXT DEFAULT 'active',
+  state TEXT DEFAULT 'idle',
+  error TEXT,
+  model TEXT,
+  settings_json TEXT,
+  created_at TEXT,
+  updated_at TEXT,
+  last_message_at TEXT
+);
+CREATE TABLE IF NOT EXISTS harness_messages(
+  session_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  speaker TEXT,
+  content TEXT,
+  kind TEXT DEFAULT 'message',
+  meta_json TEXT,
+  ts TEXT,
+  PRIMARY KEY(session_id, seq)
+);
+CREATE TABLE IF NOT EXISTS harness_files(
+  session_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  path TEXT,
+  description TEXT,
+  tags_json TEXT,
+  updated_at TEXT,
+  PRIMARY KEY(session_id, file_id)
+);
+CREATE TABLE IF NOT EXISTS harness_subruns(
+  session_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  tool_call_id TEXT,
+  parent_run_id TEXT,
+  agent TEXT,
+  task TEXT,
+  status TEXT DEFAULT 'running',
+  result TEXT,
+  error TEXT,
+  usage_json TEXT,
+  ms INTEGER,
+  events_json TEXT,
+  created_at TEXT,
+  updated_at TEXT,
+  PRIMARY KEY(session_id, run_id)
+);
+CREATE INDEX IF NOT EXISTS idx_harness_subruns_session ON harness_subruns(session_id, created_at);
 `;
 
 function nowIso() {
@@ -333,7 +385,7 @@ export class Store {
       this.prepare("DELETE FROM room_messages WHERE room_id = ?").run(id);
       this.prepare("DELETE FROM room_files WHERE room_id = ?").run(id);
       this.prepare("DELETE FROM rooms WHERE room_id = ?").run(id);
-      // 证据记录（src/rooms/evidence.js 懒建表）：表不存在时忽略，避免旧库删房失败。
+      // 旧版证据记录表（已移除模块懒建）：表不存在时忽略，避免旧库清理失败。
       try {
         this.prepare("DELETE FROM ev_records WHERE room_id = ?").run(id);
       } catch {
@@ -587,30 +639,16 @@ export class Store {
     }));
   }
 
-  recentRoomTimeline(roomId, afterSeq, limit) {
-    const topics = timelineKinds.map((kind) => `room.${roomId}.${kind}`);
-    const query = this.prepare(`SELECT seq,ts,topic,payload FROM events
-      WHERE thread_id = ? AND seq > ? AND topic IN (${topics.map(() => "?").join(",")})
-      ORDER BY seq DESC LIMIT ?`);
-    const read = (thread) => query.all(thread, afterSeq, ...topics, limit + 1);
-    let rows = read("room:" + roomId);
-    if (!rows.length) rows = read(roomId); // legacy bare thread ID, same exact room topics
-    return {
-      has_earlier: rows.length > limit,
-      limit,
-      events: rows.slice(0, limit).reverse().map((row) => publicTimelineEvent(roomId, { ...row, payload: parseJson(row.payload, {}) })),
-    };
-  }
-
-  listRoomContextEvents(roomId, limit = 1001) {
+  /** Context-relevant events for one harness session (usage, compaction, tool health). */
+  listSessionContextEvents(sessionId, limit = 1001) {
     const max = Math.max(1, Math.min(Number(limit) || 1001, 5001));
     const rows = this.prepare(`SELECT seq, ts, topic, sender, payload, thread_id
       FROM events WHERE thread_id = ? AND (
-        topic LIKE 'worker.%.request_usage' OR topic LIKE 'worker.%.context_compacted'
-        OR topic LIKE 'worker.%.tool_invoked' OR topic LIKE 'worker.%.tool_result'
-        OR topic LIKE 'worker.%.tool_blocked'
-        OR (topic LIKE 'worker.%.tool_accuracy' AND json_extract(payload, '$.type') = 'loop_prevented'))
-      ORDER BY seq DESC LIMIT ?`).all(`room:${roomId}`, max);
+        topic LIKE 'harness.%.request_usage' OR topic LIKE 'harness.%.context_compacted'
+        OR topic LIKE 'harness.%.tool_invoked' OR topic LIKE 'harness.%.tool_result'
+        OR topic LIKE 'harness.%.tool_blocked'
+        OR (topic LIKE 'harness.%.tool_accuracy' AND json_extract(payload, '$.type') = 'loop_prevented'))
+      ORDER BY seq DESC LIMIT ?`).all(`session:${sessionId}`, max);
     return rows.reverse().map((r) => ({ ...r, seq: Number(r.seq), ts: Number(r.ts), payload: parseJson(r.payload, {}) }));
   }
 
@@ -930,6 +968,258 @@ export class Store {
     const clean = projectId ? String(projectId) : null;
     this.setKV(`dm.project.${String(botId || "").trim()}`, clean);
     return clean;
+  }
+
+  /* ------------------------------------------------------- harness sessions */
+
+  _harnessSessionFromRow(row) {
+    if (!row) return null;
+    return {
+      session_id: row.session_id,
+      title: row.title || "",
+      preset: row.preset || "collaborate",
+      project_id: row.project_id || null,
+      status: row.status || "active",
+      state: row.state || "idle",
+      error: row.error || null,
+      model: row.model || null,
+      settings: parseJson(row.settings_json, {}) || {},
+      created_at: row.created_at || null,
+      updated_at: row.updated_at || null,
+      last_message_at: row.last_message_at || null,
+    };
+  }
+
+  listHarnessSessions() {
+    return this.prepare("SELECT * FROM harness_sessions ORDER BY COALESCE(last_message_at, updated_at, created_at) DESC")
+      .all()
+      .map((row) => this._harnessSessionFromRow(row));
+  }
+
+  getHarnessSession(sessionId) {
+    const row = this.prepare("SELECT * FROM harness_sessions WHERE session_id = ?").get(String(sessionId));
+    return row ? this._harnessSessionFromRow(row) : null;
+  }
+
+  upsertHarnessSession(session) {
+    const id = String(session.session_id || session.id || "").trim();
+    if (!id) throw new Error("session_id is required");
+    const existing = this.getHarnessSession(id);
+    const stamp = session.updated_at || nowIso();
+    const rec = {
+      session_id: id,
+      title: String(session.title ?? existing?.title ?? "").slice(0, 120),
+      preset: String(session.preset ?? existing?.preset ?? "collaborate"),
+      project_id: session.project_id !== undefined ? (session.project_id ? String(session.project_id) : null) : (existing?.project_id ?? null),
+      status: String(session.status ?? existing?.status ?? "active"),
+      state: String(session.state ?? existing?.state ?? "idle"),
+      error: session.error !== undefined ? (session.error ? String(session.error) : null) : (existing?.error ?? null),
+      model: session.model !== undefined ? (session.model ? String(session.model) : null) : (existing?.model ?? null),
+      settings: session.settings && typeof session.settings === "object"
+        ? session.settings
+        : (existing?.settings || {}),
+      created_at: session.created_at || existing?.created_at || stamp,
+      updated_at: stamp,
+      last_message_at: session.last_message_at !== undefined ? (session.last_message_at || null) : (existing?.last_message_at || null),
+    };
+    this.prepare(
+      `INSERT INTO harness_sessions(session_id, title, preset, project_id, status, state, error, model, settings_json, created_at, updated_at, last_message_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(session_id) DO UPDATE SET
+         title = excluded.title, preset = excluded.preset, project_id = excluded.project_id,
+         status = excluded.status, state = excluded.state, error = excluded.error, model = excluded.model,
+         settings_json = excluded.settings_json, created_at = excluded.created_at,
+         updated_at = excluded.updated_at, last_message_at = excluded.last_message_at`,
+    ).run(
+      rec.session_id, rec.title, rec.preset, rec.project_id, rec.status, rec.state, rec.error, rec.model,
+      json(rec.settings), rec.created_at, rec.updated_at, rec.last_message_at,
+    );
+    return this.getHarnessSession(id);
+  }
+
+  patchHarnessSession(sessionId, patch = {}) {
+    const existing = this.getHarnessSession(sessionId);
+    if (!existing) return null;
+    return this.upsertHarnessSession({ ...existing, ...patch, session_id: existing.session_id });
+  }
+
+  deleteHarnessSession(sessionId) {
+    const id = String(sessionId);
+    this.prepare("DELETE FROM harness_messages WHERE session_id = ?").run(id);
+    this.prepare("DELETE FROM harness_files WHERE session_id = ?").run(id);
+    this.prepare("DELETE FROM harness_subruns WHERE session_id = ?").run(id);
+    this.prepare("DELETE FROM harness_sessions WHERE session_id = ?").run(id);
+  }
+
+  nextHarnessSeq(sessionId) {
+    const row = this.prepare("SELECT COALESCE(MAX(seq),0) AS m FROM harness_messages WHERE session_id = ?").get(String(sessionId));
+    return Number(row?.m || 0) + 1;
+  }
+
+  appendHarnessMessage(sessionId, { speaker, content, kind = "message", meta = null, ts } = {}) {
+    const id = String(sessionId);
+    const seq = this.nextHarnessSeq(id);
+    const stamp = ts || nowIso();
+    const metaJson = meta && typeof meta === "object" ? json(meta) : null;
+    this.prepare("INSERT INTO harness_messages(session_id, seq, speaker, content, kind, meta_json, ts) VALUES(?,?,?,?,?,?,?)")
+      .run(id, seq, String(speaker ?? "system"), String(content ?? ""), String(kind || "message"), metaJson, stamp);
+    this.prepare("UPDATE harness_sessions SET updated_at = ?, last_message_at = ? WHERE session_id = ?")
+      .run(stamp, stamp, id);
+    return { session_id: id, seq, speaker: speaker ?? "system", content: content ?? "", kind, meta: meta || null, ts: stamp };
+  }
+
+  listHarnessMessages(sessionId, { afterSeq = 0, limit = 1000 } = {}) {
+    const id = String(sessionId);
+    const max = Number(limit) === 0 ? 0 : Math.max(1, Math.min(Number(limit) || 1000, 5000));
+    if (afterSeq > 0) {
+      return this.prepare("SELECT * FROM harness_messages WHERE session_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?")
+        .all(id, afterSeq, max)
+        .map((row) => this._harnessMessageFromRow(row));
+    }
+    if (max === 0) return [];
+    return this.prepare(`
+      SELECT * FROM (
+        SELECT * FROM harness_messages WHERE session_id = ? ORDER BY seq DESC LIMIT ?
+      ) ORDER BY seq ASC
+    `).all(id, max).map((row) => this._harnessMessageFromRow(row));
+  }
+
+  _harnessMessageFromRow(row) {
+    return {
+      session_id: row.session_id,
+      seq: Number(row.seq),
+      speaker: row.speaker,
+      content: row.content || "",
+      kind: row.kind || "message",
+      meta: parseJson(row.meta_json, null),
+      ts: row.ts || null,
+    };
+  }
+
+  /* harness session files */
+
+  upsertHarnessFile(sessionId, file) {
+    const id = String(sessionId);
+    const rec = {
+      session_id: id,
+      file_id: String(file.file_id),
+      path: String(file.path ?? ""),
+      description: String(file.description ?? ""),
+      tags: Array.isArray(file.tags) ? file.tags : parseJson(file.tags_json, []),
+      updated_at: file.updated_at || nowIso(),
+    };
+    this.prepare(
+      `INSERT INTO harness_files(session_id, file_id, path, description, tags_json, updated_at)
+       VALUES(?,?,?,?,?,?)
+       ON CONFLICT(session_id, file_id) DO UPDATE SET
+         path = excluded.path, description = excluded.description,
+         tags_json = excluded.tags_json, updated_at = excluded.updated_at`,
+    ).run(id, rec.file_id, rec.path, rec.description, json(rec.tags), rec.updated_at);
+    return rec;
+  }
+
+  getHarnessFile(sessionId, fileId) {
+    const row = this.prepare("SELECT * FROM harness_files WHERE session_id = ? AND file_id = ?").get(String(sessionId), String(fileId));
+    if (!row) return null;
+    return {
+      session_id: row.session_id,
+      file_id: row.file_id,
+      path: row.path,
+      description: row.description || "",
+      tags: parseJson(row.tags_json, []),
+      updated_at: row.updated_at,
+    };
+  }
+
+  listHarnessFiles(sessionId) {
+    return this.prepare("SELECT * FROM harness_files WHERE session_id = ? ORDER BY updated_at ASC")
+      .all(String(sessionId))
+      .map((row) => ({
+        session_id: row.session_id,
+        file_id: row.file_id,
+        path: row.path,
+        description: row.description || "",
+        tags: parseJson(row.tags_json, []),
+        updated_at: row.updated_at,
+      }));
+  }
+
+  deleteHarnessFile(sessionId, fileId) {
+    this.prepare("DELETE FROM harness_files WHERE session_id = ? AND file_id = ?").run(String(sessionId), String(fileId));
+  }
+
+  /* native subagent runs */
+
+  upsertHarnessSubrun(sessionId, run) {
+    const id = String(sessionId);
+    const runId = String(run.run_id || run.runId || "");
+    if (!runId) throw new Error("run_id is required");
+    const existing = this.getHarnessSubrun(id, runId);
+    const stamp = run.updated_at || nowIso();
+    const rec = {
+      session_id: id,
+      run_id: runId,
+      tool_call_id: run.tool_call_id ?? existing?.tool_call_id ?? null,
+      parent_run_id: run.parent_run_id ?? existing?.parent_run_id ?? null,
+      agent: String(run.agent ?? existing?.agent ?? "worker"),
+      task: String(run.task ?? existing?.task ?? ""),
+      status: String(run.status ?? existing?.status ?? "running"),
+      result: run.result !== undefined ? (run.result ?? null) : (existing?.result ?? null),
+      error: run.error !== undefined ? (run.error ?? null) : (existing?.error ?? null),
+      usage: run.usage !== undefined ? (run.usage || null) : (existing?.usage || null),
+      ms: run.ms !== undefined ? (Number(run.ms) || 0) : (existing?.ms ?? null),
+      events: Array.isArray(run.events) ? run.events : (existing?.events || []),
+      created_at: run.created_at || existing?.created_at || stamp,
+      updated_at: stamp,
+    };
+    this.prepare(
+      `INSERT INTO harness_subruns(session_id, run_id, tool_call_id, parent_run_id, agent, task, status, result, error, usage_json, ms, events_json, created_at, updated_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(session_id, run_id) DO UPDATE SET
+         tool_call_id = excluded.tool_call_id, parent_run_id = excluded.parent_run_id,
+         agent = excluded.agent, task = excluded.task, status = excluded.status,
+         result = excluded.result, error = excluded.error, usage_json = excluded.usage_json,
+         ms = excluded.ms, events_json = excluded.events_json,
+         created_at = excluded.created_at, updated_at = excluded.updated_at`,
+    ).run(
+      rec.session_id, rec.run_id, rec.tool_call_id, rec.parent_run_id, rec.agent, rec.task, rec.status,
+      rec.result, rec.error, rec.usage ? json(rec.usage) : null, rec.ms, json(rec.events), rec.created_at, rec.updated_at,
+    );
+    return this.getHarnessSubrun(id, runId);
+  }
+
+  getHarnessSubrun(sessionId, runId) {
+    const row = this.prepare("SELECT * FROM harness_subruns WHERE session_id = ? AND run_id = ?").get(String(sessionId), String(runId));
+    return row ? this._harnessSubrunFromRow(row) : null;
+  }
+
+  listHarnessSubruns(sessionId) {
+    return this.prepare("SELECT * FROM harness_subruns WHERE session_id = ? ORDER BY created_at ASC, rowid ASC")
+      .all(String(sessionId))
+      .map((row) => this._harnessSubrunFromRow(row));
+  }
+
+  deleteHarnessSubruns(sessionId) {
+    this.prepare("DELETE FROM harness_subruns WHERE session_id = ?").run(String(sessionId));
+  }
+
+  _harnessSubrunFromRow(row) {
+    return {
+      session_id: row.session_id,
+      run_id: row.run_id,
+      tool_call_id: row.tool_call_id || null,
+      parent_run_id: row.parent_run_id || null,
+      agent: row.agent || "worker",
+      task: row.task || "",
+      status: row.status || "running",
+      result: row.result ?? null,
+      error: row.error ?? null,
+      usage: parseJson(row.usage_json, null),
+      ms: row.ms === null || row.ms === undefined ? null : Number(row.ms),
+      events: parseJson(row.events_json, []) || [],
+      created_at: row.created_at || null,
+      updated_at: row.updated_at || null,
+    };
   }
 }
 

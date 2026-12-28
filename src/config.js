@@ -41,6 +41,8 @@ export const DIRS = {
   dataRoot: DATA_ROOT,
   data: path.join(DATA_ROOT, "data"),
   workspace: path.join(DATA_ROOT, "workspace"),
+  harness: path.join(DATA_ROOT, "harness"),
+  harnessAgents: path.join(DATA_ROOT, ".fusion", "agents"),
   rooms: path.join(DATA_ROOT, "rooms"),
   agents: path.join(DATA_ROOT, "agents"),
   sessions: path.join(DATA_ROOT, "sessions"),
@@ -294,12 +296,12 @@ export function getCDriveAuditReport({ env = process.env } = {}) {
 export const DEFAULT_MODEL = process.env.FUSION_MODEL || "auto/deepseek-v4.1-flash";
 
 /**
- * pi 的压缩策略（写入每个 bot 工作区的 `.pi/settings.json`，见 src/engine/bot.js）。
+ * pi 的压缩策略（写入每个会话内部工作区的 `.pi/settings.json`，见 src/harness/runner.js）。
  *
- * 为什么要在项目级覆盖：默认 reserveTokens=16384 / keepRecentTokens=20000 是给「一个人长聊」
- * 设计的；群聊里每轮都会注入房间摘要 + 增量转录（约 2k tokens/轮），压缩触发得太晚会导致
- * 单个成员会话在 8–10 轮后就吃满窗口。把保留区抬到 12000、保留最近 16000，让压缩更早发生、
- * 同时仍留下足够近因上下文。可用 FUSION_RESERVE_TOKENS / FUSION_KEEP_RECENT_TOKENS 覆盖。
+ * 为什么要在工作区级覆盖：默认 reserveTokens=16384 / keepRecentTokens=20000 偏向「一个人长聊」；
+ * harness 每轮会注入任务文件索引、记忆与子代理结果，压缩触发得太晚会让会话过早吃满窗口。
+ * 把保留区抬到 12000、保留最近 16000，让压缩更早发生、同时仍留下足够近因上下文。
+ * 可用 FUSION_RESERVE_TOKENS / FUSION_KEEP_RECENT_TOKENS 覆盖。
  */
 export const COMPACTION = {
   reserveTokens: Math.max(2000, Number(process.env.FUSION_RESERVE_TOKENS) || 12000),

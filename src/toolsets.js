@@ -1,25 +1,25 @@
 /**
- * Toolset：把「一个 bot 这一轮该看到哪些工具」从散落的静态数组收敛成可组合、可减除、可断言的声明。
+ * Toolset：把「一个会话这一轮该看到哪些工具」从散落的静态数组收敛成可组合、可减除、可断言的声明。
  *
  * 为什么要这一层（语义照抄 Hermes `toolsets.py`，规模不照抄）：
- * - 群聊里 8 个 archetype × 只读/可写 × 群主/成员 × 房间级开关，若每个 bot 手写一份数组，
- *   改一处要改 N 处，还容易把只读约束写漏（`bot.js` 只能在构造时用 MUTATING_TOOLS 事后过滤）。
+ * - 单一 harness 下存在多种工具面（预设 × 只读/可写 × 子代理白名单 × 动态 MCP/插件），若每个场景手写数组，
+ *   改一处要改 N 处，还容易把只读约束写漏（`HarnessRunner` 用 MUTATING_TOOLS 事后过滤）。
  * - Hermes 的答案是单一 `TOOLSETS` 字典（toolsets.py:71）+ `includes` 递归复用（:363）+
  *   `disabled_toolsets` 末端严格减除（model_tools.py:349-354）。我们只取这三条内核语义。
- * - `posture` 对应 `_CODING_TOOLS`（toolsets.py:64）：同一批工具按「此刻在干什么」裁剪；
- *   `role` 是群聊特有的身份层（群主/成员/审查员…）。
+ * - `posture` 对应 `_CODING_TOOLS`（toolsets.py:64）：同一批工具按「此刻在干什么」裁剪。
  *
  * 边界：不 import pi、不读盘、不联网、无副作用；只描述工具名，不创建实现（内置工具由 pi 提供，
- * 群工具由 `src/rooms/tools.js` 挂载）；空工具集合法（`web`/`memory` 是占位）。
+ * 任务文件/技能/记忆/子代理由 `src/harness/tools.js` 与 `src/harness/subagent.js` 挂载）；
+ * 空工具集合法（`web`/`memory` 是占位）。
  */
 
-/** 本项目群的 pi 内置工具全集（顺序对齐 `bot.js:28` ALL_TOOL_NAMES；覆盖 READ_ONLY_TOOLS 与 8 个 archetype 的并集）。 */
+/** pi 内置工具全集（覆盖 READ_ONLY_TOOLS 与常见文件/执行工具）。 */
 export const CORE_TOOLS = Object.freeze(["read", "write", "edit", "bash", "powershell", "grep", "find", "ls"]);
 
-/** 只读工具（与 `src/engine/archetypes.js:40` 的 READ_ONLY_TOOLS 保持一致）。 */
+/** 只读工具。 */
 export const READ_ONLY_TOOLS = Object.freeze(["read", "grep", "find", "ls"]);
 
-/** 会改状态或执行命令的工具（与 `src/engine/bot.js:25` 的 MUTATING_TOOLS 一致）。 */
+/** 会改状态或执行命令的工具。 */
 export const MUTATING_TOOLS = Object.freeze(["write", "edit", "bash", "powershell"]);
 
 /**

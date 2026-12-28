@@ -1,0 +1,319 @@
+/**
+ * Model-callable custom tools for the single-harness architecture.
+ *
+ * These are plain pi ToolDefinition objects: { name, label, description, parameters, execute }.
+ * The group-chat admin tools (members, permissions, task assignment, subgroups) are gone:
+ * delegation is the native `subagent` tool (see src/harness/subagent.js).
+ *
+ * Kept surfaces:
+ *   - task_file_*  — bounded, file_id-addressed task file space (inputs + deliverables)
+ *   - skill_*      — list / load SKILL.md packages with usage telemetry
+ *   - memory       — audited cross-turn memory (session / global scope)
+ */
+import path from "node:path";
+
+const ok = (text, details = {}) => ({
+  content: [{ type: "text", text: String(text) }],
+  details,
+});
+
+const fail = (text) => {
+  const err = new Error(String(text));
+  err.isToolError = true;
+  throw err;
+};
+
+const obj = (properties, required = []) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+});
+
+const str = (description) => ({ type: "string", description });
+const bool = (description) => ({ type: "boolean", description });
+
+/* ------------------------------------------------------------------ files */
+
+export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = true } = {}) {
+  if (!fileSpace) return [];
+  const tools = [
+    {
+      name: "task_file_list",
+      label: "列出任务文件",
+      description: "列出本任务文件空间里的文件（附件与交付物）：file_id、文件名、描述。不确定某个文件叫什么时先调用它。",
+      parameters: obj({}),
+      execute: async () => {
+        const files = fileSpace.list();
+        const text = files.length
+          ? files.map((f) => `- file_id=${f.file_id} · ${path.posix.basename(f.path)}${f.description ? ` — ${f.description}` : ""}`).join("\n")
+          : "（任务文件空间为空）";
+        return ok(text, { files });
+      },
+    },
+    {
+      name: "task_file_read",
+      label: "按 file_id 读任务文件",
+      description: "按 file_id 分段读任务文件，不丢掉文件中间。已知行号可用 start_line；查关键词用 contains 原样匹配（区分大小写）。若结果有 next，按给定参数继续。不要使用文件路径。",
+      parameters: obj({
+        file_id: str("文件的 file_id"),
+        start_line: { type: "integer", minimum: 1, description: "从第几行开始（默认 1）" },
+        line_count: { type: "integer", minimum: 1, maximum: 100, description: "本页最多返回多少行（默认 60）" },
+        start_column: { type: "integer", minimum: 1, description: "仅在超长单行的 next 指定时使用，默认 1" },
+        contains: str("可选，返回包含该原始文字的行，例如 CURRENT；非正则，区分大小写"),
+      }, ["file_id"]),
+      execute: async (_id, params) => {
+        try {
+          const page = fileSpace.readPage({
+            fileId: String(params.file_id),
+            startLine: params.start_line ?? 1,
+            lineCount: params.line_count ?? 60,
+            startColumn: params.start_column ?? 1,
+            contains: params.contains ?? "",
+          });
+          const intro = "文件 " + page.path + "（file_id=" + page.file_id + "，共 " + page.total_lines + " 行）";
+          const range = page.matched ? "第 " + page.start_line + "–" + page.end_line + " 行" : "此范围无匹配";
+          const continued = page.next
+            ? "\n\n未读完；继续使用 task_file_read(" + JSON.stringify({ file_id: page.file_id, ...page.next }) + ")。"
+            : "";
+          const partial = params.contains && page.partial_line
+            ? "\n部分匹配行过长，只显示命中附近；要读完整行请去掉 contains 并用该行 start_line。"
+            : "";
+          const { content, ...details } = page;
+          return ok(intro + "；" + range + "。\n\n" + content + continued + partial, {
+            ...details,
+            paged: true,
+            truncated: Boolean(page.next || page.partial_line),
+          });
+        } catch (err) {
+          fail(err?.message || String(err));
+        }
+      },
+    },
+  ];
+
+  if (allowWrite) {
+    tools.push(
+      {
+        name: "task_file_save",
+        label: "保存任务文件",
+        description: "把内容保存到任务文件空间（输入附件与交付物都在这里）。保存后返回 file_id 与文件名；放进回复让用户可预览、下载和验收。",
+        parameters: obj(
+          {
+            name: str("文件名或相对路径，例如 report.md 或 reports/2026-11.md"),
+            content: str("文件全文"),
+            description: str("一句话描述这个文件是什么"),
+            tags: { type: "array", items: { type: "string" }, description: "标签" },
+          },
+          ["name", "content"],
+        ),
+        execute: async (_id, params) => {
+          try {
+            const rec = await fileSpace.save({
+              name: params.name,
+              content: params.content,
+              description: params.description || "",
+              tags: params.tags || [],
+              actor,
+            });
+            return ok(
+              `已保存：file_id=${rec.file_id}，文件名 ${path.posix.basename(rec.path)}。请在回复中给出 file_id 与文件名。`,
+              rec,
+            );
+          } catch (err) {
+            fail(err?.message || String(err));
+          }
+        },
+      },
+      {
+        name: "task_file_move",
+        label: "移动/重命名任务文件",
+        description: "移动或重命名任务文件，file_id 保持不变。",
+        parameters: obj(
+          {
+            file_id: str("要移动的文件的 file_id"),
+            path: str("新的相对路径/文件名"),
+            description: str("新的描述（可选）"),
+          },
+          ["file_id", "path"],
+        ),
+        execute: async (_id, params) => {
+          try {
+            const rec = await fileSpace.move({
+              fileId: String(params.file_id),
+              path: String(params.path),
+              description: params.description,
+              actor,
+            });
+            return ok(`已移动：file_id=${rec.file_id}，新位置 ${rec.path}（file_id 不变）。`, rec);
+          } catch (err) {
+            fail(err?.message || String(err));
+          }
+        },
+      },
+    );
+  }
+  return tools;
+}
+
+/* ----------------------------------------------------------------- skills */
+
+export function skillTools({ skills, telemetry, sessionId = null, runnerKey = "main" } = {}) {
+  if (!skills) return [];
+  const listFn =
+    typeof skills.list === "function"
+      ? skills.list.bind(skills)
+      : typeof skills === "object" && Array.isArray(skills.skills)
+        ? () => skills.skills
+        : null;
+  const getFn = typeof skills.get === "function" ? skills.get.bind(skills) : null;
+  if (!listFn) return [];
+
+  const track = (skill, event, extra = {}) => {
+    try {
+      telemetry?.record?.({ skill, event, roomId: sessionId, botId: runnerKey, ...extra });
+    } catch {
+      /* telemetry is best-effort */
+    }
+  };
+
+  return [
+    {
+      name: "skill_list",
+      label: "列出技能",
+      description: "列出当前可用的技能（skill）及其用途说明。",
+      parameters: obj({}),
+      execute: async () => {
+        const list = listFn() || [];
+        for (const skill of list) track(skill?.name, "list");
+        const text = list.length
+          ? list.map((s) => `- ${s.name}：${s.description || ""}`).join("\n")
+          : "（暂无技能）";
+        return ok(text, { skills: list.map((s) => ({ name: s.name, description: s.description })) });
+      },
+    },
+    {
+      name: "skill_invoke",
+      label: "加载技能指令",
+      description: "按名字加载一个技能的完整指令，然后按它的步骤工作。",
+      parameters: obj({ name: str("技能名") }, ["name"]),
+      execute: async (_id, params) => {
+        const started = Date.now();
+        const skill = getFn ? getFn(String(params.name)) : (listFn() || []).find((s) => s.name === params.name);
+        if (!skill) {
+          track(String(params.name), "error", { ok: false, ms: Date.now() - started, detail: "not found" });
+          fail(`技能不存在：${params.name}`);
+        }
+        track(skill.name, "invoke", { ok: true, ms: Date.now() - started });
+        return ok(`技能 ${skill.name} 的指令：\n\n${skill.body || skill.content || skill.instructions || ""}`, {
+          name: skill.name,
+        });
+      },
+    },
+  ];
+}
+
+/* ----------------------------------------------------------------- memory */
+
+/**
+ * Audited cross-turn memory tool. The public scope vocabulary is session/global
+ * (plus target memory/user); internally the store reuses `room` scope rows keyed
+ * by the session id so existing memory data/migrations remain compatible.
+ */
+export function memoryTools({ memory, sessionId, botId = "main" } = {}) {
+  if (!memory) return [];
+  const scopeOf = (raw) => {
+    const scope = String(raw || "").trim().toLowerCase();
+    if (["global"].includes(scope)) return "global";
+    if (["session", "room", "bot", "task", "harness"].includes(scope) || !scope) return "room";
+    return "room";
+  };
+  const targetOf = (raw) => {
+    const target = String(raw || "").trim().toLowerCase();
+    return ["memory", "user"].includes(target) ? target : "memory";
+  };
+  const tagsOf = (raw) => {
+    if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
+    return String(raw || "")
+      .split(/[,，\s]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+  };
+  const where = (scope) => (scope === "global" ? { scope: "global" } : { scope: "room", roomId: sessionId, botId });
+
+  return [
+    {
+      name: "memory",
+      label: "持久记忆",
+      description:
+        "读写跨回合的持久记忆。action: save（新增/合并相近内容）、replace（按 id 改写）、remove（按 id 删除）、search（关键词检索）、list（最近条目）。scope: session（本任务）/ global（所有任务）；target: memory（事实）/ user（用户偏好）。",
+      parameters: obj(
+        {
+          action: str("save | replace | remove | search | list"),
+          content: str("要记住的内容（save/replace；用陈述句，一条一个事实）"),
+          query: str("检索关键词（search）"),
+          id: str("记忆 id（replace/remove）"),
+          scope: str("session | global，默认 session"),
+          target: str("memory | user，默认 memory"),
+          tags: str("标签，逗号分隔"),
+          pinned: bool("是否置顶（置顶条目优先注入上下文）"),
+        },
+        ["action"],
+      ),
+      execute: async (_id, params) => {
+        const action = String(params.action || "").trim().toLowerCase();
+        const scope = scopeOf(params.scope);
+        const target = targetOf(params.target);
+
+        if (action === "save") {
+          const entry = memory.save({
+            ...where(scope),
+            target,
+            content: String(params.content ?? ""),
+            tags: tagsOf(params.tags),
+            pinned: Boolean(params.pinned),
+            source: "agent",
+          });
+          return ok(`已记住（${entry.scope === "global" ? "global" : "session"}/${entry.target}）：${entry.content}`, { entry });
+        }
+        if (action === "replace") {
+          const entry = memory.replace(String(params.id || ""), {
+            content: params.content === undefined ? undefined : String(params.content),
+            tags: params.tags === undefined ? undefined : tagsOf(params.tags),
+            pinned: params.pinned === undefined ? undefined : Boolean(params.pinned),
+            source: "agent",
+          });
+          return ok(`已更新记忆 ${entry.id}`, { entry });
+        }
+        if (action === "remove") {
+          const result = memory.remove(String(params.id || ""), { source: "agent", reason: "agent 主动删除" });
+          if (!result?.ok) fail(result?.error || "删除失败");
+          return ok(`已删除记忆 ${params.id}`, result);
+        }
+        if (action === "search") {
+          const results = memory.search({
+            query: String(params.query ?? ""),
+            ...where(scope),
+            target,
+            limit: 10,
+          });
+          const text = results.length
+            ? results.map((hit) => `- [${hit.entry.id}] ${hit.entry.content}`).join("\n")
+            : "（没有匹配的记忆）";
+          return ok(text, { results });
+        }
+        if (action === "list") {
+          const entries = memory.list({ ...where(scope), target, limit: 20 });
+          const text = entries.length
+            ? entries.map((entry) => `- [${entry.id}] ${entry.pinned ? "[置顶] " : ""}${entry.content}`).join("\n")
+            : "（暂无记忆）";
+          return ok(text, { entries });
+        }
+        fail(`未知 action：${params.action}（可选 save / replace / remove / search / list）`);
+        return null;
+      },
+    },
+  ];
+}
+
+export default { taskFileTools, skillTools, memoryTools };

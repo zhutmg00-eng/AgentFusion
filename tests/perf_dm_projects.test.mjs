@@ -15,7 +15,6 @@ import {
   detectGitBranch,
 } from "../src/projects.js";
 import { Store } from "../src/store.js";
-import { DirectChatManager } from "../src/dm/manager.js";
 import { isInsideWorkspace, setExtraWorkspaceRoots, createApproval } from "../src/approval.js";
 import { startServer } from "../src/api/server.js";
 
@@ -180,105 +179,7 @@ describe("Projects — Directory Binding, Tree, Preview & Workspace Approval", (
   });
 });
 
-describe("DirectChatManager — 1v1 Private Chat, Project CWD & Telemetry", () => {
-  let tmpRoot;
-  let projA;
-  let projB;
-
-  before(() => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "af-dm-test-"));
-    projA = path.join(tmpRoot, "proj-a");
-    projB = path.join(tmpRoot, "proj-b");
-    fs.mkdirSync(projA, { recursive: true });
-    fs.mkdirSync(projB, { recursive: true });
-  });
-
-  after(() => {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
-  });
-
-  it("persists DM messages, switches runner cwd on project change, emits SSE events, and records PerfMonitor telemetry", async () => {
-    const store = new Store(path.join(tmpRoot, "dm.sqlite"));
-    const pA = store.createProject({ name: "Proj A", root_path: projA });
-    const pB = store.createProject({ name: "Proj B", root_path: projB });
-    store.setActiveProjectId(pA.id);
-
-    const published = [];
-    const events = {
-      async publish(evt) {
-        published.push(evt);
-        return evt;
-      },
-    };
-    const perfMonitor = new PerfMonitor({ intervalMs: 2000 });
-    const createdRunners = [];
-
-    const dm = new DirectChatManager({
-      store,
-      events,
-      engine: { defaultModelId: "test-model" },
-      perfMonitor,
-      runnerFactory(opts) {
-        const fake = {
-          _cwdOverride: opts.cwd || null,
-          isReady: false,
-          disposed: false,
-          setCwd(next) { this._cwdOverride = next; },
-          async run({ prompt, onToolEvent }) {
-            this.isReady = true;
-            onToolEvent?.({ type: "delta", delta: "已完成分析 " });
-            onToolEvent?.({ type: "tool", toolCallId: "c1", tool: "read", args: { path: "README.md" } });
-            onToolEvent?.({ type: "tool_result", toolCallId: "c1", tool: "read", error: false, ms: 12 });
-            return {
-              text: `已检查目录 ${this._cwdOverride}`,
-              toolResults: [{ tool: "read", summary: "ok" }],
-              usage: { input: 120, output: 45 },
-              telemetry: { tps: 52.4, ttft_ms: 310 },
-            };
-          },
-          dispose() { this.disposed = true; },
-        };
-        createdRunners.push(fake);
-        return fake;
-      },
-    });
-
-    try {
-      const reply = await dm.say("coder", "检查下目录", { wait: true });
-      assert.match(reply.content, new RegExp(projA.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-      assert.equal(createdRunners.length, 1);
-      assert.equal(createdRunners[0]._cwdOverride, projA);
-
-      const msgs = dm.getMessages("coder");
-      assert.equal(msgs.length, 2);
-      assert.equal(msgs[0].speaker, "user");
-      assert.equal(msgs[1].speaker, "coder");
-      assert.equal(msgs[1].tools.length, 1);
-      assert.equal(msgs[1].telemetry.tps, 52.4);
-
-      const topics = published.map((e) => e.topic);
-      assert.ok(topics.includes("dm.coder.user_message"));
-      assert.ok(topics.includes("dm.coder.turn_started"));
-      assert.ok(topics.includes("dm.coder.delta"));
-      assert.ok(topics.includes("dm.coder.turn_completed"));
-
-      assert.equal(perfMonitor.snapshot().summary.avg_tps, 52.4);
-
-      dm.setProject("coder", pB.id);
-      assert.equal(createdRunners[0]._cwdOverride, projB);
-
-      dm.clear("coder");
-      assert.equal(dm.getMessages("coder").length, 0);
-      assert.equal(createdRunners[0].disposed, true);
-    } finally {
-      dm.dispose();
-      perfMonitor.dispose();
-      store.close();
-    }
-  });
-});
-
-describe("HTTP API — /api/perf, /api/projects, /api/fs/browse, /api/dms", () => {
+describe("HTTP API — /api/perf, /api/projects, /api/fs/browse, /api/sessions", () => {
   let srv;
   let baseUrl;
   let tmpProj;
@@ -296,7 +197,7 @@ describe("HTTP API — /api/perf, /api/projects, /api/fs/browse, /api/dms", () =
     fs.rmSync(tmpProj, { recursive: true, force: true });
   });
 
-  it("serves real-time perf telemetry, project CRUD/tree/file, fs browse, and DM endpoints", async () => {
+  it("serves real-time perf telemetry, project CRUD/tree/file, fs browse, and harness session endpoints", async () => {
     const perfRes = await fetch(`${baseUrl}/api/perf`);
     assert.equal(perfRes.status, 200);
     const perf = await perfRes.json();
@@ -331,26 +232,31 @@ describe("HTTP API — /api/perf, /api/projects, /api/fs/browse, /api/dms", () =
     const escRes = await fetch(`${baseUrl}/api/projects/${encodeURIComponent(project.id)}/file?path=../../etc/passwd`);
     assert.equal(escRes.status, 403);
 
-    const dmListRes = await fetch(`${baseUrl}/api/dms`);
-    assert.equal(dmListRes.status, 200);
-    const dmList = await dmListRes.json();
-    assert.ok(Array.isArray(dmList.dms));
+    const listRes = await fetch(`${baseUrl}/api/sessions`);
+    assert.equal(listRes.status, 200);
+    const list = await listRes.json();
+    assert.ok(Array.isArray(list.sessions));
 
-    const dmSetRes = await fetch(`${baseUrl}/api/dm/coder`, {
-      method: "PUT",
+    const createSessionRes = await fetch(`${baseUrl}/api/sessions`, {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project_id: project.id }),
+      body: JSON.stringify({ preset: "document", project_id: project.id, allow_empty: true }),
     });
-    assert.equal(dmSetRes.status, 200);
-    const dmSet = await dmSetRes.json();
-    assert.equal(dmSet.project_id, project.id);
+    assert.equal(createSessionRes.status, 201);
+    const created = await createSessionRes.json();
+    assert.equal(created.project_id, project.id);
 
-    // Clean up project & DM binding
-    await fetch(`${baseUrl}/api/dm/coder`, {
-      method: "PUT",
+    const rebindRes = await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(created.session_id)}`, {
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project_id: null }),
     });
+    assert.equal(rebindRes.status, 200);
+    assert.equal((await rebindRes.json()).project_id, null);
+
+    // Clean up session & project binding
+    const delSessionRes = await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(created.session_id)}`, { method: "DELETE" });
+    assert.equal(delSessionRes.status, 200);
     const delRes = await fetch(`${baseUrl}/api/projects/${encodeURIComponent(project.id)}`, { method: "DELETE" });
     assert.equal(delRes.status, 200);
   });

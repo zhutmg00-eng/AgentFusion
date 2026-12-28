@@ -29,10 +29,8 @@ import {
 import { computeTurnTelemetry } from "../src/engine/telemetry.js";
 import { PerfMonitor } from "../src/perf_monitor.js";
 import { createEngine } from "../src/engine/runtime.js";
-import { BotRunner, normalizeUsage } from "../src/engine/bot.js";
-import { ChiefRunner } from "../src/engine/chief.js";
-import { buildBot } from "../src/engine/archetypes.js";
-import { DirectChatManager } from "../src/dm/manager.js";
+import { HarnessRunner, normalizeUsage } from "../src/harness/runner.js";
+import { getPreset } from "../src/harness/presets.js";
 import { McpManager } from "../src/mcp/index.js";
 import { PluginManager, BUILTIN_PLUGINS_DIR } from "../src/plugins/index.js";
 import { createHooksExtension } from "../src/hooks.js";
@@ -504,7 +502,7 @@ describe("DeepSeek Harness (`dsh`) KV-Cache Benchmark Suite", () => {
     assert.equal(antTel.cache_miss_tokens, 500);
     assert.equal(antTel.total_prompt_tokens, 10000);
 
-    // 4. BotRunner normalizeUsage preserves DeepSeek native fields accurately
+    // 4. normalizeUsage preserves DeepSeek native fields accurately
     const normDs = normalizeUsage({
       prompt_tokens: 10000,
       prompt_cache_hit_tokens: 9800,
@@ -683,13 +681,12 @@ describe("DeepSeek Harness (`dsh`) KV-Cache Benchmark Suite", () => {
     }
   });
 
-  it("keeps live BotRunner / ChiefRunner / DirectChatManager tool catalogs frozen across mode switches & MCP/plugin injection", async () => {
+  it("keeps the harness tool catalog canonically sorted and frozen while reminders & memory deltas go to Zone B", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "af-live-cache-opt-"));
     try {
       const engine = await createEngine({ skipGateway: true });
-      const bot = buildBot("coder");
 
-      // Inject unsorted MCP/plugin custom tools via the single resolveExtraCustomTools() choke point
+      // Inject unsorted MCP/plugin custom tools via the single resolveCustomTools() choke point
       const mcpTools = [
         {
           name: "mcp__zeta__query",
@@ -704,82 +701,59 @@ describe("DeepSeek Harness (`dsh`) KV-Cache Benchmark Suite", () => {
           execute: async () => ({ content: [{ type: "text", text: "pong" }] }),
         },
       ];
-
-      const runner = new BotRunner({
-        bot,
+      const memory = {
+        value: "Fact A",
+        contextBlock({ scope }) {
+          return scope === "room" ? `## 持久记忆\n- ${this.value}` : "";
+        },
+      };
+      const runner = new HarnessRunner({
+        sessionId: "r-cache-live",
         engine,
-        cwd: tmpRoot,
-        roomContext: { roomId: "r-cache-live", roomTitle: "Cache Live" },
-        extraCustomToolsProvider: () => mcpTools,
+        project: { name: "Cache Live", root_path: tmpRoot },
+        memory,
+        customTools: mcpTools,
       });
 
-      const resolved = runner.resolveExtraCustomTools();
-      assert.deepEqual(
-        resolved.map((t) => t.name),
-        ["mcp__alpha__ping", "mcp__zeta__query"],
-        "resolveExtraCustomTools() must canonically sort injected MCP/plugin tools",
-      );
+      const resolvedNames = runner.resolveCustomTools().map((t) => t.name);
+      assert.deepEqual(resolvedNames, [...resolvedNames].sort(), "resolveCustomTools() must canonically sort injected tools");
+      assert.ok(resolvedNames.includes("mcp__alpha__ping"));
+      assert.ok(resolvedNames.includes("mcp__zeta__query"));
 
       const beforeTools = runner.activeToolNames();
       assert.ok(beforeTools.includes("mcp__alpha__ping"));
       assert.ok(beforeTools.includes("mcp__zeta__query"));
 
-      // Mode switch exec -> plan MUST NOT mutate activeToolNames() (dsh-plan-mode cache stability!)
-      const switched = runner.setExecutionMode("plan", { reason: "design review" });
-      assert.equal(switched, true);
-      const afterTools = runner.activeToolNames();
-      assert.deepEqual(afterTools, beforeTools, "Mode switch must preserve static tool catalog byte-identically");
-      assert.equal(runner._pendingReminders.length, 1);
-      assert.equal(runner._pendingReminders[0].kind, "mode-transition");
+      // Queued reminders are delivered as Zone B tail reminders on the next prompt and never mutate the tool catalog.
+      runner.queueReminder({ kind: "mode-transition", content: "exec -> plan. design review" });
+      const p1 = runner._decoratePrompt("Hello");
+      assert.ok(p1.startsWith("Hello"));
+      assert.ok(p1.includes("<system-reminder>"));
+      assert.ok(p1.includes("mode-transition"));
+      assert.ok(p1.includes("Fact A"));
+      assert.deepEqual(runner.activeToolNames(), beforeTools, "Reminders must preserve the static tool catalog byte-identically");
+      assert.equal(runner._pendingReminders.length, 0);
 
-      // ChiefRunner also exposes resolveExtraCustomTools() cleanly
-      const chief = new ChiefRunner({
-        engine,
-        extraCustomToolsProvider: () => mcpTools,
-      });
-      assert.deepEqual(
-        chief.resolveExtraCustomTools().map((t) => t.name),
-        ["mcp__alpha__ping", "mcp__zeta__query"],
-      );
+      // Unchanged project/memory facts -> NO redundant reminder on Turn 2.
+      const p2 = runner._decoratePrompt("Next step");
+      assert.equal(p2, "Next step", "Unchanged memory/project facts should emit zero redundant reminders");
 
-      // DirectChatManager routes date changes & memory deltas to Zone B <system-reminder>, never Zone A
-      let clockMs = Date.parse("2026-12-05T10:00:00Z");
-      const fakeMem = {
-        value: "Fact A",
-        contextBlock({ scope }) {
-          return scope === "bot" ? `## 持久记忆\n- ${this.value}` : "";
-        },
-      };
-      const dm = new DirectChatManager({
-        memory: fakeMem,
-        extraCustomToolsProvider: () => mcpTools,
-      });
-      dm._runners.set("coder", { isReady: true });
-      const dmP1 = dm._buildPrompt("coder", "Hello", null, { now: () => clockMs });
-      assert.ok(dmP1.includes("<system-reminder>"));
-      assert.ok(dmP1.includes("Fact A"));
-
-      // Same day + unchanged memory -> NO redundant memory-delta reminder on Turn 2
-      const dmP2 = dm._buildPrompt("coder", "Next step", null, { now: () => clockMs + 60_000 });
-      assert.ok(!dmP2.includes("<system-reminder>"), "Unchanged memory/day should emit zero redundant reminders");
-
-      // Next day + updated memory -> emits clean Zone B <system-reminder> deltas!
-      clockMs = Date.parse("2026-12-06T09:00:00Z");
-      fakeMem.value = "Fact A + Fact B";
-      const dmP3 = dm._buildPrompt("coder", "Morning check", null, { now: () => clockMs });
-      assert.ok(dmP3.includes("<system-reminder>"));
-      assert.ok(dmP3.includes("date-change"));
-      assert.ok(dmP3.includes("Fact A + Fact B"));
+      // Updated memory -> a clean Zone B delta reminder is emitted.
+      memory.value = "Fact A + Fact B";
+      const p3 = runner._decoratePrompt("Morning check");
+      assert.ok(p3.startsWith("Morning check"));
+      assert.ok(p3.includes("<system-reminder>"));
+      assert.ok(p3.includes("Fact A + Fact B"));
+      assert.ok(runner.buildSystemPrompt().includes("Cache Live"), "static Zone A keeps the project binding");
+      assert.ok(!runner.buildSystemPrompt().includes("Fact A"), "mutable memory never enters the static system prompt");
 
       runner.dispose();
-      chief.dispose();
-      dm.dispose();
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 
-  it("mounts real MCP + Plugin custom tools & hooks into BotRunner/ChiefRunner/DM while keeping staticPrefixStable=true, prefixBreaks=0, and >=95% hit rate", async () => {
+  it("mounts real MCP + Plugin custom tools & hooks into the harness while keeping staticPrefixStable=true, prefixBreaks=0, and >=95% hit rate", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-plugin-cache-"));
     try {
       const engine = await createEngine({ skipGateway: true });
@@ -833,44 +807,54 @@ describe("DeepSeek Harness (`dsh`) KV-Cache Benchmark Suite", () => {
         { autoConnect: true, persist: false },
       );
 
-      // 3. Verify BotRunner respects extensionPolicyForBot + canonically sorts MCP + Plugin tools
-      const coderBot = buildBot("coder", { can_use_mcp: true, can_use_plugins: true });
-      const runner = new BotRunner({
-        bot: coderBot,
+      // 3. The main harness mounts MCP + Plugin tools and canonically sorts them
+      const runner = new HarnessRunner({
+        sessionId: "r-mcp-cache",
         engine,
-        cwd: tmpRoot,
-        roomContext: { roomId: "r-mcp-cache", roomTitle: "MCP Cache Room" },
+        project: { name: "MCP Cache Room", root_path: tmpRoot },
         mcpManager,
         pluginManager,
       });
-      const resolvedCoderTools = runner.resolveExtraCustomTools();
+      const resolvedCoderTools = runner.resolveCustomTools();
       const resolvedNames = resolvedCoderTools.map((t) => t.name);
       assert.ok(resolvedNames.includes("mcp__docs__fetch_page"));
       assert.ok(resolvedNames.includes("mcp__docs__search_docs"));
       assert.ok(resolvedNames.some((n) => n.startsWith("plugin__workspace-notes__")));
       assert.deepEqual(resolvedNames, [...resolvedNames].sort(), "MCP + Plugin tools must be canonically sorted");
 
-      // Disabled MCP/plugin policy must exclude them cleanly
-      const restrictedBot = buildBot("coder", { can_use_mcp: false, can_use_plugins: false });
-      const restrictedRunner = new BotRunner({
-        bot: restrictedBot,
+      // Disabled MCP/plugin toolsets (and the read-only review preset) exclude them cleanly
+      const restrictedRunner = new HarnessRunner({
+        sessionId: "r-mcp-cache-restricted",
         engine,
-        cwd: tmpRoot,
+        project: { name: "MCP Cache Room", root_path: tmpRoot },
+        mcpManager,
+        pluginManager,
+        disabledToolsets: ["mcp", "plugins"],
+      });
+      const restrictedNames = restrictedRunner.resolveCustomTools().map((t) => t.name);
+      assert.ok(!restrictedNames.some((n) => n.startsWith("mcp__") || n.startsWith("plugin__")));
+      const reviewRunner = new HarnessRunner({
+        sessionId: "r-mcp-cache-review",
+        engine,
+        project: { name: "MCP Cache Room", root_path: tmpRoot },
+        mcpManager,
+        pluginManager,
+        preset: getPreset("review"),
+      });
+      assert.ok(!reviewRunner.activeToolNames().some((n) => n.startsWith("mcp__") || n.startsWith("plugin__")));
+
+      // 4. Subagents never mount MCP + Plugin tools (same canonical catalog only on the main harness)
+      const child = new HarnessRunner({
+        sessionId: "r-mcp-cache",
+        engine,
+        role: "subagent",
+        agentDef: { name: "explore", description: "Explore", tools: "all", readOnly: true, body: "explore" },
+        project: { name: "MCP Cache Room", root_path: tmpRoot },
         mcpManager,
         pluginManager,
       });
-      const restrictedNames = restrictedRunner.resolveExtraCustomTools().map((t) => t.name);
-      assert.ok(!restrictedNames.some((n) => n.startsWith("mcp__") || n.startsWith("plugin__")));
-
-      // 4. Verify ChiefRunner & DirectChatManager also mount the exact same canonical MCP + Plugin catalog
-      const chief = new ChiefRunner({ engine, mcpManager, pluginManager });
-      const chiefToolNames = chief.resolveExtraCustomTools().map((t) => t.name);
-      assert.ok(chiefToolNames.includes("mcp__docs__fetch_page"));
-      assert.ok(chiefToolNames.some((n) => n.startsWith("plugin__workspace-notes__")));
-
-      const dm = new DirectChatManager({ mcpManager, pluginManager });
-      const dmToolNames = dm.resolveExtraCustomTools(coderBot, null).map((t) => t.name);
-      assert.deepEqual(dmToolNames, resolvedNames);
+      assert.equal(child.resolveCustomTools().filter((t) => /^(mcp__|plugin__)/.test(t.name)).length, 0);
+      assert.ok(!child.activeToolNames().some((n) => n.startsWith("mcp__") || n.startsWith("plugin__")));
 
       // 5. Verify plugin hooks execute cleanly via createHooksExtension without mutating Zone A
       const handlers = {};
@@ -958,8 +942,8 @@ describe("DeepSeek Harness (`dsh`) KV-Cache Benchmark Suite", () => {
 
       runner.dispose();
       restrictedRunner.dispose();
-      chief.dispose();
-      dm.dispose();
+      reviewRunner.dispose();
+      child.dispose();
       await pluginManager.dispose();
       await mcpManager.dispose();
     } finally {

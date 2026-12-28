@@ -27,8 +27,9 @@ import {
 import { createApproval } from "../src/approval.js";
 import { withDesktopForeground, makeForegroundGrants } from "../src/automation/desktop-consent.js";
 import { createHooksExtension } from "../src/hooks.js";
-import { Store, defaultPermissions } from "../src/store.js";
-import { createRoomTools } from "../src/rooms/tools.js";
+import { Store } from "../src/store.js";
+import { HarnessRunner } from "../src/harness/runner.js";
+import { getPreset } from "../src/harness/presets.js";
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0s0AAAAASUVORK5CYII=",
@@ -245,11 +246,7 @@ test("Approval classifier distinguishes read-only vs mutating automation tools",
   assert.equal(appr.evaluate({ tool: "computer_click", input: { x: 10, y: 20 }, ...ctx }).decision, "ask");
 });
 
-test("Permissions default OFF and createRoomTools mounts automation tools only after manual grant", async () => {
-  const def = defaultPermissions();
-  assert.equal(def.can_use_browser, false);
-  assert.equal(def.can_use_computer, false);
-
+test("Automation tools are mounted only for the operate preset main harness (opt-in), never for other presets or subagents", async () => {
   const dir = mkTmpArtifacts();
   try {
     const browser = new BrowserManager({
@@ -261,55 +258,32 @@ test("Permissions default OFF and createRoomTools mounts automation tools only a
       artifactsRoot: dir,
       execImpl: async () => ({ stdout: "ok", stderr: "" }),
     });
+    const automation = { browser, computer };
+    const namesFor = (options) => new HarnessRunner({ sessionId: "auto-test", automation, ...options }).activeToolNames();
 
-    const perms = {
-      coder: { ...defaultPermissions() },
-      boss: { ...defaultPermissions(), can_create_subgroup: true },
-    };
-    const fakeRoom = {
-      room_id: "r_auto",
-      owner_id: "boss",
-      members: ["boss", "coder"],
-      isOwner: (id) => id === "boss",
-      permissionsOf: (id) => perms[id] || defaultPermissions(),
-      listMembers: () => [],
-      contextPolicy: "shared",
-      record: { title: "Auto Test", topic: "" },
-    };
+    // Default presets do not expose desktop automation even when the managers exist.
+    for (const presetKey of ["collaborate", "document", "review", "research"]) {
+      const names = namesFor({ preset: getPreset(presetKey) });
+      assert.equal(names.some((n) => n.startsWith("browser_")), false, `${presetKey} should not expose browser tools`);
+      assert.equal(names.some((n) => n.startsWith("computer_")), false, `${presetKey} should not expose computer tools`);
+    }
 
-    // Before manual grant -> 0 browser_* and 0 computer_* tools
-    const beforeTools = createRoomTools({
-      room: fakeRoom,
-      botId: "coder",
-      permissions: perms.coder,
-      automation: { browser, computer },
-    }).map((t) => t.name);
-    assert.equal(beforeTools.some((n) => n.startsWith("browser_")), false);
-    assert.equal(beforeTools.some((n) => n.startsWith("computer_")), false);
+    // The operate preset mounts all browser_* and computer_* tools; explicit settings can turn either off.
+    const operate = namesFor({ preset: getPreset("operate") });
+    for (const name of BROWSER_TOOL_NAMES) assert.ok(operate.includes(name), `missing ${name}`);
+    for (const name of COMPUTER_TOOL_NAMES) assert.ok(operate.includes(name), `missing ${name}`);
+    const browserOnly = namesFor({ preset: getPreset("operate"), allowComputer: false });
+    assert.ok(browserOnly.some((n) => n.startsWith("browser_")));
+    assert.equal(browserOnly.some((n) => n.startsWith("computer_")), false);
+    const computerOnly = namesFor({ preset: getPreset("operate"), allowBrowser: false });
+    assert.ok(computerOnly.some((n) => n.startsWith("computer_")));
+    assert.equal(computerOnly.some((n) => n.startsWith("browser_")), false);
+    const neither = namesFor({ preset: getPreset("operate"), allowBrowser: false, allowComputer: false });
+    assert.equal(neither.some((n) => n.startsWith("browser_") || n.startsWith("computer_")), false);
 
-    // Owner's room_grant_permission schema does NOT expose browser/computer grant fields
-    const ownerTools = createRoomTools({
-      room: fakeRoom,
-      botId: "boss",
-      permissions: perms.boss,
-      automation: { browser, computer },
-    });
-    const grantTool = ownerTools.find((t) => t.name === "room_grant_permission");
-    assert.ok(grantTool);
-    assert.equal("can_use_browser" in grantTool.parameters.properties, false);
-    assert.equal("can_use_computer" in grantTool.parameters.properties, false);
-
-    // After manual grant -> all 9 browser_* and all 9 computer_* tools mounted
-    perms.coder.can_use_browser = true;
-    perms.coder.can_use_computer = true;
-    const afterTools = createRoomTools({
-      room: fakeRoom,
-      botId: "coder",
-      permissions: perms.coder,
-      automation: { browser, computer },
-    }).map((t) => t.name);
-    for (const name of BROWSER_TOOL_NAMES) assert.ok(afterTools.includes(name), `missing ${name}`);
-    for (const name of COMPUTER_TOOL_NAMES) assert.ok(afterTools.includes(name), `missing ${name}`);
+    // Subagents never receive desktop automation tools.
+    const child = namesFor({ preset: getPreset("operate"), role: "subagent", allowBrowser: true, allowComputer: true });
+    assert.equal(child.some((n) => n.startsWith("browser_") || n.startsWith("computer_")), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -441,7 +415,7 @@ test("Desktop approval grants one exact foreground call even in Yolo, not a repl
 
 test("Pi model calls cannot move desktop without a fresh human decision but background operations continue", async () => {
   const {createEngine}=await import("../src/engine/runtime.js");
-  const {BotRunner}=await import("../src/engine/bot.js");
+  const {HarnessRunner}=await import("../src/harness/runner.js");
   const store=new Store(path.join(TEST_DATA_ROOT,"data","bot-desktop-once.db"));
   const appr=createApproval({store});
   appr.setMode("yolo");
@@ -461,9 +435,10 @@ test("Pi model calls cannot move desktop without a fresh human decision but back
     },
     canUse:()=>true,
   });
-  const runner=new BotRunner({
-    bot:{id:"chief",model},
-    cwd:path.join(TEST_DATA_ROOT,"fixture-no-foreground"),
+  const runner=new HarnessRunner({
+    sessionId:"desk-consent",
+    model,
+    project:{name:"fixture",root_path:path.join(TEST_DATA_ROOT,"fixture-no-foreground")},
     engine,approval:appr,customTools:tools,
     onApprovalRequested: request=>{
       assert.equal(seen.length,replies.length===0?0:1);

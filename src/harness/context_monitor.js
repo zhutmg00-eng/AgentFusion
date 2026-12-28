@@ -31,9 +31,9 @@ export function roomContextReport(roomId, records = [], limit = CONTEXT_EVENT_LI
     calls.set(id, entry);
   }
   for (const event of selected) {
-    if (event.thread_id !== `room:${roomId}`) continue;
+    if (event.thread_id !== `room:${roomId}` && event.thread_id !== `session:${roomId}`) continue;
     const kind = event.topic?.split(".").at(-1);
-    if (!event.topic?.startsWith("worker.")) continue;
+    if (!event.topic?.startsWith("worker.") && !event.topic?.startsWith("harness.")) continue;
     const p = event.payload || {};
     if (kind === "request_usage" && event.sender) {
       cache.requests++;
@@ -81,7 +81,9 @@ export function roomContextReport(roomId, records = [], limit = CONTEXT_EVENT_LI
   const measured = cache.hit_tokens + cache.miss_tokens;
   if (measured) cache.hit_rate_pct = Math.round(1000 * cache.hit_tokens / measured) / 10;
   return {
-    room_id: roomId, source: selected.length ? "live" : "unavailable",
+    room_id: roomId,
+    session_id: roomId,
+    source: selected.length ? "live" : "unavailable",
     scope: "recent_room_events", event_limit: limit, truncated: records.length > limit,
     cache, members: [...members.values()].sort((a, b) => a.bot_id.localeCompare(b.bot_id)), tool_calls, tool_diagnostics,
   };

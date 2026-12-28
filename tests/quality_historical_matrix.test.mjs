@@ -6,7 +6,6 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { canonicalizeTools, stableStringify, PrefixCacheTracker, spoolToolOutput } from "../src/engine/cache_optimizer.js";
 import { BrowserManager, BROWSER_TOOL_NAMES, createBrowserTools, sanitizeSessionName, validateBrowserUrl } from "../src/automation/browser.js";
-import { Room } from "../src/rooms/room.js";
 import { isCDrivePath, assertNotC } from "../src/cdrive_guard.js";
 import { normalizeProviderSettings, PROVIDER_ENDPOINTS } from "../src/engine/provider_config.js";
 import { inferModelMeta } from "../src/engine/runtime.js";
@@ -132,32 +131,6 @@ test("8062d8a: Browser Use runtime resolution is deterministic, URL validation i
   assert.equal(execCalls, 0);
 });
 
-test("ca3e040: stalled room round always reaches terminal state under watchdog timeout without hanging", async () => {
-  const events = [];
-  const room = new Room({
-    record: { room_id: "wd_prop", owner_id: "boss", settings: { max_chatter_relays: 4, watchdog_timeout_ms: 80 } },
-    events: { publish: async (e) => events.push(e) },
-  });
-  room.members = ["boss", "coder"];
-  room.speaking_slots = ["boss", "coder"];
-  room.runnerFor = () => ({
-    run: ({ signal }) => new Promise((resolve) => {
-      if (signal?.aborted) return resolve({ text: "", aborted: true, ms: 1 });
-      signal?.addEventListener("abort", () => resolve({ text: "", aborted: true, ms: 1 }), { once: true });
-    }),
-  });
-
-  const started = Date.now();
-  const result = await room.runRound({ instruction: "stalled work" });
-  const elapsed = Date.now() - started;
-
-  assert.ok(elapsed < 5000, `watchdog resolved stalled round quickly (${elapsed}ms)`);
-  assert.equal(room.round_running, 0, "room exits running state cleanly");
-  assert.equal(room.snapshot().round_running, false, "snapshot reports round_running=false");
-  assert.ok(result && typeof result === "object", "terminal result produced");
-  assert.ok(events.some((e) => e.topic === "room.wd_prop.round_completed"), "emits terminal round_completed event");
-});
-
 test("ff1a0dc & 21eb605: test isolation stays off C: and D:\\AgentFusion; C:-drive guard catches bypasses without blocking non-C or POSIX paths", () => {
   assert.equal(isCDrivePath(TEST_DATA_ROOT), false, "TEST_DATA_ROOT is off C:");
   assert.ok(!path.resolve(TEST_DATA_ROOT).toLowerCase().startsWith("d:\\agentfusion"), "TEST_DATA_ROOT never touches user D:\\AgentFusion");
@@ -187,8 +160,15 @@ test("ff1a0dc & 21eb605: test isolation stays off C: and D:\\AgentFusion; C:-dri
     "/tmp/agentfusion-linux-test",
     "/var/lib/agentfusion/data",
   ];
-  for (const okPath of allowedPaths) {
-    assert.equal(isCDrivePath(okPath), false, `allows non-C path ${okPath}`);
+  // POSIX-style paths resolve against the current drive, so evaluate them from a non-C cwd.
+  const previousCwd = process.cwd();
+  process.chdir(TEST_DATA_ROOT);
+  try {
+    for (const okPath of allowedPaths) {
+      assert.equal(isCDrivePath(okPath), false, `allows non-C path ${okPath}`);
+    }
+  } finally {
+    process.chdir(previousCwd);
   }
 });
 
@@ -202,7 +182,7 @@ test("02dffd4: gitignore ignores runtime data directories while preserving track
       return false;
     }
   };
-  for (const tracked of ["src/api/server.js", "src/rooms/room.js", "web/js/app.js", "desktop/main.cjs", "tests/room.test.mjs", "scripts/build_portable.mjs"]) {
+  for (const tracked of ["src/api/server.js", "src/harness/runner.js", "web/js/app.js", "desktop/main.cjs", "tests/harness_core.test.mjs", "scripts/build_portable.mjs"]) {
     assert.equal(checkIgnored(tracked), false, `source file must not be ignored: ${tracked}`);
   }
   for (const runtimeDir of ["data/fusion.db", "sessions/run.jsonl", "logs/app.log"]) {

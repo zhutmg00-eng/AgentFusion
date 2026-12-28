@@ -22,10 +22,10 @@ test("local HTTP boundary applies to the workspace, write APIs, extensions and S
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   assert.equal(page.headers.get("access-control-allow-origin"), null);
-  assert.match(await page.text(), /id="btn-workspace"/);
+  assert.match(await page.text(), /id="btn-nav-workbench"/);
 
   const origin = "http://untrusted.example";
-  const foreign = await fetch(`${url}/api/rooms`, {
+  const foreign = await fetch(`${url}/api/sessions`, {
     method: "POST",
     headers: { Origin: origin, "Content-Type": "application/json" },
     body: "{}",
@@ -69,7 +69,7 @@ test("local HTTP boundary applies to the workspace, write APIs, extensions and S
   await reader.cancel();
 });
 
-test("stopping a room only aborts the matching active round", { timeout: 10_000 }, async (t) => {
+test("stopping a harness session only aborts the matching active turn", { timeout: 10_000 }, async (t) => {
   const server = await startServer({ host: "127.0.0.1", port: 0, skipGateway: true });
   t.after(() => server.close());
   const post = async (path, body) => {
@@ -81,11 +81,8 @@ test("stopping a room only aborts the matching active round", { timeout: 10_000 
     assert.ok(response.ok, `${path} failed with ${response.status}`);
     return response.json();
   };
-  const created = await post("/api/rooms", { title: "Stop regression", members: ["boss", "reviewer"], owner_id: "boss" });
-  const room = server.app.rooms.get(created.room_id || created.room?.room_id);
-  assert.ok(room);
   const { promise: started, resolve: waitForRunner } = Promise.withResolvers();
-  room.runnerFor = () => ({
+  const fakeRunner = {
     run: ({ signal }) => new Promise((resolve) => {
       const finish = () => {
         clearTimeout(timer);
@@ -96,16 +93,24 @@ test("stopping a room only aborts the matching active round", { timeout: 10_000 
       waitForRunner(signal);
     }),
     dispose() {},
-  });
-  const abortPath = `/api/rooms/${room.room_id}/abort`;
-  assert.equal((await post(abortPath, {})).aborted, false);
-  await post(`/api/rooms/${room.room_id}/say`, { content: "Start the test round." });
+  };
+  const create = server.app.harness.create.bind(server.app.harness);
+  server.app.harness.create = (input) => {
+    const created = create(input);
+    created.ensureRunner = () => fakeRunner;
+    return created;
+  };
+  const created = await post("/api/sessions", { title: "Stop regression", preset: "collaborate", prompt: "Start the test turn." });
+  const session = server.app.harness.get(created.session_id);
+  assert.ok(session);
   const signal = await started;
-  assert.equal((await post(abortPath, { round_id: "stale-round" })).aborted, false);
+  const abortPath = `/api/sessions/${created.session_id}/abort`;
+  assert.equal((await post(abortPath, { turn_id: "stale-turn" })).aborted, false);
   assert.equal(signal.aborted, false);
-  assert.equal((await post(abortPath, { round_id: room.last_round_id })).aborted, true);
-  await room._queue;
+  assert.equal((await post(abortPath, { turn_id: session.last_round_id })).aborted, true);
+  await session.waitForIdle();
   assert.equal(signal.aborted, true);
-  assert.equal(room.snapshot().round_running, false);
+  assert.equal(session.snapshot().busy, false);
+  assert.equal(session.snapshot().state, "interrupted");
   assert.equal((await post(abortPath, {})).aborted, false);
 });

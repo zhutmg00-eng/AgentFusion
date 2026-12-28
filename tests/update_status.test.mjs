@@ -75,7 +75,7 @@ test("concurrent users coalesce, refresh requests cool down, and network errors 
 
 test("workbench HTTP update endpoint reports the actual app version without browser caching", async (t) => {
   let called = 0;
-  const svc = await startServer({host:"127.0.0.1",port:0,skipGateway:true,updateFetch:async () => {called++;return ok(data("0.3.10"));}});
+  const svc = await startServer({host:"127.0.0.1",port:0,skipGateway:true,updateFetch:async () => {called++;return ok(data("0.4.1"));}});
   t.after(()=>svc.close());
   assert.equal(called,0);
   const prefsUrl = svc.url + "/api/update/preferences";
@@ -84,8 +84,8 @@ test("workbench HTTP update endpoint reports the actual app version without brow
   assert.equal((await put({enabled:"not a boolean"})).status,400);
   assert.equal((await put({dismissed_version:"v/../../"})).status,400);
   assert.deepEqual(await (await put({enabled:false})).json(), {enabled:false,dismissed_version:null});
-  assert.deepEqual(await (await put({dismissed_version:"0.3.10"})).json(), {enabled:false,dismissed_version:"0.3.10"});
-  assert.deepEqual(await (await fetch(prefsUrl)).json(), {enabled:false,dismissed_version:"0.3.10"});
+  assert.deepEqual(await (await put({dismissed_version:"0.4.1"})).json(), {enabled:false,dismissed_version:"0.4.1"});
+  assert.deepEqual(await (await fetch(prefsUrl)).json(), {enabled:false,dismissed_version:"0.4.1"});
   assert.equal(called,0);
   const res = await fetch(svc.url + "/api/update/status");
   assert.equal(res.headers.get("cache-control"), "no-store");

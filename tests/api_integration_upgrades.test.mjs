@@ -97,10 +97,10 @@ rl.on("line", (line) => {
     assert.equal(health.json.cdrive_isolation.ok, true);
     assert.equal(health.json.cdrive_isolation.violationCount, 0);
 
-    // DI check: app.mcp & app.plugins initialized BEFORE RoomManager & DirectChatManager and injected into both
-    assert.equal(server.app.dm.mcpManager, server.app.mcp);
-    assert.equal(server.app.dm.pluginManager, server.app.plugins);
-    assert.ok(server.app.rooms);
+    // DI check: app.mcp & app.plugins are initialized before the harness manager and injected into it
+    assert.equal(server.app.harness.mcpManager, server.app.mcp);
+    assert.equal(server.app.harness.pluginManager, server.app.plugins);
+    assert.ok(server.app.harness);
 
     // 2. /api/mcp/status, connect live stdio server, inspect tools, ping
     const mcpStatus = await getJson(`${base}/api/mcp/status`);

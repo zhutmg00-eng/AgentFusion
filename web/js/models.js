@@ -1,7 +1,6 @@
 /* Pure multi-model recognition, formatting, grouping & select-option helpers. */
 
-import { escapeHtml } from "./avatars.js";
-import { escapeAttr, formatTokens, openModal, closeModal, $, ICONS } from "./ui.js";
+import { escapeHtml, escapeAttr, formatTokens, openModal, closeModal, $, ICONS } from "./ui.js";
 
 export const CUSTOM_MODEL_VALUE = "__custom__";
 
