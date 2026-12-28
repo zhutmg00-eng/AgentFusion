@@ -23,6 +23,10 @@
 /.pi-agent/
 .fusion-/data/
 
+# Alma 工作区元数据（D:\AgentFusion 同时是会话工作目录）
+/.alma/
+/.alma-snapshots/
+
 # 数据库与日志
 *.db
 *.db-wal
