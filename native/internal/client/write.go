@@ -1,0 +1,338 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+)
+
+// Project is one bound project from GET /api/projects.
+type Project struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	RootPath    string `json:"root_path"`
+	Description string `json:"description"`
+	Active      bool   `json:"active"`
+	Exists      *bool  `json:"exists"`
+	GitBranch   string `json:"git_branch"`
+}
+
+// ProjectList is the GET /api/projects envelope.
+type ProjectList struct {
+	Projects        []Project       `json:"projects"`
+	ActiveProjectID *string         `json:"active_project_id"`
+	Raw             json.RawMessage `json:"-"`
+}
+
+// Projects performs GET /api/projects.
+func (c *Client) Projects(ctx context.Context) (*ProjectList, error) {
+	body, err := c.Do(ctx, "GET", "/api/projects", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out ProjectList
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "GET /api/projects", Err: err}
+	}
+	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+// ProjectRef is the project_id field of a create request.
+//
+//	omitted   (nil pointer)  -> the service binds the active project
+//	ProjectRef{Value: "p1"}  -> bind that project
+//	ProjectRef{}             -> explicit null, i.e. unbind (DESKTOP_PROTOCOL §4)
+type ProjectRef struct {
+	Value string
+}
+
+// MarshalJSON writes the id, or JSON null when the value is empty.
+func (p ProjectRef) MarshalJSON() ([]byte, error) {
+	if p.Value == "" {
+		return []byte("null"), nil
+	}
+	return json.Marshal(p.Value)
+}
+
+// Input is one optional input file of a create request: at most three, each a
+// UTF-8 text of at most 100 KiB with a txt/md/csv/json/yaml/yml/log extension.
+type Input struct {
+	Name    string `json:"name"`
+	Content string `json:"content"`
+}
+
+// CreateSessionRequest is the POST /api/sessions body (docs/API.md).
+type CreateSessionRequest struct {
+	// Prompt is the task description (1–16000 characters unless AllowEmpty).
+	Prompt string `json:"prompt,omitempty"`
+	// Preset is the task mode; empty omits the field so the service uses its
+	// default preset.
+	Preset string `json:"preset,omitempty"`
+	Title  string `json:"title,omitempty"`
+	// ProjectID omits the field when nil so the service keeps its active
+	// project; ProjectRef{} sends an explicit null to unbind.
+	ProjectID     *ProjectRef `json:"project_id,omitempty"`
+	ThinkingLevel string      `json:"thinking_level,omitempty"`
+	// RequestID is 32 lowercase hex characters. Repeating the same immutable
+	// request with the same id returns the existing session (200).
+	RequestID  string  `json:"request_id,omitempty"`
+	SessionID  string  `json:"session_id,omitempty"`
+	AllowEmpty bool    `json:"allow_empty,omitempty"`
+	Inputs     []Input `json:"inputs,omitempty"`
+}
+
+// CreateSession performs POST /api/sessions. Both 201 (created) and 200 (the
+// same request_id already existed) return the session snapshot.
+func (c *Client) CreateSession(ctx context.Context, req CreateSessionRequest) (*Session, error) {
+	body, err := c.Do(ctx, "POST", "/api/sessions", req)
+	if err != nil {
+		return nil, err
+	}
+	var out Session
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "POST /api/sessions", Err: err}
+	}
+	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+// SendMessageResult is the 202 response of POST /api/sessions/:id/messages.
+type SendMessageResult struct {
+	Status    string          `json:"status"`
+	SessionID string          `json:"session_id"`
+	Message   json.RawMessage `json:"message"`
+	Raw       json.RawMessage `json:"-"`
+}
+
+// SendMessage performs POST /api/sessions/:id/messages. A 202 means the
+// message was accepted; a 409 comes back as a *Error with KindConflict: the
+// caller keeps the draft and refreshes the snapshot instead of retrying.
+func (c *Client) SendMessage(ctx context.Context, sessionID, content, thinkingLevel string) (*SendMessageResult, error) {
+	if sessionID == "" {
+		return nil, &Error{Kind: KindInvalidRequest, Op: "POST /api/sessions", Err: errEmptySessionID}
+	}
+	payload := map[string]any{"content": content}
+	if thinkingLevel != "" {
+		payload["thinking_level"] = thinkingLevel
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID) + "/messages"
+	body, err := c.Do(ctx, "POST", path, payload)
+	if err != nil {
+		return nil, err
+	}
+	var out SendMessageResult
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &out); err != nil {
+			return nil, &Error{Kind: KindDecode, Op: "POST " + path, Err: err}
+		}
+	}
+	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+// AbortResult is the POST /api/sessions/:id/abort response.
+type AbortResult struct {
+	OK        bool   `json:"ok"`
+	SessionID string `json:"session_id"`
+	// Aborted reports whether the request actually stopped a running turn.
+	Aborted bool `json:"aborted"`
+}
+
+// Abort performs POST /api/sessions/:id/abort. turnID guards against stopping a
+// turn that started after the caller read the snapshot; an empty turnID omits
+// the field and aborts whatever runs now, so callers must resolve the turn
+// first (MYGO_DESKTOP §4).
+func (c *Client) Abort(ctx context.Context, sessionID, turnID string) (*AbortResult, error) {
+	if sessionID == "" {
+		return nil, &Error{Kind: KindInvalidRequest, Op: "POST /api/sessions", Err: errEmptySessionID}
+	}
+	payload := map[string]any{}
+	if turnID != "" {
+		payload["turn_id"] = turnID
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID) + "/abort"
+	body, err := c.Do(ctx, "POST", path, payload)
+	if err != nil {
+		return nil, err
+	}
+	var out AbortResult
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "POST " + path, Err: err}
+	}
+	return &out, nil
+}
+
+// Accept performs POST /api/sessions/:id/accept and returns the accepted
+// snapshot. A task that has not finished comes back as a 409 conflict.
+func (c *Client) Accept(ctx context.Context, sessionID string) (*Session, error) {
+	if sessionID == "" {
+		return nil, &Error{Kind: KindInvalidRequest, Op: "POST /api/sessions", Err: errEmptySessionID}
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID) + "/accept"
+	body, err := c.Do(ctx, "POST", path, map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	var out Session
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "POST " + path, Err: err}
+	}
+	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+// DeleteSession performs DELETE /api/sessions/:id, removing the session, its
+// messages, task file records and subagent run records on the server.
+func (c *Client) DeleteSession(ctx context.Context, sessionID string) error {
+	if sessionID == "" {
+		return &Error{Kind: KindInvalidRequest, Op: "DELETE /api/sessions", Err: errEmptySessionID}
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID)
+	_, err := c.Do(ctx, "DELETE", path, nil)
+	return err
+}
+
+// RenameSession performs PATCH /api/sessions/:id {title} and returns the
+// authoritative updated snapshot.
+func (c *Client) RenameSession(ctx context.Context, sessionID, title string) (*Session, error) {
+	if sessionID == "" {
+		return nil, &Error{Kind: KindInvalidRequest, Op: "PATCH /api/sessions", Err: errEmptySessionID}
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID)
+	body, err := c.Do(ctx, "PATCH", path, map[string]any{"title": title})
+	if err != nil {
+		return nil, err
+	}
+	var out Session
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "PATCH " + path, Err: err}
+	}
+	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+// Approval decisions and scopes accepted by POST /api/approvals/:id
+// (src/approval.js resolve()).
+const (
+	// DecisionAllow approves the request; DecisionDeny refuses it.
+	DecisionAllow = "allow"
+	DecisionDeny  = "deny"
+
+	// ScopeOnce allows this call only, ScopeSession the rest of the session
+	// and ScopeAlways every future match of the same pattern.
+	ScopeOnce    = "once"
+	ScopeSession = "session"
+	ScopeAlways  = "always"
+)
+
+// ApprovalDecisionResult is the POST /api/approvals/:id response. A rejected
+// decision (unknown id, already resolved, invalid scope) is a 409 whose body
+// carries ok=false and the reason; the caller must not replay it.
+type ApprovalDecisionResult struct {
+	OK       bool            `json:"ok"`
+	Error    string          `json:"error"`
+	Status   string          `json:"status"`
+	Approval json.RawMessage `json:"approval"`
+	Raw      json.RawMessage `json:"-"`
+}
+
+// DecideApproval performs POST /api/approvals/:id with decision allow/deny,
+// scope once/session/always and the actor ("user" when empty).
+func (c *Client) DecideApproval(ctx context.Context, id, decision, scope, by string) (*ApprovalDecisionResult, error) {
+	if id == "" {
+		return nil, &Error{Kind: KindInvalidRequest, Op: "POST /api/approvals", Err: errors.New("审批 id 不能为空")}
+	}
+	if scope == "" {
+		scope = ScopeOnce
+	}
+	if by == "" {
+		by = "user"
+	}
+	payload := map[string]any{"decision": decision, "scope": scope, "by": by}
+	path := "/api/approvals/" + url.PathEscape(id)
+	body, err := c.Do(ctx, "POST", path, payload)
+	if err != nil {
+		return nil, err
+	}
+	var out ApprovalDecisionResult
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &out); err != nil {
+			return nil, &Error{Kind: KindDecode, Op: "POST " + path, Err: err}
+		}
+	}
+	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+// ContextMember is one member of the GET /api/sessions/:id/context report.
+type ContextMember struct {
+	BotID               string `json:"bot_id"`
+	Model               string `json:"model"`
+	ContextWindowTokens int    `json:"context_window_tokens"`
+	InputTokens         int    `json:"input_tokens"`
+	OutputTokens        int    `json:"output_tokens"`
+	UsagePct            int    `json:"usage_pct"`
+	Compactions         int    `json:"compactions"`
+	UpdatedAt           string `json:"updated_at"`
+}
+
+// SessionContextReport is the GET /api/sessions/:id/context response. Source is
+// "unavailable" when the session has no measured request yet.
+type SessionContextReport struct {
+	SessionID string          `json:"session_id"`
+	Source    string          `json:"source"`
+	Members   []ContextMember `json:"members"`
+	Raw       json.RawMessage `json:"-"`
+}
+
+// SessionContext performs GET /api/sessions/:id/context.
+func (c *Client) SessionContext(ctx context.Context, sessionID string) (*SessionContextReport, error) {
+	if sessionID == "" {
+		return nil, &Error{Kind: KindInvalidRequest, Op: "GET /api/sessions", Err: errEmptySessionID}
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID) + "/context"
+	body, err := c.Do(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out SessionContextReport
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "GET " + path, Err: err}
+	}
+	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+// SessionFiles performs GET /api/sessions/:id/files.
+func (c *Client) SessionFiles(ctx context.Context, sessionID string) ([]File, error) {
+	if sessionID == "" {
+		return nil, &Error{Kind: KindInvalidRequest, Op: "GET /api/sessions", Err: errEmptySessionID}
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID) + "/files"
+	body, err := c.Do(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Files []File `json:"files"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "GET " + path, Err: err}
+	}
+	return out.Files, nil
+}
+
+// IsConflict reports whether err is a 409 from the service (a busy session, an
+// unfinished task, an already resolved approval).
+func IsConflict(err error) bool {
+	var cerr *Error
+	return errors.As(err, &cerr) && cerr.Kind == KindConflict
+}
+
+// IsUnauthorized reports whether err is the desktop gate rejecting the token.
+func IsUnauthorized(err error) bool {
+	var cerr *Error
+	return errors.As(err, &cerr) && cerr.Kind == KindUnauthorized
+}

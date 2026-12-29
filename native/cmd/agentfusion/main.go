@@ -1,0 +1,496 @@
+// Command agentfusion is the native desktop shell for AgentFusion
+// (docs/MYGO_DESKTOP.md §3): it resolves the data root, launches the bundled
+// Node service through the host protocol and shows the MyGo workbench.
+//
+// 开发运行：AGENTFUSION_INSTALL_DIR=D:\AgentFusion go run ./cmd/agentfusion
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"agentfusion/native/internal/app"
+	"agentfusion/native/internal/host"
+	"agentfusion/native/internal/platform"
+	"agentfusion/native/internal/prefs"
+	"agentfusion/native/internal/views"
+)
+
+// flags 是宿主自己的可选参数；它们不传给 Node 子进程。
+type flags struct {
+	dataRoot   string
+	installDir string
+	node       string
+	packaged   bool
+}
+
+func main() {
+	// 名称与身份在 App.Run 之前定下（docs-zh/app.md「名称与版本」）。
+	mygo.App.SetName("AgentFusion")
+	mygo.App.SetVersion("0.4.0")
+
+	// 单实例：第二个实例把参数交给已运行的实例后退出。
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+
+	parsed := parseFlags()
+
+	var (
+		mu     sync.Mutex
+		window *mygo.Window
+		ctl    *app.Controller
+	)
+	setWindow := func(w *mygo.Window) {
+		mu.Lock()
+		window = w
+		mu.Unlock()
+	}
+	currentWindow := func() *mygo.Window {
+		mu.Lock()
+		defer mu.Unlock()
+		return window
+	}
+	setController := func(c *app.Controller) {
+		mu.Lock()
+		ctl = c
+		mu.Unlock()
+	}
+	currentController := func() *app.Controller {
+		mu.Lock()
+		defer mu.Unlock()
+		return ctl
+	}
+
+	mygo.App.OnSecondInstance(func(args []string, workingDir string) {
+		if w := currentWindow(); w != nil {
+			w.Restore()
+			w.Focus()
+		}
+	})
+
+	// prepare 解析安装目录、node 与数据根，并建好控制器。数据根失败时它返回错误，
+	// 窗口显示原生错误页，一个 HTTP 请求都不会发。
+	prepare := func() (*app.Controller, error) {
+		installDir, err := resolveInstallDir(parsed)
+		if err != nil {
+			return nil, err
+		}
+		nodePath, err := resolveNode(parsed, installDir)
+		if err != nil {
+			return nil, err
+		}
+		dataRoot, err := host.ResolveDataRoot(host.DataRootOptions{
+			Override: firstNonEmpty(parsed.dataRoot, os.Getenv("FUSION_DATA_ROOT")),
+			Packaged: parsed.packaged || mygo.App.IsPackaged(),
+			Platform: runtime.GOOS,
+			ExecPath: executablePath(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		// 数据根排他锁（设计 §3.2）：启动服务、恢复会话之前持有；退出时释放。
+		if err := ensureDataLock(dataRoot); err != nil {
+			return nil, fmt.Errorf("无法锁定数据目录 %s（另一个 AgentFusion 实例可能正在使用它）：%w", dataRoot, err)
+		}
+		// 版本化偏好（主题 / 思考强度）。损坏或未来版本时 Load 只给默认值 + 警告，不改文件。
+		pref, warnings, err := prefs.Load(dataRoot)
+		if err != nil {
+			return nil, fmt.Errorf("读取偏好失败：%w", err)
+		}
+		for _, w := range warnings {
+			log.Printf("agentfusion: prefs: %s", w)
+		}
+		setPrefs(dataRoot, pref)
+		applyThemeSource(pref.Theme)
+
+		initialEffort := parseEffort(pref.Effort)
+		c := app.New(app.Options{
+			DataRoot: dataRoot,
+			Launch: app.HostLauncher(host.Options{
+				NodePath:    nodePath,
+				EntryScript: filepath.Join(installDir, "src", "desktop", "entry.js"),
+				InstallDir:  installDir,
+				DataRoot:    dataRoot,
+				// DESKTOP_PROTOCOL §8：随包 DPAPI 经凭据桥服务 Node 的 providerCrypto。
+				Crypto: dpapiCrypto{},
+			}),
+			OnEffortChange: func(e views.Effort) {
+				savePrefs(func(p *prefs.Preferences) { p.Effort = effortString(e) })
+			},
+			// Prepare 在根视图体里执行：用构造初值载入偏好，不能在这里写信号。
+			InitialEffort: &initialEffort,
+			PickFiles: func() ([]string, error) {
+				return mygo.Dialog.Open(mygo.OpenDialogOptions{
+					Parent:   currentWindow(),
+					Title:    "选择参考资料（最多 3 份，每份不超过 100 KB）",
+					Multiple: true,
+					Filters: []mygo.FileFilter{{
+						Name:       "文本资料 (*.txt;*.md;*.csv;*.json;*.yaml;*.yml;*.log)",
+						Extensions: []string{"txt", "md", "csv", "json", "yaml", "yml", "log"},
+					}},
+				})
+			},
+		})
+		c.SetNotify(func(title, message string) {
+			_, _ = mygo.Dialog.Message(mygo.MessageOptions{Title: title, Message: message})
+		})
+		setController(c)
+		return c, nil
+	}
+
+	rootOpts := app.RootOptions{
+		DataRoot: firstNonEmpty(parsed.dataRoot, os.Getenv("FUSION_DATA_ROOT")),
+		Prepare:  prepare,
+		InitialDark: func() bool {
+			p := getPrefs()
+			if p == nil {
+				return false
+			}
+			switch p.Theme {
+			case prefs.ThemeDark:
+				return true
+			case prefs.ThemeLight:
+				return false
+			default:
+				return mygo.Theme.IsDark()
+			}
+		},
+		OnThemeChange: func(dark bool) {
+			theme := prefs.ThemeLight
+			if dark {
+				theme = prefs.ThemeDark
+			}
+			savePrefs(func(p *prefs.Preferences) { p.Theme = theme })
+		},
+		Exit: func() { mygo.App.Quit() },
+	}
+
+	// 退出保护与优雅关闭（MYGO_NEXT_PROMPT §2.E）：
+	// 有会话处于运行中或等待审批时，关窗或退出先弹出原生确认弹层；
+	// 用户确认后才走优雅关闭（取消 SSE 泵、host.Shutdown ≤8s 超时强制 Kill、释放资源）。
+	// 没有运行任务时保持直接退出。
+	var (
+		shutdownOnce sync.Once
+		finished     atomic.Bool
+		confirming   atomic.Bool
+	)
+	shutdown := func() {
+		shutdownOnce.Do(func() {
+			go func() {
+				if c := currentController(); c != nil {
+					c.Close()
+				}
+				releaseDataLock()
+				finished.Store(true)
+				mygo.App.Quit()
+			}()
+		})
+	}
+	confirmExit := func() bool {
+		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent:             currentWindow(),
+			Type:               mygo.MessageWarning,
+			Title:              "确认退出 AgentFusion",
+			Message:            "还有任务在运行或等待审批，退出会停止当前执行并保留草稿与已有内容。",
+			Buttons:            []string{"取消", "停止并退出"},
+			DefaultButton:      0,
+			CancelButton:       0,
+			DestructiveButtons: []int{1},
+		})
+		return err == nil && res.Button == 1
+	}
+	requestProtectedExit := func() {
+		ctlNow := currentController()
+		hasActive := ctlNow != nil && ctlNow.HasActiveTasks()
+		if !hasActive {
+			shutdown()
+			return
+		}
+		if !confirming.CompareAndSwap(false, true) {
+			return
+		}
+		go func() {
+			defer confirming.Store(false)
+			if app.ShouldConfirmExit(true, confirmExit) {
+				shutdown()
+			}
+		}()
+	}
+
+	mygo.App.WhenReady(func() {
+		// 标题栏用系统默认（MYGO_SCREENS §1：保留贴靠、多屏与窗口菜单）。
+		w := mygo.NewWindow(mygo.WindowOptions{
+			Title:     "AgentFusion",
+			Width:     1320,
+			Height:    860,
+			MinWidth:  1040,
+			MinHeight: 700,
+			StateKey:  "main",
+			Content:   ui.View(app.Root(rootOpts)),
+		})
+		w.OnClose(func(e *mygo.CloseEvent) {
+			if e.Quitting || finished.Load() {
+				return
+			}
+			e.PreventDefault()
+			requestProtectedExit()
+		})
+		setWindow(w)
+	})
+
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if e.SessionEnding || finished.Load() {
+			return
+		}
+		e.PreventDefault()
+		requestProtectedExit()
+	})
+	mygo.App.OnWindowAllClosed(func() {
+		if finished.Load() {
+			return
+		}
+		shutdown()
+	})
+
+	if err := mygo.App.Run(); err != nil {
+		log.Printf("agentfusion: %v", err)
+	}
+	// Run 返回后再兜一次底（幂等）：任何路径退出都不留子进程，也不留数据根锁。
+	if c := currentController(); c != nil {
+		c.Close()
+	}
+	releaseDataLock()
+}
+
+/* ------------------------------------------------- W2 接线：DPAPI / 数据根锁 / 偏好 */
+
+// dpapiCrypto 把 platform 的 DPAPI 加解密适配为 host.Crypto（DESKTOP_PROTOCOL §8）。
+// platform 的非 Windows stub 返回 ErrUnsupported，这里翻译成 host.ErrCryptoUnsupported，
+// 宿主会回 unavailable，Node 的 vault 自动降级为“仅本次有效”。
+type dpapiCrypto struct{}
+
+func (dpapiCrypto) Protect(plain []byte) ([]byte, error) {
+	out, err := platform.Protect(plain)
+	if err != nil {
+		if errors.Is(err, platform.ErrUnsupported) {
+			return nil, fmt.Errorf("%w: %v", host.ErrCryptoUnsupported, err)
+		}
+		return nil, err
+	}
+	return out, nil
+}
+
+func (dpapiCrypto) Unprotect(sealed []byte) ([]byte, error) {
+	out, err := platform.Unprotect(sealed)
+	if err != nil {
+		if errors.Is(err, platform.ErrUnsupported) {
+			return nil, fmt.Errorf("%w: %v", host.ErrCryptoUnsupported, err)
+		}
+		return nil, err
+	}
+	return out, nil
+}
+
+var (
+	dataLockMu  sync.Mutex
+	dataLock    *platform.DataRootLock
+	dataLockDir string
+)
+
+// ensureDataLock 以规范化数据根为键持有 OS 排他锁；同一数据根重复调用复用已有锁
+// （重试路径），换了数据根则先释放旧的。非 Windows 开发构建没有锁能力，直接跳过。
+func ensureDataLock(root string) error {
+	dataLockMu.Lock()
+	defer dataLockMu.Unlock()
+	if dataLock != nil && strings.EqualFold(dataLockDir, root) {
+		return nil
+	}
+	if dataLock != nil {
+		_ = dataLock.Release()
+		dataLock, dataLockDir = nil, ""
+	}
+	lock, err := platform.AcquireDataRootLock(root)
+	if err != nil {
+		if errors.Is(err, platform.ErrUnsupported) {
+			return nil
+		}
+		return err
+	}
+	dataLock, dataLockDir = lock, root
+	return nil
+}
+
+func releaseDataLock() {
+	dataLockMu.Lock()
+	defer dataLockMu.Unlock()
+	if dataLock != nil {
+		_ = dataLock.Release()
+		dataLock, dataLockDir = nil, ""
+	}
+}
+
+var prefsState struct {
+	mu       sync.Mutex
+	pref     *prefs.Preferences
+	dataRoot string
+}
+
+func setPrefs(dataRoot string, p *prefs.Preferences) {
+	prefsState.mu.Lock()
+	prefsState.pref = p
+	prefsState.dataRoot = dataRoot
+	prefsState.mu.Unlock()
+}
+
+func getPrefs() *prefs.Preferences {
+	prefsState.mu.Lock()
+	defer prefsState.mu.Unlock()
+	return prefsState.pref
+}
+
+// savePrefs 修改内存里的偏好副本并原子落盘（写失败只记日志，不打断交互）。
+func savePrefs(mutate func(p *prefs.Preferences)) {
+	prefsState.mu.Lock()
+	if prefsState.pref == nil || prefsState.dataRoot == "" {
+		prefsState.mu.Unlock()
+		return
+	}
+	p := *prefsState.pref
+	mutate(&p)
+	p.Version = prefs.CurrentVersion
+	prefsState.pref = &p
+	dataRoot := prefsState.dataRoot
+	prefsState.mu.Unlock()
+	if err := prefs.Save(dataRoot, &p); err != nil {
+		log.Printf("agentfusion: 保存偏好失败: %v", err)
+	}
+}
+
+func applyThemeSource(theme string) {
+	switch theme {
+	case prefs.ThemeLight:
+		mygo.Theme.SetSource(mygo.ThemeLight)
+	case prefs.ThemeDark:
+		mygo.Theme.SetSource(mygo.ThemeDark)
+	default:
+		mygo.Theme.SetSource(mygo.ThemeSystem)
+	}
+}
+
+func effortString(e views.Effort) string {
+	switch e {
+	case views.EffortLow:
+		return prefs.EffortLow
+	case views.EffortHigh:
+		return prefs.EffortHigh
+	default:
+		return prefs.EffortMedium
+	}
+}
+
+func parseEffort(s string) views.Effort {
+	switch s {
+	case prefs.EffortLow:
+		return views.EffortLow
+	case prefs.EffortHigh:
+		return views.EffortHigh
+	default:
+		return views.EffortMedium
+	}
+}
+
+// parseFlags 解析宿主自己的可选参数，未知参数忽略。
+func parseFlags() flags {
+	var f flags
+	fs := flag.NewFlagSet("agentfusion", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&f.dataRoot, "data-root", "", "数据目录（覆盖 FUSION_DATA_ROOT）")
+	fs.StringVar(&f.installDir, "install-dir", "", "安装目录（含 src/desktop/entry.js）")
+	fs.StringVar(&f.node, "node", "", "node 可执行文件")
+	fs.BoolVar(&f.packaged, "packaged", false, "按安装版解析数据根")
+	_ = fs.Parse(os.Args[1:])
+	return f
+}
+
+// resolveInstallDir 按 flag/env → 可执行文件目录 → 当前目录 的顺序找安装目录。
+func resolveInstallDir(f flags) (string, error) {
+	candidates := []string{f.installDir, os.Getenv("AGENTFUSION_INSTALL_DIR")}
+	if exe := executablePath(); exe != "" {
+		candidates = append(candidates, filepath.Dir(exe))
+	}
+	if wd, err := os.Getwd(); err == nil {
+		candidates = append(candidates, wd)
+	}
+	for _, dir := range candidates {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			continue
+		}
+		if fileExists(filepath.Join(abs, "src", "desktop", "entry.js")) {
+			return abs, nil
+		}
+	}
+	return "", fmt.Errorf("找不到安装目录：需要含 src/desktop/entry.js 的目录（用 --install-dir 或 AGENTFUSION_INSTALL_DIR 指定）")
+}
+
+// resolveNode 按 flag/env → <installDir>/node/node.exe → PATH 的顺序找 node。
+func resolveNode(f flags, installDir string) (string, error) {
+	if p := firstNonEmpty(f.node, os.Getenv("AGENTFUSION_NODE")); p != "" {
+		if !fileExists(p) {
+			return "", fmt.Errorf("指定的 node 不存在: %s", p)
+		}
+		return p, nil
+	}
+	bundled := filepath.Join(installDir, "node", "node.exe")
+	if fileExists(bundled) {
+		return bundled, nil
+	}
+	found, err := exec.LookPath("node")
+	if err != nil {
+		return "", fmt.Errorf("找不到 node：PATH 里没有，安装目录也没有 node/node.exe")
+	}
+	return found, nil
+}
+
+func executablePath() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		return resolved
+	}
+	return exe
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}

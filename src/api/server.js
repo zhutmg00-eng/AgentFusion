@@ -47,6 +47,7 @@ import { listPresets, getPreset, DEFAULT_PRESET_KEY } from "../harness/presets.j
 import { listAgents, agentSummary } from "../harness/agents.js";
 import { resolveSessionFilePath } from "../harness/files.js";
 import { CONTEXT_EVENT_LIMIT, roomContextReport } from "../harness/context_monitor.js";
+import { bearerToken, isValidToken, tokensMatch } from "../desktop/protocol.js";
 
 function readChatEffort(body) {
   try { return validateTaskEffort(body.thinking_level); }
@@ -370,6 +371,7 @@ function pickFunction(mod, names) {
 export async function createApp(options = {}) {
   ensureDirs();
   const app = {
+    desktop: normalizeDesktopOptions(options.desktop),
     startedAt: Date.now(),
     version: APP_VERSION,
     updateChecker: createUpdateChecker({ currentVersion: APP_VERSION, fetchImpl: options.updateFetch }),
@@ -2546,7 +2548,24 @@ async function handleApi(app, req, res, url) {
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
+/**
+ * Normalise the desktop gate option (docs/DESKTOP_PROTOCOL.md §4).
+ * `null` means CLI/test mode: no token gate, static root and same-origin browser
+ * access behave exactly as before.
+ */
+function normalizeDesktopOptions(desktop) {
+  if (desktop === undefined || desktop === null || desktop === false) return null;
+  const token = desktop?.token;
+  if (!isValidToken(token)) {
+    throw new Error("desktop mode requires a 64-character lowercase hex token");
+  }
+  return { token };
+}
+
 function createHandler(app) {
+  // Desktop mode (spawned by the Go host) vs. CLI/test mode. Non-desktop
+  // requests never reach the desktop gate below, so CLI behaviour is unchanged.
+  const desktop = app.desktop || null;
   return (req, res) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
@@ -2578,11 +2597,19 @@ function createHandler(app) {
       return sendJson(res, 400, { error: "invalid request URL" });
     }
     if (url.origin !== base.origin) return sendJson(res, 400, { error: "invalid request origin" });
-    const linkedHome = req.method === "GET" && url.pathname === "/" &&
+    const linkedHome = !desktop && req.method === "GET" && url.pathname === "/" &&
       req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] === "document";
     if ((req.headers.origin && req.headers.origin !== base.origin) ||
         (!linkedHome && ["cross-site", "same-site"].includes(req.headers["sec-fetch-site"]))) {
       return sendJson(res, 403, { error: "same-origin access required" });
+    }
+    if (desktop) {
+      // Desktop mode: the Go client never sends Origin, so any Origin is foreign,
+      // and every route (health, SSE, raw bytes, downloads) needs the bearer token.
+      if (req.headers.origin) return sendJson(res, 403, { error: "same-origin access required" });
+      if (!tokensMatch(desktop.token, bearerToken(req.headers.authorization))) {
+        return sendJson(res, 401, { error: "unauthorized" });
+      }
     }
     app.stats.requests += 1;
     const method = req.method || "GET";
@@ -2617,6 +2644,12 @@ function createHandler(app) {
     }
 
     try {
+      if (desktop) {
+        // Desktop mode serves no static root at all (contract §4.4).
+        notFound(res, "not found");
+        finish(null);
+        return;
+      }
       serveStatic(req, res, url.pathname);
       finish(null);
     } catch (err) {

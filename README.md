@@ -1,80 +1,115 @@
 # AgentFusion
 
-![CI](https://github.com/zhutmg00-eng/agent_for_myself/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/zhutmg00-eng/AgentFusion/actions/workflows/ci.yml/badge.svg)
 
-AgentFusion 是面向本地项目的智能体桌面工作台：每个任务由一个主代理（单一 harness）直接理解目标、动手完成；需要并行或隔离上下文时，主代理用原生的 `subagent` 工具把子任务委派给子代理，再汇总结果并交付。完成后可以在原任务内预览文件、下载交付物并标记验收，也可以继续在同一个会话里补充要求。
+AgentFusion 是面向本地项目的智能体桌面工作台，采用 **Go + MyGo 全原生 Windows 桌面壳（`native/`）+ 自研 AgentFusion Kernel（`src/kernel/`）+ 单一 Harness（`src/harness/`）** 架构。每个任务由一个主代理直接理解目标、动手执行；需要并行检索、审查或深度调研时，主代理通过原生 `subagent` 工具委派子代理，汇总核对后交付文件并验收。
 
-![AgentFusion 任务工作台](docs/screenshots/workbench-v030.png)
+![AgentFusion Go + MyGo 原生工作台预览](docs/mygo-prototype/approval.png)
 
-## Windows 安装版
+## 核心特性
 
-在 [GitHub Releases](https://github.com/zhutmg00-eng/agent_for_myself/releases) 的 Assets 下载 `AgentFusion-<版本>-win-x64-setup.exe` 后双击运行。安装包已包含桌面运行时，不必另装 Node.js。按引导选安装位置和**非 C 盘数据目录**，安装后从开始菜单打开 AgentFusion。已有便携版用户可选择原数据根来继续使用已有任务。安装前请先退出旧窗口；卸载不会删除数据目录。
+- **Go + MyGo 全原生桌面（`native/`，无 Electron / 无 WebView2）**：基于 `github.com/egoist/mygo v1.0.0-beta.18` 构建原生 Windows 桌面应用（`mygo build` 单文件外壳约 18.5 MB），内置 Paper 明暗双主题、系统标题栏与自适应抽屉检查器。
+- **单一 Harness + 自研内核**：每个任务是一个持久的 **AgentFusion Kernel** 会话（SQLite 会话树、多协议模型网关、内置工具、上下文预算与压缩、审批闸门），配合五种任务方式预设（协作执行 / 文档交付 / 资料审阅 / 深度调研 / 桌面操作）与原生 `subagent` 并行/链式委派。
+- **安全与隔离设计**：
+  - 受控子进程协议（`src/desktop/entry.js`）：回环 `127.0.0.1:0` + 每实例 32 字节随机 Bearer 令牌 + 关闭静态根/CORS + Windows Job Object 进程树回收。
+  - **Windows DPAPI 凭据桥**：API Key 只写不读，通过宿主 DPAPI 加密持久化，绝不回显、落明文或进日志。
+  - **非 C 盘数据根隔离 + 单实例双锁**：OS 排他锁（`.agentfusion.lock`）+ MyGo 单实例聚焦，支持独立数据目录运行。
+- **长回复分块时间线与完整闭环**：
+  - M1 闭环已打通：**设置模型（DPAPI 持久化）→ 新建任务（预设/项目/资料条/幂等 `request_id`）→ 流式回复 → 停止/审批/验收 → 删除/重命名 → 退出保护 → 重启回看历史**。
+  - 长 Markdown 回复按 CommonMark/GFM 顶层块边界切为 2–4 KB 虚拟列表块行（100 KB 样本节点数 9,774 → 1,101、常驻堆 +21.87 MB → +2.63 MB），并支持源文 rune 偏移跨块复制。
 
-在 **设置 → 关于 → 软件更新** 可以手动检查 GitHub 最新正式发布。自动检查可关闭；默认在工作台打开时以及运行期间定期检查。发现新版时只显示发布页入口，不会自动下载或安装。
+## 快速开始（从源码运行）
 
-只剩 C 盘的电脑需要先连接可写的本地非 C 盘（例如外接盘）。安装包不附带模型、API 密钥或第三方网关。公开试用版目前未作代码签名，可用同页的 `.sha256` 校验文件核对下载。
+### 1. 运行 Go + MyGo 原生桌面（推荐，Windows x64）
 
-## 从源码运行
+环境要求：**Go ≥ 1.27.3**、**Node.js ≥ 22.19**，以及一个非 C 盘的数据目录（默认 `D:\AgentFusion`）。
 
-1. 安装 Node.js 22.19 或更新版本。Windows 上准备一个非 C 盘的数据目录，默认使用 `D:\AgentFusion`。
-2. 在仓库目录运行 `npm ci` 和 `npm start`，打开终端打印的本机地址。默认是 [http://127.0.0.1:8720](http://127.0.0.1:8720)。
-3. 工作台无需连接模型即可打开。要生成回复，请在**设置 → 模型连接**配置模型服务。
-4. 在**新建任务**中选择任务方式（协作执行、文档交付、资料审阅、深度调研或桌面操作），可绑定项目、填写目标并添加最多三份文本资料（每份不超过 100 KB），然后点击开始。
-5. 在任务页查看执行过程：文本回复、工具调用、子代理运行卡片（可展开查看子代理的活动与结果）、审批请求；在检查器里预览、下载交付物或删除临时文件。预览弹层可直接渲染 Markdown、PDF、Word（.docx）、PowerPoint（.pptx）、Excel（.xlsx / .xls）、图片与音视频；PDF 与 Office 文件的解析组件随应用本地打包，不联网。完成后可标记已验收，也可在原任务里继续补充要求。
+```powershell
+# 安装 Node 侧依赖
+npm ci
 
-| 入口 | 用途 |
-| --- | --- |
-| 工作台 | 新建任务；按项目筛选或搜索历史任务 |
-| 任务（会话） | 单一 harness 的持久对话：执行进度、子代理、审批、停止当前回合、验收 |
-| 检查器 | 任务文件（输入附件与交付物）的预览/下载；上下文用量（主代理与子代理） |
-| 设置 | 模型连接、审批、子代理档案、技能、记忆、扩展（MCP/插件）、桌面自动化、关于 |
+# 启动原生桌面（隔离数据目录示例）
+cd native
+$env:AGENTFUSION_INSTALL_DIR = (Resolve-Path ..).Path
+go run ./cmd/agentfusion --data-root D:\AgentFusion-dev
+```
 
-在 Windows 上可使用下列命令启动独立工作区。浏览器和桌面版可使用相同的数据结构，建议为并行试用分别指定目录。
+或构建单文件可执行程序运行：
+
+```powershell
+cd native
+go build -o ..\temp\AgentFusion.exe ./cmd/agentfusion
+..\temp\AgentFusion.exe --install-dir D:\AgentFusion --data-root D:\AgentFusion-dev
+```
+
+### 2. 运行本机服务 / 浏览器工作台（对照与无界面模式）
 
 ```powershell
 npm ci
 npm start -- --data-root D:\AgentFusion-dev
 ```
 
-## 单一 harness 与原生子代理
+默认监听 [http://127.0.0.1:8720](http://127.0.0.1:8720)。工作台无需连接模型即可启动与阅读历史；需要发起任务时，在 **设置 → 模型连接** 配置服务商、网关地址与 API Key。
 
-- **一个任务 = 一个主代理**：每个会话是一个持久的 **AgentFusion Kernel** 会话（自研内核 `src/kernel/`：会话存储、模型传输、内置工具、上下文压缩与审批闸门），保留上下文、任务文件与事件时间线。不再有群聊、群主分派、小群或私聊。
-- **原生 `subagent` 工具**：主代理可以委派单个子任务（`{agent, task}`）、并行运行多个子任务（`tasks`，最多 8 个、最多 4 个并发），或按顺序链式执行（`chain`，后一步用 `{previous}` 引用前一步结果）。子代理在隔离的上下文窗口中运行，只能返回结果与用量，不能再委派。
-- **内置子代理类型**：`worker`（继承主代理工具面的通用执行）、`explore`（只读侦察）、`reviewer`（只读审查）、`researcher`（只读 + 内置深度调研流程）。也可以把自定义档案放到 `<数据根>/.fusion/agents/*.md` 或 `<项目>/.fusion/agents/*.md`，用 frontmatter 指定 `name`、`description`、`tools`、`model`、`thinking_level`、`read_only`。
-- **任务方式只配置这同一个 harness**：只读预设（资料审阅、深度调研）会移除写文件与终端工具，但仍允许主代理把交付物存入会话的任务文件空间；桌面操作预设启用浏览器/桌面工具且不挂载子代理。详见[架构说明](docs/HARNESS_ARCH.md)。
+### 3. Windows 安装版（Releases）
+
+前往 [GitHub Releases](https://github.com/zhutmg00-eng/AgentFusion/releases) 下载对应版本的 `AgentFusion-<版本>-win-x64-setup.exe` 与 `.sha256` 校验文件。安装时请指定**非 C 盘数据目录**，卸载不会删除任务数据。可在 **设置 → 关于** 手动点击「检查更新」，不会自动下载或弹窗打扰。
+
+## 工作台功能一览
+
+| 区域 | 能力 |
+| --- | --- |
+| 新建任务 | 1–16000 字符大输入框、5 种任务方式预设、项目绑定、可选标题、思考强度（默认/低/中/高）、最多 3 份参考资料（每份 ≤100 KB，支持 `txt/md/csv/json/yaml/yml/log`） |
+| 任务会话 | 流式 Markdown 正文与长回复分块虚拟列表、思考/工具/子代理折叠卡片、内联审批（含多条计数、前台接管单次限制与永久授权二次确认）、停止当前回合、验收、重命名、删除确认 |
+| 右侧检查器 | 分组列出输入资料与交付物；上下文水位、主/子代理 token 用量与压缩状态 |
+| 设置（v1） | **模型连接**（17 种服务商/自定义网关、只写 DPAPI 密钥、刷新目录、手动模型验证）、**审批模式**（`smart / ask / yolo`）、**关于**（版本/内核/目录/模块状态/手动检查更新）；其余五区按里程碑逐步接入 |
 
 ## 连接模型
 
-在**设置 → 模型连接**选择模型服务：支持 OpenAI、DeepSeek、智谱 GLM、Google Gemini 等官方 API，也有 OpenCode Models／Go、OpenRouter 等聚合服务，以及 Ollama、LM Studio 本地接口。线上服务填写对应 API 密钥；本地服务需先启动。未列出的服务可填兼容 OpenAI Chat Completions 的自定义地址。AgentFusion 一次使用一个 API 端点。
+支持 OpenAI、DeepSeek、智谱 GLM、Google Gemini、OpenCode Models / Go、OpenRouter、Groq、Mistral、Kimi、Qwen、SiliconFlow、xAI、Z.AI，以及 Ollama、LM Studio 本地接口与任意兼容 OpenAI Chat Completions 的自定义端点。详见[模型连接与排错](docs/OPERATIONS.md#连接模型)。
 
-能读取服务的模型目录时，从中选择模型；服务不提供列表或目标模型未列出时，可手动填模型 ID。能列出模型只说明目录可读，首次接入建议再验证实际调用。网页聊天账号或订阅不能代替 API 密钥。详见[模型连接与排错](docs/OPERATIONS.md#连接模型)。
+## 测试与验证
 
-## 验证与打包
+```powershell
+# Go 原生桌面测试 + 静态检查（当前 206 通过 / 12 包）
+cd native
+go test ./... -count=1
+go vet ./...
+go tool mygo vet ./...
 
-| 命令 | 用途 |
-| --- | --- |
-| `npm test` | 运行离线回归测试 |
-| `npm run test:live` | 维护者的可选在线验收（文档交付、深度调研），需相应测试环境，可能产生费用 |
-| `npm run desktop -- --data-root D:\AgentFusion-dev` | 启动 Electron 开发版 |
-| `npm run build` | 构建 Windows x64 便携版，入口为 `dist\AgentFusion-win64\AgentFusion.exe` |
-| `npm run build:installer` | 使用 NSIS 3.11 构建自包含安装程序（通过 `AF_MAKENSIS` 指向编译器） |
-| `npm run smoke -- --isolated` | 用独立数据目录验证已打包应用的启动、退出和 C 盘隔离 |
+# Node 内核、API 与桌面协议离线回归（当前 622 通过）
+cd ..
+npm test
+node --test tests/desktop_protocol.test.mjs tests/desktop_credentials.test.mjs
+```
 
-桌面命令需要可用的 Electron 运行目录。可通过 `FUSION_ELECTRON_DIST` 指定包含 `electron.exe` 和 `resources` 的目录。完整步骤、环境变量、备份及故障排查见[操作与部署手册](docs/OPERATIONS.md)。
+其他打包与过渡期 Electron 命令见[操作与部署手册](docs/OPERATIONS.md)。
 
-## 深度调研
+## 目录结构
 
-在**新建任务 → 深度调研**输入目标、时间范围和证据要求，也可附上资料。主代理会按内置的 deep-research 流程（改编自 [Google Gemini Deep Research](https://github.com/google-gemini/demolab/tree/main/skills/deep-research)）分线，并用 `subagent` 把调研线并行委派给只读的 `researcher` 子代理取证、复核，最后由主代理用 `task_file_save` 保存带来源和「未解决问题」的报告。没有可用的只读搜索工具时，只依据现有附件和获准文件，不假称已经联网。需要外部检索时，需另行配置并授权相应的只读工具。该技能不是 Google 的托管调研服务，不需要 Google 账号。
-
-## 数据与审批
-
-任务历史、会话消息、子代理运行记录与任务文件保存在本机数据根目录（`harness/` 子目录与 SQLite）。智能审批会在需要确认的工具调用前暂停等待；任务文件保存、记忆与会话内子代理委派在智能模式下自动放行，写项目外路径、终端命令、桌面操控等仍按审批模式处理。任务上下文会发送到设置中选定的模型服务。[安全说明](SECURITY.md)
+```text
+native/                Go + MyGo 原生桌面（独立 Go module，固定 mygo v1.0.0-beta.18）
+  cmd/agentfusion/     应用入口、单实例双锁、DPAPI 注入、偏好持久化、退出保护
+  internal/host/       数据根解析、Node 受控子进程、Windows Job Object、凭据桥
+  internal/client/     回环 HTTP + 自研 SSE 读取器、类型化错误映射与脱敏
+  internal/state/      纯不可变状态归并、请求代次与持久事件去重
+  internal/views/      工作台三栏、设置页 v1、新任务表单、长回复分块时间线
+  internal/components/ Paper 明暗双主题与基础组件
+  internal/platform/   Windows DPAPI 与数据根排他锁
+  internal/prefs/      版本化原子偏好存储
+src/desktop/           Node 桌面受控启动入口、NDJSON 控制帧协议与凭据桥适配
+src/kernel/            自研 AgentFusion Kernel（存储、网关、工具、压缩、守卫、Mission）
+src/harness/           单一 harness 会话状态机、原生 subagent、预设与任务文件空间
+src/api/               本机 HTTP + SSE 接口与桌面鉴权门
+docs/                  架构设计、桌面协议、开发规范、M0 风险调研与里程碑进度
+```
 
 ## 项目文档
 
-- [架构说明：单一 harness 与原生子代理](docs/HARNESS_ARCH.md)
-- [操作与部署手册](docs/OPERATIONS.md)
-- [HTTP 与事件接口](docs/API.md)
-- [架构、开发和历史设计索引](docs/INDEX.md)
-- [测试说明](tests/README.md)与 [0.3.4 试用版验证范围](docs/verification/WORKBENCH_034.md)
+- [全原生桌面架构设计](docs/MYGO_DESKTOP.md) · [原生界面与验收清单](docs/MYGO_SCREENS.md)
+- [桌面受控启动协议 v1（含 DPAPI 凭据桥）](docs/DESKTOP_PROTOCOL.md)
+- [MyGo 重写任务进度（W1–W3）](docs/MYGO_TASKS.md) · [开发规范与资源登记](docs/DEV_CONVENTIONS.md)
+- [M0 风险验证调研报告集](docs/research/)（长 Markdown、字体长流、IME、多屏缩放、Windows 构建、`ui/syntax` 覆盖）
+- [单一 Harness 架构说明](docs/HARNESS_ARCH.md) · [本机 HTTP 与事件接口](docs/API.md)
+- [操作与部署手册](docs/OPERATIONS.md) · [安全说明](SECURITY.md) · [文档总索引](docs/INDEX.md)
 - [MIT 许可证](LICENSE)

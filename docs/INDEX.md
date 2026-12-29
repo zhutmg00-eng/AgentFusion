@@ -4,8 +4,9 @@
 
 ## 当前架构
 
-- `desktop/` 使用 Electron 加载回环服务上的静态界面，同一套前端也可以直接由浏览器打开。
-- `web/` 使用 JavaScript 模块、HTTP 和 SSE 渲染工作台、单一会话视图（时间线/子代理/审批/任务文件/检查器）与设置。
+- `native/` 是新的 **Go + MyGo 全原生 Windows 桌面**（W1–W3 已完成 M1 闭环：受控启动、DPAPI 凭据桥、三栏工作台、设置页 v1、新任务、长回复分块时间线、会话管理与退出保护）。
+- `src/desktop/` 是 Node 侧受控桌面启动入口（NDJSON 控制帧协议、回环鉴权门与 DPAPI 凭据适配）。
+- `desktop/` 与 `web/` 为过渡期 Electron / 浏览器工作台（行为对照与回退）。
 - `src/api/` 串接会话、项目、审批、工具集和模型目录。状态进入 `src/store.js` 管理的 SQLite，事件经 `src/events.js` 广播。
 - `src/harness/` 是 0.4.0 的单一 harness 核心：主代理会话（`runner.js`）、内核后端适配（`kernel_backend.js`）、会话状态机（`session.js`）、原生 `subagent` 工具（`subagent.js`）、子代理档案（`agents.js`）、任务方式预设（`presets.js`）、任务文件空间（`files.js`）与上下文监控（`context_monitor.js`）。
 - `src/kernel/` 是自研的 **AgentFusion Kernel**（P6 起为唯一内核）：会话树与 sqlite 存储、模型网关与协议适配器（OpenAI Chat 兼容 / Responses / Anthropic / 自定义回环）、内置工具（`read/write/edit/bash/powershell/grep/find/ls`）、回合与重试、上下文预算与压缩、守护（循环守卫/输出截断/审批闸门）、任务运行时（`kernel_tasks`）、mission 台账与 Sprint Harness。`src/engine/` 只负责模型目录发现与 provider 设置，不再依赖 pi；`FUSION_KERNEL` 开关已废弃（恒为开启）。旧的 `src/rooms/`、`src/dm/`、`src/engine/bot.js`、`chief.js`、`archetypes.js`、`src/skills/learn.js`、`judge.js` 以及旧前端模块与 CSS 已删除。
@@ -16,6 +17,9 @@
 | 文档 | 内容 |
 |---|---|
 | [MyGo 全原生桌面设计](MYGO_DESKTOP.md) · [界面清单](MYGO_SCREENS.md) | 设计提案与可运行原型。覆盖 Electron 退役、Go 原生 UI、服务复用、凭据迁移和发布验收 |
+| [开发规范](DEV_CONVENTIONS.md) | **新增依赖 / MyGo 编码 / 社区资源登记表的唯一入口**（2026-12-29 调研后更新） |
+| [桌面启动协议](DESKTOP_PROTOCOL.md) · [任务拆解](MYGO_TASKS.md) | Go 宿主 ↔ Node 服务协议 v1（含 DPAPI 凭据桥），以及 W1–W3 交付与验收记录 |
+| [MyGo 调研](research/) | [核心能力](research/mygo-core.md) · [社区生态](research/mygo-ecosystem.md) · [配套 Go 库](research/mygo-libs.md) · M0 实测（[长 Markdown](research/m0-long-markdown.md) / [字体与长流](research/m0-fonts-stream.md) / [IME](research/m0-ime.md) / [缩放与 DPI](research/m0-dpi-zoom.md) / [Windows 构建](research/m0-build-windows.md) / [语法覆盖](research/m0-syntax-coverage.md)） |
 | [`HARNESS_ARCH.md`](HARNESS_ARCH.md) | **0.4.0 架构**：单一 harness + 原生 `subagent`、子代理档案、任务方式预设、事件模型、保留与移除清单 |
 | [`FUSION_SPEC.md`](FUSION_SPEC.md) | 产品规格（历史）：群主分派/权限/群文件/小群/标识的原始构想与实现映射、里程碑 |
 | [`CONTRACT_ROOM.md`](CONTRACT_ROOM.md) | 房间/回合/消息/事件的旧接口契约（历史，0.4.0 已移除群聊形态） |

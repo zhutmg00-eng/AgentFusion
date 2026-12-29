@@ -1,0 +1,237 @@
+package views
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestNewTaskPanelPresetsAttachmentsAndDisableRules(t *testing.T) {
+	var created []NewTaskSubmit
+	picked := 0
+
+	m := NewModel()
+	m.SetConn(ConnOnline)
+	m.SetModelReady(true)
+	m.SetProjects([]Project{{ID: "p1", Name: "产品研发"}, {ID: "p2", Name: "文档站点"}})
+
+	tt := openTester(t, m, Actions{
+		OnCreateTask:      func(req NewTaskSubmit) { created = append(created, req) },
+		OnPickAttachments: func() { picked++ },
+	}, 1320, 860)
+	defer tt.Close()
+
+	// Empty selection enters New Task panel with accessible names.
+	for _, name := range []string{"任务描述", "新任务项目", "任务标题", "添加资料", "开始任务"} {
+		if _, ok := tt.AccessNamed(name); !ok {
+			t.Errorf("新任务面板缺少可访问名称 %q", name)
+		}
+	}
+
+	// Empty prompt -> submit button disabled.
+	btn, ok := tt.AccessByRole(ui.RoleButton, "开始任务")
+	if !ok || !btn.Disabled {
+		t.Fatalf("空内容时「开始任务」应禁用: ok=%v disabled=%v", ok, btn.Disabled)
+	}
+
+	// Switch preset to document.
+	if err := tt.Click("文档交付"); err != nil {
+		t.Fatalf("切换预设: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if m.NewTaskPreset.Peek() != "document" {
+		t.Fatalf("预设未切换: %q", m.NewTaskPreset.Peek())
+	}
+
+	// Validation: reject unsupported extension, > 100 KiB, and > 3 files.
+	if err := m.AddAttachment("malware.exe", []byte("hi")); err == nil {
+		t.Fatal("应拒绝 .exe 扩展名")
+	}
+	if err := m.AddAttachment("huge.txt", make([]byte, MaxAttachmentBytes+1)); err == nil {
+		t.Fatal("应拒绝超过 100 KB 的资料")
+	}
+	if err := m.AddAttachment("bad.txt", []byte{0xff, 0xfe, 0xfd}); err == nil {
+		t.Fatal("应拒绝非法 UTF-8 资料")
+	}
+	for _, name := range []string{"a.txt", "b.md", "c.json"} {
+		if err := m.AddAttachment(name, []byte("hello")); err != nil {
+			t.Fatalf("添加有效资料 %s 失败: %v", name, err)
+		}
+	}
+	tt.Advance(50 * time.Millisecond)
+	// At 3 files: 4th rejected and "添加资料" button disabled.
+	if err := m.AddAttachment("d.log", []byte("fourth")); err == nil {
+		t.Fatal("超过 3 份资料应报错")
+	}
+	addBtn, ok := tt.AccessByRole(ui.RoleButton, "添加资料")
+	if !ok || !addBtn.Disabled {
+		t.Fatalf("达到 3 份上限后「添加资料」应禁用: ok=%v disabled=%v", ok, addBtn.Disabled)
+	}
+	// Remove one file -> button re-enabled.
+	if err := tt.Click("移除 b.md"); err != nil {
+		t.Fatalf("移除资料: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if len(m.NewTaskInputs.Peek()) != 2 {
+		t.Fatalf("移除后应剩 2 份，实际 %d", len(m.NewTaskInputs.Peek()))
+	}
+	if addBtn, ok := tt.AccessByRole(ui.RoleButton, "添加资料"); !ok || addBtn.Disabled {
+		t.Fatal("移除后「添加资料」应恢复可用")
+	}
+
+	// Over-limit prompt (> 16000 chars) -> submit disabled + error hint.
+	m.SetDraft(strings.Repeat("测", MaxPromptChars+1))
+	tt.Advance(50 * time.Millisecond)
+	if btn, _ := tt.AccessByRole(ui.RoleButton, "开始任务"); !btn.Disabled {
+		t.Fatal("超过 16000 字符时应禁用提交")
+	}
+	if !tt.HasText("不能超过 16000 字符") {
+		t.Fatal("超限时应显示提示")
+	}
+
+	// Valid prompt + submitting state disables submit.
+	m.SetDraft("撰写 W3 发布说明")
+	m.NewTaskTitle.Set("W3 说明")
+	m.NewTaskSubmitting.Set(true)
+	tt.Advance(50 * time.Millisecond)
+	if btn, _ := tt.AccessByRole(ui.RoleButton, "开始任务"); !btn.Disabled {
+		t.Fatal("提交中应禁用提交按钮")
+	}
+
+	// Ready to submit -> invokes OnCreateTask with full form payload.
+	m.NewTaskSubmitting.Set(false)
+	tt.Advance(50 * time.Millisecond)
+	if err := tt.Click("开始任务"); err != nil {
+		t.Fatalf("点击开始任务: %v", err)
+	}
+	if len(created) != 1 {
+		t.Fatalf("应触发一次创建: %d", len(created))
+	}
+	got := created[0]
+	if got.Prompt != "撰写 W3 发布说明" || got.Preset != "document" || got.Title != "W3 说明" || len(got.Inputs) != 2 {
+		t.Fatalf("提交载荷不对: %+v", got)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("新任务面板存在未跟踪读取: %v", u)
+	}
+	_ = picked
+}
+
+func TestDeleteRenameApprovalAndExitConfirmDialogs(t *testing.T) {
+	var (
+		deletedID    string
+		renamedID    string
+		renamedTitle string
+		approvals    []string
+		exitConfirm  int
+		exitCancel   int
+	)
+	m := demoModel(StateRunning)
+	tt := openTester(t, m, Actions{
+		OnDeleteSession: func(id string) { deletedID = id },
+		OnRenameSession: func(id, title string) { renamedID, renamedTitle = id, title },
+		OnApproval:      func(id string, d ApprovalDecision) { approvals = append(approvals, id+":"+decisionName(d)) },
+		OnConfirmExit:   func() { exitConfirm++ },
+		OnCancelExit:    func() { exitCancel++ },
+	}, 1320, 860)
+	defer tt.Close()
+
+	// 1) Delete confirmation dialog: shows impact, Cancel doesn't delete, Confirm deletes.
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("点击删除: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if !tt.HasText("任务文件记录") || !tt.HasText("子代理运行记录") {
+		t.Fatalf("删除确认未说明影响范围: %q", tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("取消删除: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if deletedID != "" {
+		t.Fatalf("取消后不应删除: %q", deletedID)
+	}
+
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("再次点击删除: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if err := tt.Click("删除会话"); err != nil {
+		t.Fatalf("确认删除会话: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if deletedID != "s1" {
+		t.Fatalf("确认删除未回调: %q", deletedID)
+	}
+
+	// 2) Rename dialog: Escape closes and restores focus; saving emits OnRenameSession.
+	if err := tt.Click("重命名"); err != nil {
+		t.Fatalf("点击重命名: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(50 * time.Millisecond)
+	if m.RenameDialogOpen.Peek() {
+		t.Fatal("按 Esc 应关闭重命名弹窗")
+	}
+
+	if err := tt.Click("重命名"); err != nil {
+		t.Fatalf("重新打开重命名: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	m.RenameDraft.Set("改名后的发布清单")
+	tt.Advance(50 * time.Millisecond)
+	if err := tt.Click("保存标题"); err != nil {
+		t.Fatalf("点击保存标题: %v", err)
+	}
+	if renamedID != "s1" || renamedTitle != "改名后的发布清单" {
+		t.Fatalf("重命名回调不对: id=%q title=%q", renamedID, renamedTitle)
+	}
+
+	// 3) Approval permanent allow requires secondary confirmation.
+	if err := tt.Click("永久"); err != nil {
+		t.Fatalf("点击永久: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if len(approvals) != 0 {
+		t.Fatalf("点击永久时不应立即放行，必须二次确认: %v", approvals)
+	}
+	if !tt.HasText("确认永久允许") {
+		t.Fatalf("未弹出永久允许二次确认: %q", tt.Texts())
+	}
+	if err := tt.Click("确认永久允许"); err != nil {
+		t.Fatalf("点击确认永久允许: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if len(approvals) != 1 || approvals[0] != "s1-a1:always" {
+		t.Fatalf("永久允许回调不对: %v", approvals)
+	}
+
+	// 4) Exit confirmation dialog.
+	m.ExitConfirmOpen.Set(true)
+	tt.Advance(50 * time.Millisecond)
+	if !tt.HasText("还有任务在运行或等待审批") {
+		t.Fatalf("退出确认文案缺失: %q", tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("退出确认点击取消: %v", err)
+	}
+	if exitCancel != 1 || exitConfirm != 0 {
+		t.Fatalf("退出取消计数不对: cancel=%d confirm=%d", exitCancel, exitConfirm)
+	}
+
+	m.ExitConfirmOpen.Set(true)
+	tt.Advance(50 * time.Millisecond)
+	if err := tt.Click("停止并退出"); err != nil {
+		t.Fatalf("退出确认点击停止并退出: %v", err)
+	}
+	if exitConfirm != 1 {
+		t.Fatalf("退出确认计数不对: %d", exitConfirm)
+	}
+
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("会话弹层存在未跟踪读取: %v", u)
+	}
+}

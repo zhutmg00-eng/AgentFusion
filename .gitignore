@@ -3,6 +3,7 @@
 /dist/
 /build/
 /out/
+/native/*.exe
 /.taste-skill/
 /.mimosa/
 

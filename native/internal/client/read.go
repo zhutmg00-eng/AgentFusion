@@ -1,0 +1,193 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+)
+
+// Health mirrors GET /api/health (docs/API.md). The fields the native shell
+// needs are typed; everything else stays in Raw.
+type Health struct {
+	Status        string          `json:"status"`
+	Service       string          `json:"service"`
+	Version       string          `json:"version"`
+	Model         string          `json:"model"`
+	DefaultModel  string          `json:"default_model"`
+	DataRoot      string          `json:"data_root"`
+	WorkspaceRoot string          `json:"workspace_root"`
+	Kernel        string          `json:"kernel"`
+	KernelVersion string          `json:"kernel_version"`
+	Gateway       GatewayHealth   `json:"gateway"`
+	Sessions      int             `json:"sessions"`
+	Agents        int             `json:"agents"`
+	Presets       int             `json:"presets"`
+	SSEClients    int             `json:"sse_clients"`
+	Requests      int             `json:"requests"`
+	UptimeMS      int64           `json:"uptime_ms"`
+	Wiring        json.RawMessage `json:"wiring"`
+	Errors        json.RawMessage `json:"errors"`
+	Raw           json.RawMessage `json:"-"`
+}
+
+// GatewayHealth is the nested gateway block of /api/health.
+type GatewayHealth struct {
+	OK     bool   `json:"ok"`
+	URL    string `json:"url"`
+	Models int    `json:"models"`
+	Error  string `json:"error"`
+}
+
+// Health performs GET /api/health. A 200 only proves the HTTP service is up:
+// the caller must look at Gateway.OK, Wiring and Errors to know more.
+func (c *Client) Health(ctx context.Context) (*Health, error) {
+	body, err := c.Do(ctx, "GET", "/api/health", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out Health
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "GET /api/health", Err: err}
+	}
+	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+// Approval is one approval record from GET /api/approvals. The service spreads
+// the row, so informational fields are typed and the rest stays in Raw.
+type Approval struct {
+	ID         string `json:"id"`
+	Tool       string `json:"tool"`
+	RoomID     string `json:"room_id"`
+	SessionID  string `json:"session_id"`
+	BotID      string `json:"bot_id"`
+	Status     string `json:"status"`
+	Decision   string `json:"decision"`
+	Reason     string `json:"reason"`
+	PatternKey string `json:"pattern_key"`
+	TTLMS      int64  `json:"ttl_ms"`
+	// ExpiresAt is the ISO timestamp after which the request lapses.
+	ExpiresAt string          `json:"expires_at"`
+	OnceOnly  bool            `json:"once_only"`
+	Input     json.RawMessage `json:"input"`
+	Raw       json.RawMessage `json:"-"`
+}
+
+// Approvals is the GET /api/approvals response envelope.
+type Approvals struct {
+	Approvals []Approval      `json:"approvals"`
+	Mode      string          `json:"mode"`
+	Stats     json.RawMessage `json:"stats"`
+	Raw       json.RawMessage `json:"-"`
+}
+
+// Approvals performs GET /api/approvals (pending approvals by default).
+func (c *Client) Approvals(ctx context.Context) (*Approvals, error) {
+	body, err := c.Do(ctx, "GET", "/api/approvals", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out Approvals
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "GET /api/approvals", Err: err}
+	}
+	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+// Message is one persisted timeline message of a session snapshot.
+type Message struct {
+	SessionID string          `json:"session_id"`
+	Seq       int             `json:"seq"`
+	Speaker   string          `json:"speaker"`
+	Kind      string          `json:"kind"`
+	Content   string          `json:"content"`
+	TS        string          `json:"ts"`
+	Meta      json.RawMessage `json:"meta"`
+}
+
+// File is one task file record from a session snapshot.
+type File struct {
+	FileID      string   `json:"file_id"`
+	Path        string   `json:"path"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Tags        []string `json:"tags"`
+	UpdatedAt   string   `json:"updated_at"`
+}
+
+// Session is a session summary, also embedded in the full snapshot.
+type Session struct {
+	SessionID     string          `json:"session_id"`
+	ID            string          `json:"id"`
+	Title         string          `json:"title"`
+	Preset        string          `json:"preset"`
+	PresetLabel   string          `json:"preset_label"`
+	ProjectID     *string         `json:"project_id"`
+	State         string          `json:"state"`
+	Error         *string         `json:"error"`
+	Busy          bool            `json:"busy"`
+	ActiveTurnID  *string         `json:"active"`
+	Model         *string         `json:"model"`
+	CreatedAt     string          `json:"created_at"`
+	UpdatedAt     string          `json:"updated_at"`
+	LastMessageAt string          `json:"last_message_at"`
+	MessageCount  int             `json:"message_count"`
+	FileCount     int             `json:"file_count"`
+	SubrunCount   int             `json:"subrun_count"`
+	LastPreview   string          `json:"last_preview"`
+	LastSpeaker   *string         `json:"last_speaker"`
+	Usage         json.RawMessage `json:"usage"`
+	Settings      json.RawMessage `json:"settings"`
+	Subagents     json.RawMessage `json:"subagents"`
+	Messages      []Message       `json:"messages"`
+	Files         []File          `json:"files"`
+	Subruns       json.RawMessage `json:"subruns"`
+	Raw           json.RawMessage `json:"-"`
+}
+
+// SessionList is the GET /api/sessions response envelope.
+type SessionList struct {
+	Sessions        []Session       `json:"sessions"`
+	ActiveProjectID *string         `json:"active_project_id"`
+	Raw             json.RawMessage `json:"-"`
+}
+
+// Sessions performs GET /api/sessions, optionally filtered by project.
+func (c *Client) Sessions(ctx context.Context, projectID string) (*SessionList, error) {
+	path := "/api/sessions"
+	if projectID != "" {
+		path += "?project_id=" + url.QueryEscape(projectID)
+	}
+	body, err := c.Do(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out SessionList
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "GET " + path, Err: err}
+	}
+	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+// Session performs GET /api/sessions/:id and returns the full snapshot.
+func (c *Client) Session(ctx context.Context, id string) (*Session, error) {
+	if id == "" {
+		return nil, &Error{Kind: KindInvalidRequest, Op: "GET /api/sessions", Err: errEmptySessionID}
+	}
+	path := "/api/sessions/" + url.PathEscape(id)
+	body, err := c.Do(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out Session
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "GET " + path, Err: err}
+	}
+	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+var errEmptySessionID = errors.New("会话 id 不能为空")
