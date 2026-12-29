@@ -135,8 +135,37 @@ function formatSection(job, outcome, index, total) {
   return `${header}\n\n${body}`;
 }
 
+/** Schema shared by the native task tool and the standalone callback API. */
+export function subagentToolSpec(agents) {
+  const catalog = renderAgentCatalog(agents.map(agentSummary));
+  return {
+    name: SUBAGENT_TOOL_NAME,
+    label: "委派子代理",
+    description: [
+      "启动在隔离上下文窗口中运行的子代理，并把它完成的最终结果作为工具结果返回。",
+      "三种用法（三选一）：",
+      "1) 单个：{ agent, task }；",
+      "2) 并行：{ tasks: [{ agent, task }, ...] }，最多 8 个任务、最多 4 个并发，适合彼此独立的检索/审阅/实现；",
+      "3) 顺序链：{ chain: [{ agent, task }, ...] }，后一步任务里可用 {previous} 引用前一步结果。",
+      "子代理看不到当前对话：在 task 里写清目标、范围、已知路径与验收标准。子代理不能再委派子代理。",
+      "简单的、一两步能完成的事直接自己做，不要委派。",
+      catalog,
+    ].join("\n"),
+    parameters: {
+      type: "object",
+      properties: {
+        agent: str("子代理类型名（单任务模式；默认 worker）"),
+        task: str("委派给子代理的完整任务说明（单任务模式）"),
+        tasks: { type: "array", items: taskItemSchema, description: "并行模式：同时启动多个子代理" },
+        chain: { type: "array", items: taskItemSchema, description: "链式模式：按顺序执行，用 {previous} 引用上一步结果" },
+      },
+      additionalProperties: false,
+    },
+  };
+}
+
 /**
- * Create the pi ToolDefinition for `subagent`.
+ * Create the standalone callback tool for delegation.
  *
  * @param {{
  *   agents: object[],                    // resolved agent profiles available to this harness
@@ -147,7 +176,6 @@ function formatSection(job, outcome, index, total) {
  */
 export function createSubagentTool({ agents = [], spawnChild, onLifecycle = null, limits = {} } = {}) {
   const caps = { ...SUBAGENT_LIMITS, ...limits };
-  const catalog = renderAgentCatalog(agents.map(agentSummary));
   const allowed = agents.filter((a) => a && a.name);
 
   const notify = (kind, payload) => {
@@ -347,28 +375,7 @@ export function createSubagentTool({ agents = [], spawnChild, onLifecycle = null
   }
 
   return {
-    name: SUBAGENT_TOOL_NAME,
-    label: "委派子代理",
-    description: [
-      "启动在隔离上下文窗口中运行的子代理，并把它完成的最终结果作为工具结果返回。",
-      "三种用法（三选一）：",
-      "1) 单个：{ agent, task }；",
-      "2) 并行：{ tasks: [{ agent, task }, ...] }，最多 8 个任务、最多 4 个并发，适合彼此独立的检索/审阅/实现；",
-      "3) 顺序链：{ chain: [{ agent, task }, ...] }，后一步任务里可用 {previous} 引用前一步结果。",
-      "子代理看不到当前对话：在 task 里写清目标、范围、已知路径与验收标准。子代理不能再委派子代理。",
-      "简单的、一两步能完成的事直接自己做，不要委派。",
-      catalog,
-    ].join("\n"),
-    parameters: {
-      type: "object",
-      properties: {
-        agent: str("子代理类型名（单任务模式；默认 worker）"),
-        task: str("委派给子代理的完整任务说明（单任务模式）"),
-        tasks: { type: "array", items: taskItemSchema, description: "并行模式：同时启动多个子代理" },
-        chain: { type: "array", items: taskItemSchema, description: "链式模式：按顺序执行，用 {previous} 引用上一步结果" },
-      },
-      additionalProperties: false,
-    },
+    ...subagentToolSpec(agents),
     async execute(toolCallId, params, signal, onUpdate) {
       if (!allowed.length) throw new Error("当前没有可用的子代理类型。");
       const invocation = parseInvocation(params || {});

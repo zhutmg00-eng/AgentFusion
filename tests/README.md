@@ -10,7 +10,7 @@ node --test tests/store.test.mjs tests/room.test.mjs
 
 | 文件 | 覆盖范围 |
 | --- | --- |
-| `harness_core.test.mjs` | 单一 harness 核心：子代理档案、任务方式预设、任务文件空间分页、`subagent` 三模式/失败/中止/上限、审批分类、Store 往返、会话状态机、错误/中止/看门狗，以及离线真实 pi 会话（mock LLM）的并行子代理端到端测试 |
+| `harness_core.test.mjs` | 单一 harness 核心：子代理档案、任务方式预设、任务文件空间分页、`subagent` 三模式/失败/中止/上限、审批分类、Store 往返、会话状态机、错误/中止/看门狗，以及离线真实内核会话（mock LLM）的并行子代理端到端测试 |
 | `harness_api.test.mjs` | `/api/presets`、`/api/agents`、`/api/sessions*`（校验、去重、文件预览/删除、交付物下载、上下文、后续消息、停止、验收、删除）、重启恢复、审批与记忆的 `session_id` 别名、旧群聊路由 404 |
 | `store.test.mjs`、`files.test.mjs` | SQLite 往返、任务文件与稳定的 `file_id`（含历史房间文件模块） |
 | `local_http_boundary.test.mjs` | 回环服务边界、SSE 补发和当前回合取消 |

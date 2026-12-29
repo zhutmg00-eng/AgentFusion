@@ -4,9 +4,9 @@
  *
  *   node src/main.js [--port 8720] [--host 127.0.0.1] [--data-root D:\AgentFusion]
  *
- * IMPORTANT: config.bootstrapEnv() must run BEFORE anything imports pi, and pi is
- * imported from inside the engine modules. Therefore every project module is
- * loaded dynamically, after the environment is prepared.
+ * IMPORTANT: config.bootstrapEnv() must run before any data directory is touched
+ * (`DATA_ROOT` and the redirect targets are read from the environment). Therefore
+ * every project module is loaded dynamically, after the environment is prepared.
  */
 import process from "node:process";
 import path from "node:path";
@@ -81,7 +81,7 @@ function banner(env, serverInfo) {
     `  端口       ${port}`,
     `  数据目录   ${env.DATA_ROOT}`,
     `  工作区     ${env.DIRS.workspace}`,
-    `  内核       ${app.wiring?.engine === "ok" ? "pi 已就绪" : `pi ${app.wiring?.engine || "未加载"}`}`,
+    `  内核       ${app.kernel || "AgentFusion Kernel"}${app.wiring?.engine === "ok" ? "（已就绪）" : `（${app.wiring?.engine || "未加载"}）`}`,
     "",
     "  API:",
     "    GET  /api/health                健康检查",

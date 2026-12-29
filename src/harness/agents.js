@@ -19,8 +19,7 @@
  *   3. `<project>/.fusion/agents/*.md`   — project-level definitions (trusted local project only)
  *
  * Subagents are leaves: they never receive the `subagent` tool, so delegation
- * cannot recurse. Each child runs in its own isolated pi session with its own
- * context window and fresh session file.
+ * cannot recurse. Each child runs in an isolated kernel task session.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -29,6 +28,8 @@ import { createLogger } from "../log.js";
 import { builtinResearchPrompt, parseFrontmatter } from "../skills.js";
 
 const log = createLogger("harness.agents");
+
+export const SUBAGENT_PREAMBLE = `你是 AgentFusion 的子代理，在隔离的上下文窗口中运行。独立完成主代理委派的子任务，只返回与任务相关的结果与依据；你不能再委派子代理。`;
 
 export const DEFAULT_AGENT_NAME = "worker";
 export const AGENT_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/;

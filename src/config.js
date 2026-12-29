@@ -1,8 +1,8 @@
 /**
  * Paths, ports, environment bootstrap and the "never write to C:" guard.
  *
- * IMPORTANT: bootstrapEnv() must run BEFORE anything imports pi, because pi reads
- * several PI_* variables at module load time.
+ * IMPORTANT: bootstrapEnv() must run before any data directory is touched, so
+ * every module that resolves paths from the environment is imported afterwards.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -106,38 +106,15 @@ export function executableName() {
   return process.platform === "win32" ? "electron.exe" : "electron";
 }
 
-/** Resolve the pi package root (bundle entry lives at <pkg>/dist/bundle/index.js). */
-export function piPackageCandidates() {
-  return [
-    process.env.FUSION_PI_PACKAGE,
-    path.join(ROOT, "node_modules", "@earendil-works", "pi-coding-agent"),
-    "D:\\tools\\pi\\node_modules\\@earendil-works\\pi-coding-agent",
-    path.join(process.resourcesPath || "", "app", "node_modules", "@earendil-works", "pi-coding-agent"),
-  ].filter((p) => {
-    try {
-      return Boolean(p) && fs.existsSync(path.join(p, "package.json"));
-    } catch {
-      return false;
-    }
-  });
-}
-
-export function piEntryFile() {
-  const pkg = piPackageCandidates()[0];
-  if (!pkg) return null;
-  const bundled = path.join(pkg, "dist", "bundle", "index.js");
-  if (fs.existsSync(bundled)) return bundled;
-  const plain = path.join(pkg, "dist", "index.js");
-  return fs.existsSync(plain) ? plain : null;
-}
-
 export function dataPath(...parts) {
   return assertNotC(path.join(DATA_ROOT, ...parts), "dataPath");
 }
 
 /**
  * Managed environment variables redirected off C: drive by bootstrapEnv() and
- * buildIsolatedChildEnv().
+ * buildIsolatedChildEnv(). The two `PI_*` entries are historical (they only
+ * redirect data directories for third-party child processes); nothing in this
+ * repo reads them any more.
  */
 export const ISOLATED_ENV_KEYS = Object.freeze([
   "FUSION_DATA_ROOT",
@@ -175,7 +152,7 @@ export function buildIsolatedChildEnv(extraEnv = {}, options = {}) {
 }
 
 let envDone = false;
-/** Must be called before importing pi. Idempotent. */
+/** Must be called before any data directory is resolved. Idempotent. */
 export function bootstrapEnv() {
   if (envDone) return;
   envDone = true;
@@ -185,13 +162,9 @@ export function bootstrapEnv() {
     if (v !== undefined && v !== null) process.env[k] = String(v);
   };
   for (const key of ISOLATED_ENV_KEYS) {
+    // P6: pi is gone, so its `PI_*` variables are no longer injected.
+    if (key.startsWith("PI_")) continue;
     if (isolated[key] !== undefined) set(key, isolated[key]);
-  }
-  set("PI_OFFLINE", process.env.FUSION_PI_ONLINE === "1" ? undefined : "1");
-  set("PI_SKIP_VERSION_CHECK", "1");
-  set("PI_TELEMETRY", "0");
-  if (!process.env.PI_CACHE_RETENTION) {
-    set("PI_CACHE_RETENTION", process.env.FUSION_CACHE_RETENTION || "long");
   }
 }
 
@@ -294,30 +267,6 @@ export function getCDriveAuditReport({ env = process.env } = {}) {
 
 /** Default model id used when nothing is configured. */
 export const DEFAULT_MODEL = process.env.FUSION_MODEL || "auto/deepseek-v4.1-flash";
-
-/**
- * pi 的压缩策略（写入每个会话内部工作区的 `.pi/settings.json`，见 src/harness/runner.js）。
- *
- * 为什么要在工作区级覆盖：默认 reserveTokens=16384 / keepRecentTokens=20000 偏向「一个人长聊」；
- * harness 每轮会注入任务文件索引、记忆与子代理结果，压缩触发得太晚会让会话过早吃满窗口。
- * 把保留区抬到 12000、保留最近 16000，让压缩更早发生、同时仍留下足够近因上下文。
- * 可用 FUSION_RESERVE_TOKENS / FUSION_KEEP_RECENT_TOKENS 覆盖。
- */
-export const COMPACTION = {
-  reserveTokens: Math.max(2000, Number(process.env.FUSION_RESERVE_TOKENS) || 12000),
-  keepRecentTokens: Math.max(2000, Number(process.env.FUSION_KEEP_RECENT_TOKENS) || 16000),
-};
-
-/** 项目级 pi settings（当前只覆盖 compaction；pi 会与全局 settings 合并）。 */
-export function piProjectSettings() {
-  return {
-    compaction: {
-      enabled: true,
-      reserveTokens: COMPACTION.reserveTokens,
-      keepRecentTokens: COMPACTION.keepRecentTokens,
-    },
-  };
-}
 
 /** 默认回合看门狗超时时间（30 秒，符合 PROJECT.md 契约）。 */
 export const DEFAULT_TURN_TIMEOUT_MS = 30_000;

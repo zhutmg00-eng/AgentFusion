@@ -2,7 +2,7 @@
  * Core tests for the single-harness architecture:
  * agent profiles, presets, task file space, native subagent tool, approval
  * classification, store roundtrip, session lifecycle and an offline end-to-end
- * run through a real pi session with the LLM HTTP boundary mocked.
+ * run through a real kernel session with the LLM HTTP boundary mocked.
  */
 import "./_helpers/env.mjs";
 import assert from "node:assert/strict";
@@ -25,6 +25,9 @@ import { SUBAGENT_LIMITS, SUBAGENT_TOOL_NAME, createSubagentTool, sumPiUsage } f
 import { memoryTools, taskFileTools } from "../src/harness/tools.js";
 import { HarnessRunner } from "../src/harness/runner.js";
 import { HarnessManager } from "../src/harness/manager.js";
+import { closeKernelStores, kernelDbPath } from "../src/harness/kernel_backend.js";
+import { SessionStore } from "../src/kernel/session/store.js";
+import { TaskStore } from "../src/kernel/task/store.js";
 
 function tempStore(name) {
   return new Store(path.join(TEST_DATA_ROOT, "data", name + ".db"));
@@ -804,9 +807,9 @@ test("HarnessSession failure, abort and watchdog outcomes", async (t) => {
   slow.dispose();
 });
 
-/* ------------------------------------------------- real pi integration (offline) */
+/* ------------------------------------------------- real kernel integration (offline) */
 
-test("real pi session (mocked LLM): main harness delegates parallel explore subagents, aggregates results and persists timeline", { timeout: 30000 }, async (t) => {
+test("real kernel session (mocked LLM): main harness delegates parallel explore subagents, aggregates results and persists timeline", { timeout: 30000 }, async (t) => {
   const modelId = "deepseek-flash";
   const engine = await createEngine({
     provider: "deepseek",
@@ -820,6 +823,7 @@ test("real pi session (mocked LLM): main harness delegates parallel explore suba
   t.after(() => {
     manager.dispose();
     store.close();
+    closeKernelStores();
   });
 
   const calls = [];
@@ -884,7 +888,7 @@ test("real pi session (mocked LLM): main harness delegates parallel explore suba
   // The mocked stream carries no usage payload; child runs still record a normalized usage object.
   assert.ok(snap.subruns.every((run) => run.usage && typeof run.usage.input === "number" && typeof run.usage.output === "number"));
 
-  // Main and child tool surfaces are both enforced at the pi session level.
+  // Main and child tool surfaces are both enforced at the kernel session level.
   assert.ok(parentToolSets.length >= 2 && parentToolSets.every((names) => names.includes("subagent")));
   assert.equal(childToolSets.length, 4, "two children x (tool call + final answer)");
   for (const names of childToolSets) {
@@ -904,9 +908,34 @@ test("real pi session (mocked LLM): main harness delegates parallel explore suba
   assert.ok(topics.includes("harness.main.tool_invoked"));
   const subInvoked = persisted.find((evt) => evt.topic === "harness.main.tool_invoked" && evt.payload.tool === "subagent");
   assert.ok(subInvoked, "subagent tool call is persisted as a tool_invoked event");
-  const childRuns = persisted.filter((evt) => evt.topic === "harness.sr_");
-  assert.equal(childRuns.length, 0, "runner events use the run id as sender key, not a harness.sr_ topic");
-  assert.ok(persisted.some((evt) => /^harness\.sr_[0-9a-f]{8}\.tool_invoked$/.test(evt.topic)), "child tool calls are attributed to the run id");
+  // P6: child jobs are durable kernel tasks (`kernel_tasks`) on their own
+  // `task:<id>` kernel sessions — the runner no longer publishes `harness.sr_*`
+  // events, and every child tool call lives in its task session instead.
+  assert.equal(persisted.filter((evt) => /^harness\.sr_/.test(evt.topic)).length, 0, "child runs are kernel tasks, not runner-published subagent events");
+  const taskStore = new TaskStore({ dbPath: kernelDbPath() });
+  try {
+    const tasks = taskStore.listTasks({ status: "completed" });
+    assert.equal(tasks.length, 2, "two completed kernel_tasks rows for the parallel explore children");
+    assert.ok(tasks.every((task) => task.lane === "explore"));
+    assert.ok(tasks.every((task) => String(task.sessionId).startsWith("task:")));
+  } finally {
+    taskStore.close();
+  }
+  const kernelInspect = new SessionStore({ dbPath: kernelDbPath() });
+  try {
+    for (const run of snap.subruns) {
+      const taskSession = `task:${run.run_id}`;
+      assert.ok(kernelInspect.getSession(taskSession), `task session exists for ${run.run_id}`);
+      const messages = kernelInspect
+        .getBranch(taskSession)
+        .filter((entry) => entry.kind === "message")
+        .map((entry) => entry.payload.message);
+      assert.ok(messages.some((message) => message.role === "tool" && message.toolName === "ls"), "child tool calls are attributed to the task session");
+      assert.ok(messages.some((message) => message.role === "assistant"), "child assistant output is stored in the task session");
+    }
+  } finally {
+    kernelInspect.close();
+  }
   assert.ok(persisted.some((evt) => evt.topic === "harness.main.tool_result" && evt.payload.tool === "subagent"));
 
   // Accept the finished task.

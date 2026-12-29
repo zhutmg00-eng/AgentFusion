@@ -38,7 +38,7 @@ npm start -- --data-root D:\AgentFusion-dev
 
 ## 单一 harness 与原生子代理
 
-- **一个任务 = 一个主代理**：每个会话是一个持久的 pi 会话，保留上下文、任务文件与事件时间线。不再有群聊、群主分派、小群或私聊。
+- **一个任务 = 一个主代理**：每个会话是一个持久的 **AgentFusion Kernel** 会话（自研内核 `src/kernel/`：会话存储、模型传输、内置工具、上下文压缩与审批闸门），保留上下文、任务文件与事件时间线。不再有群聊、群主分派、小群或私聊。
 - **原生 `subagent` 工具**：主代理可以委派单个子任务（`{agent, task}`）、并行运行多个子任务（`tasks`，最多 8 个、最多 4 个并发），或按顺序链式执行（`chain`，后一步用 `{previous}` 引用前一步结果）。子代理在隔离的上下文窗口中运行，只能返回结果与用量，不能再委派。
 - **内置子代理类型**：`worker`（继承主代理工具面的通用执行）、`explore`（只读侦察）、`reviewer`（只读审查）、`researcher`（只读 + 内置深度调研流程）。也可以把自定义档案放到 `<数据根>/.fusion/agents/*.md` 或 `<项目>/.fusion/agents/*.md`，用 frontmatter 指定 `name`、`description`、`tools`、`model`、`thinking_level`、`read_only`。
 - **任务方式只配置这同一个 harness**：只读预设（资料审阅、深度调研）会移除写文件与终端工具，但仍允许主代理把交付物存入会话的任务文件空间；桌面操作预设启用浏览器/桌面工具且不挂载子代理。详见[架构说明](docs/HARNESS_ARCH.md)。

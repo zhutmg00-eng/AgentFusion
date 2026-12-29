@@ -1,10 +1,21 @@
-/** Direct provider discovery and a credential-bound, in-memory pi model runtime. */
+/**
+ * Direct provider discovery and a credential-bound, in-memory model runtime.
+ *
+ * P6: the pi model runtime is gone. `createEngine()` now publishes a kernel
+ * `ModelGateway` over the built-in protocol adapters (`src/kernel/model/adapters/`)
+ * plus a small compatibility object (`engine.modelRuntime`) that still answers the
+ * pi-shaped `getModel` / `completeSimple` / `streamSimple` calls used by older
+ * call sites. Both are re-created on every publish, so a settings change retires
+ * the previous generation immediately.
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { DIRS, GATEWAY_URL, GATEWAY_ORIGIN, DEFAULT_MODEL, assertNotC, ensureDirs } from "../config.js";
 import { createLogger } from "../log.js";
-import { loadPi } from "./pi.js";
 import { isLoopbackUrl, isOpenCodeProvider, providerCatalogUrl, normalizeProviderSettings } from "./provider_config.js";
+import { ModelGateway } from "../kernel/model/gateway.js";
+import { createEngineTransportAdapter } from "../kernel/model/engine_transport.js";
+import { emptyUsage } from "../kernel/contracts.js";
 export { normalizeProviderSettings, PROVIDER_ENDPOINTS } from "./provider_config.js";
 
 const log = createLogger("engine.runtime");
@@ -238,7 +249,7 @@ function normalizeGatewayBaseUrl(url) {
   return s || "http://127.0.0.1:3425/v1";
 }
 
-/** api + baseUrl a gateway model must use inside pi's models.json. */
+/** api + baseUrl a gateway model must use inside the local model catalog. */
 export function providerTransportFor(id, gatewayUrl = GATEWAY_URL, localCompat = isLoopbackUrl(gatewayUrl)) {
   const base = normalizeGatewayBaseUrl(gatewayUrl);
   const origin = originFromGatewayUrl(base);
@@ -281,7 +292,7 @@ export function normalizeModel(raw, index = 0, gatewayUrl = GATEWAY_URL, localCo
   };
 }
 
-/** Build the pi `models.json` document for a normalised model list. */
+/** Build the `models.json` document for a normalised model list. */
 export function buildModelsJson(models, gatewayUrl = GATEWAY_URL) {
   const base = normalizeGatewayBaseUrl(gatewayUrl);
   const entries = (models || [])
@@ -506,54 +517,511 @@ function stripProvider(id) {
   return s.startsWith(`${PROVIDER_ID}/`) ? s.slice(PROVIDER_ID.length + 1) : s;
 }
 
-// The SDK accepts a per-request fetch. Bind both the model and the network request
-// to the selected endpoint, and never hand vendor error bodies to session/logging code.
-function boundRuntime(runtime, { gatewayUrl, apiKey }) {
-  const lockedFetch = (expected) => async (input, init) => {
-    const url = typeof input === "string" || input instanceof URL ? String(input) : input.url;
-    if (url !== expected) throw new Error("Model request is outside the configured endpoint");
-    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    if (!apiKey) headers.delete("authorization");
-    const response = await globalThis.fetch(input, { ...init, headers, redirect: "error" });
-    if (response.ok) return response;
-    // Some gateways echo headers or the entire request in an error body.
-    await response.body?.cancel().catch(() => {});
-    return new Response(null, { status: response.status, headers: { "content-type": "application/json" } });
-  };
-  const traffic = new Set(["stream", "streamSimple", "complete", "completeSimple"]);
-  return new Proxy(runtime, {
-    get(target, name) {
-      const fn = Reflect.get(target, name);
-      if (typeof fn !== "function") return fn;
-      if (!traffic.has(name)) return fn.bind(target);
-      return (model, context, options) => {
-        const current = model?.provider === PROVIDER_ID ? target.getModel(PROVIDER_ID, model.id) : undefined;
-        if (!current || model.baseUrl !== gatewayUrl) throw new Error("Model is not registered for the active API connection");
-        const { apiKey, env, headers, transformHeaders, fetch, ...rest } = options || {};
-        const expected = current.baseUrl + (current.api === "openai-responses" ? "/responses" : "/chat/completions");
-        return fn.call(target, current, context, { ...rest, fetch: lockedFetch(expected) });
-      };
-    },
-  });
+/* ------------------------------------------------ pi-shaped compatibility */
+
+function isPlainObject(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-// This store deliberately has no backing file and does not consult the process environment.
-const noStoredCredentials = {
-  async read() { return undefined; },
-  async list() { return []; },
-  async modify() { throw new Error("Stored credentials are unavailable in the model runtime"); },
-  async delete() {},
-};
+function toFinite(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function timestampOf(message) {
+  return typeof message?.timestamp === "number" ? message.timestamp : Date.now();
+}
+
+/** kernel `KernelUsage` → pi `Usage`. */
+function toPiUsage(kernelUsage) {
+  const input = toFinite(kernelUsage?.input);
+  const output = toFinite(kernelUsage?.output);
+  const cacheRead = toFinite(kernelUsage?.cacheRead);
+  const cacheWrite = toFinite(kernelUsage?.cacheWrite);
+  return {
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    totalTokens: toFinite(kernelUsage?.total) || input + output + cacheRead + cacheWrite,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: toFinite(kernelUsage?.cost) },
+  };
+}
+
+const KERNEL_TO_PI_STOP_REASON = new Map([
+  ["tool_calls", "toolUse"],
+  ["stop", "stop"],
+  ["length", "length"],
+  ["aborted", "aborted"],
+  ["error", "error"],
+  ["unknown", "stop"],
+]);
+
+/** kernel assistant message → pi `AssistantMessage`. */
+function toPiAssistantMessage(message, model) {
+  const content = [];
+  for (const block of Array.isArray(message?.content) ? message.content : []) {
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "text") content.push({ type: "text", text: String(block.text ?? "") });
+    else if (block.type === "thinking") content.push({ type: "thinking", thinking: String(block.text ?? "") });
+    else if (block.type === "tool_call") {
+      const toolCall = {
+        type: "toolCall",
+        id: String(block.id ?? ""),
+        name: String(block.name ?? ""),
+        arguments: isPlainObject(block.args) ? block.args : {},
+      };
+      if (block.argumentsError) toolCall.argumentsError = String(block.argumentsError);
+      content.push(toolCall);
+    }
+  }
+  const out = {
+    role: "assistant",
+    content,
+    api: String(model?.api ?? ""),
+    provider: PROVIDER_ID,
+    model: String(model?.id ?? ""),
+    usage: toPiUsage(message?.usage),
+    stopReason: KERNEL_TO_PI_STOP_REASON.get(message?.stopReason) || "stop",
+    timestamp: timestampOf(message),
+  };
+  if (message?.errorMessage) out.errorMessage = String(message.errorMessage);
+  return out;
+}
+
+/** pi inline blocks → kernel text/image blocks. */
+function toKernelBlocks(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return [];
+  const out = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "text") out.push({ type: "text", text: String(block.text ?? "") });
+    else if (block.type === "image") {
+      out.push({ type: "image", data: String(block.data ?? ""), mimeType: String(block.mimeType ?? block.mediaType ?? "") });
+    }
+  }
+  return out;
+}
+
+function blockText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  let out = "";
+  for (const block of content) {
+    if (block && typeof block === "object" && block.type === "text") out += String(block.text ?? "");
+  }
+  return out;
+}
+
+function parseArgumentObject(raw) {
+  if (isPlainObject(raw)) return raw;
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (isPlainObject(parsed)) return parsed;
+    } catch {
+      /* fall through to an empty object, matching the adapter contract */
+    }
+  }
+  return {};
+}
+
+/** pi `Context.messages` → kernel message list. */
+function toKernelMessages(messages) {
+  const out = [];
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (!message || typeof message !== "object") continue;
+    const role = String(message.role ?? "");
+    if (role === "user") {
+      out.push({ role: "user", content: toKernelBlocks(message.content), timestamp: timestampOf(message) });
+    } else if (role === "assistant") {
+      const content = [];
+      for (const block of Array.isArray(message.content) ? message.content : []) {
+        if (!block || typeof block !== "object") continue;
+        if (block.type === "text") content.push({ type: "text", text: String(block.text ?? "") });
+        else if (block.type === "thinking") content.push({ type: "thinking", text: String(block.thinking ?? block.text ?? "") });
+        else if (block.type === "toolCall") {
+          const toolCall = {
+            type: "tool_call",
+            id: String(block.id ?? ""),
+            name: String(block.name ?? ""),
+            args: parseArgumentObject(block.arguments),
+          };
+          if (block.argumentsError) toolCall.argumentsError = String(block.argumentsError);
+          content.push(toolCall);
+        }
+      }
+      out.push({ role: "assistant", content, timestamp: timestampOf(message) });
+    } else if (role === "toolResult") {
+      const toolMessage = {
+        role: "tool",
+        toolCallId: String(message.toolCallId ?? ""),
+        toolName: String(message.toolName ?? ""),
+        content: toKernelBlocks(message.content),
+        isError: message.isError === true,
+        timestamp: timestampOf(message),
+      };
+      if (message.details !== undefined) toolMessage.details = message.details;
+      out.push(toolMessage);
+    } else if (role === "system") {
+      out.push({ role: "system", content: blockText(message.content), timestamp: timestampOf(message) });
+    }
+  }
+  return out;
+}
+
+/** pi `Tool[]` → kernel `KernelToolSpec[]`. */
+function toKernelTools(tools) {
+  if (!Array.isArray(tools)) return [];
+  const out = [];
+  for (const tool of tools) {
+    if (!tool || typeof tool !== "object" || !tool.name) continue;
+    out.push({
+      name: String(tool.name),
+      description: String(tool.description ?? ""),
+      parameters: isPlainObject(tool.parameters) ? tool.parameters : { type: "object", properties: {} },
+    });
+  }
+  return out;
+}
+
+/** pi `(context, options)` → kernel `ModelRequest`. */
+function toKernelRequest(model, context, options = {}) {
+  /** @type {Record<string, any>} */
+  const request = {
+    modelId: String(model?.id ?? ""),
+    messages: toKernelMessages(context?.messages),
+  };
+  if (typeof context?.systemPrompt === "string" && context.systemPrompt) request.system = context.systemPrompt;
+  const tools = toKernelTools(context?.tools);
+  if (tools.length) request.tools = tools;
+  const level = typeof options.reasoning === "string" && options.reasoning
+    ? options.reasoning
+    : (typeof options.thinkingLevel === "string" ? options.thinkingLevel : "");
+  if (level && level !== "off") request.thinkingLevel = level;
+  if (typeof options.maxTokens === "number" && Number.isFinite(options.maxTokens) && options.maxTokens > 0) {
+    request.maxOutputTokens = options.maxTokens;
+  }
+  if (typeof options.sessionId === "string" && options.sessionId) request.sessionKey = options.sessionId;
+  if (options.signal) request.signal = options.signal;
+  return request;
+}
+
+/**
+ * Build the pi-shaped compatibility runtime handed out as `engine.modelRuntime`.
+ *
+ * It is *not* pi: it validates that the model belongs to the active connection
+ * and to this runtime generation (otherwise throws `/not registered/`) and then
+ * drives the kernel `ModelGateway`.
+ *
+ * @param {Object} deps
+ * @param {number} deps.generation
+ * @param {() => number} deps.currentGeneration
+ * @param {(id: string) => any} deps.modelById
+ * @param {() => ModelGateway} deps.getGateway
+ */
+function createCompatModelRuntime({ generation, currentGeneration, modelById, getGateway }) {
+  const notRegistered = () => new Error("Model is not registered for the active API connection");
+
+  /** Resolve `model` to the active catalog entry, or null when it is not registered here. */
+  const resolveActive = (model) => {
+    if (generation !== currentGeneration()) return null;
+    if (!model || typeof model !== "object") return null;
+    if (String(model.provider ?? "") !== PROVIDER_ID) return null;
+    const id = typeof model.id === "string" ? stripProvider(model.id) : "";
+    const current = id ? modelById(id) : null;
+    if (!current) return null;
+    if (typeof model.baseUrl !== "string" || model.baseUrl !== current.baseUrl) return null;
+    return current;
+  };
+
+  const failureMessage = (model, errorEvent) => {
+    const message = typeof errorEvent?.message === "string" && errorEvent.message ? errorEvent.message : "模型请求失败";
+    return {
+      role: "assistant",
+      content: [],
+      api: String(model?.api ?? ""),
+      provider: PROVIDER_ID,
+      model: String(model?.id ?? ""),
+      usage: toPiUsage(emptyUsage()),
+      stopReason: errorEvent?.code === "aborted" ? "aborted" : "error",
+      errorMessage: message,
+      timestamp: Date.now(),
+    };
+  };
+
+  /**
+   * Drive the gateway to completion and project the result onto pi's
+   * `AssistantMessage` shape.
+   * @param {any} active
+   * @param {any} context
+   * @param {any} options
+   */
+  async function runCompletion(active, context, options) {
+    const request = toKernelRequest(active, context, options || {});
+    /** @type {any} */
+    let finishEvent = null;
+    /** @type {any} */
+    let errorEvent = null;
+    try {
+      for await (const event of getGateway().stream(request)) {
+        if (!event || typeof event !== "object") continue;
+        if (event.type === "finish") finishEvent = event;
+        else if (event.type === "error") {
+          errorEvent = event;
+          break;
+        }
+      }
+    } catch (err) {
+      errorEvent = { type: "error", message: err?.message || "模型请求失败", retryable: false };
+    }
+    if (errorEvent || !finishEvent) return failureMessage(active, errorEvent);
+    return toPiAssistantMessage(finishEvent.message, active);
+  }
+
+  return {
+    /** Generation marker of this runtime instance. */
+    generation,
+
+    /**
+     * pi `ModelRuntime.getModel(providerId, id)`.
+     * @param {string} providerId
+     * @param {string} id
+     */
+    getModel(providerId, id) {
+      if (providerId !== PROVIDER_ID) return undefined;
+      if (generation !== currentGeneration()) return undefined;
+      return modelById(stripProvider(id)) || undefined;
+    },
+
+    /**
+     * pi `ModelRuntime.completeSimple(model, context, options)`.
+     * Registration failures throw synchronously (callers assert on them); runtime
+     * failures come back as `stopReason: "error"` (matching pi's behaviour).
+     * @param {any} model
+     * @param {any} context
+     * @param {any} [options]
+     */
+    completeSimple(model, context, options = {}) {
+      const active = resolveActive(model);
+      if (!active) throw notRegistered();
+      return runCompletion(active, context, options);
+    },
+
+    /**
+     * pi `ModelRuntime.streamSimple(model, context, options)` — a minimal
+     * compatibility generator that projects kernel stream events onto the pi
+     * event vocabulary (`start` / `text_*` / `thinking_*` / `toolcall_*` / `done` / `error`).
+     * @param {any} model
+     * @param {any} context
+     * @param {any} [options]
+     */
+    streamSimple(model, context, options = {}) {
+      const active = resolveActive(model);
+      if (!active) throw notRegistered();
+      const request = toKernelRequest(active, context, options || {});
+      const gateway = getGateway();
+
+      /** @type {Array<any>} */
+      const content = [];
+      /** @type {Map<string, number>} announced tool-call id → content index */
+      const toolIndexById = new Map();
+      let usage = emptyUsage();
+
+      const partial = (stopReason = "stop") => ({
+        role: "assistant",
+        content: content.map((block) => {
+          const { closed, ended, ...rest } = block;
+          return block.type === "toolCall" ? { ...rest, arguments: { ...block.arguments } } : { ...rest };
+        }),
+        api: String(active.api ?? ""),
+        provider: PROVIDER_ID,
+        model: String(active.id ?? ""),
+        usage: toPiUsage(usage),
+        stopReason,
+        timestamp: Date.now(),
+      });
+
+      const ensureToolBlock = (id, name) => {
+        const known = toolIndexById.get(id);
+        if (known !== undefined) return known;
+        content.push({ type: "toolCall", id, name, arguments: {} });
+        const index = content.length - 1;
+        toolIndexById.set(id, index);
+        return index;
+      };
+
+      /** Close the trailing text/thinking block (pi emits `text_end` / `thinking_end`). */
+      const closeOpenTextBlock = function* () {
+        const index = content.length - 1;
+        const block = index >= 0 ? content[index] : null;
+        if (!block || block.closed === true) return;
+        if (block.type === "text") {
+          block.closed = true;
+          yield { type: "text_end", contentIndex: index, content: block.text, partial: partial() };
+        } else if (block.type === "thinking") {
+          block.closed = true;
+          yield { type: "thinking_end", contentIndex: index, content: block.thinking, partial: partial() };
+        }
+      };
+
+      return (async function* () {
+        yield { type: "start", partial: partial() };
+        try {
+          for await (const event of gateway.stream(request)) {
+            if (!event || typeof event !== "object") continue;
+            switch (event.type) {
+              case "text_delta": {
+                const delta = String(event.delta ?? "");
+                if (!delta) break;
+                let index = content.length - 1;
+                if (index < 0 || content[index].type !== "text" || content[index].closed === true) {
+                  yield* closeOpenTextBlock();
+                  content.push({ type: "text", text: "" });
+                  index = content.length - 1;
+                  yield { type: "text_start", contentIndex: index, partial: partial() };
+                }
+                content[index].text += delta;
+                yield { type: "text_delta", contentIndex: index, delta, partial: partial() };
+                break;
+              }
+              case "thinking_delta": {
+                const delta = String(event.delta ?? "");
+                if (!delta) break;
+                let index = content.length - 1;
+                if (index < 0 || content[index].type !== "thinking" || content[index].closed === true) {
+                  yield* closeOpenTextBlock();
+                  content.push({ type: "thinking", thinking: "" });
+                  index = content.length - 1;
+                  yield { type: "thinking_start", contentIndex: index, partial: partial() };
+                }
+                content[index].thinking += delta;
+                yield { type: "thinking_delta", contentIndex: index, delta, partial: partial() };
+                break;
+              }
+              case "tool_call_start": {
+                const id = String(event.id ?? "");
+                yield* closeOpenTextBlock();
+                const index = ensureToolBlock(id, String(event.name ?? ""));
+                yield { type: "toolcall_start", contentIndex: index, partial: partial() };
+                break;
+              }
+              case "tool_call_start": {
+                const id = String(event.id ?? "");
+                const index = ensureToolBlock(id, String(event.name ?? ""));
+                yield { type: "toolcall_start", contentIndex: index, partial: partial() };
+                break;
+              }
+              case "tool_call_delta": {
+                const id = String(event.id ?? "");
+                const index = toolIndexById.get(id);
+                if (index === undefined) break;
+                yield { type: "toolcall_delta", contentIndex: index, delta: String(event.delta ?? ""), partial: partial() };
+                break;
+              }
+              case "tool_call_end": {
+                const id = String(event.id ?? "");
+                const index = ensureToolBlock(id, String(event.name ?? ""));
+                const block = content[index];
+                const nextId = id || block.id;
+                const name = String(event.name ?? block.name ?? "");
+                const args = isPlainObject(event.args) ? event.args : {};
+                const unchanged = block.ended === true && block.id === nextId && block.name === name &&
+                  JSON.stringify(block.arguments) === JSON.stringify(args);
+                if (unchanged) break;
+                toolIndexById.set(nextId, index);
+                block.id = nextId;
+                block.name = name;
+                block.arguments = args;
+                block.ended = true;
+                if (event.argumentsError) block.argumentsError = String(event.argumentsError);
+                else delete block.argumentsError;
+                yield { type: "toolcall_end", contentIndex: index, toolCall: { ...block, arguments: { ...args } }, partial: partial() };
+                break;
+              }
+              case "usage": {
+                if (event.usage && typeof event.usage === "object") usage = event.usage;
+                break;
+              }
+              case "finish": {
+                const message = toPiAssistantMessage(event.message, active);
+                yield* closeOpenTextBlock();
+                yield { type: "done", reason: message.stopReason, message };
+                return;
+              }
+              case "error": {
+                const aborted = event.code === "aborted";
+                const error = {
+                  role: "assistant",
+                  content: [],
+                  api: String(active.api ?? ""),
+                  provider: PROVIDER_ID,
+                  model: String(active.id ?? ""),
+                  usage: toPiUsage(usage),
+                  stopReason: aborted ? "aborted" : "error",
+                  errorMessage: String(event.message || (aborted ? "aborted" : "模型请求失败")),
+                  timestamp: Date.now(),
+                };
+                yield { type: "error", reason: aborted ? "aborted" : "error", error };
+                return;
+              }
+              default:
+                break;
+            }
+          }
+        } catch (err) {
+          yield {
+            type: "error",
+            reason: "error",
+            error: {
+              role: "assistant",
+              content: [],
+              api: String(active.api ?? ""),
+              provider: PROVIDER_ID,
+              model: String(active.id ?? ""),
+              usage: toPiUsage(usage),
+              stopReason: "error",
+              errorMessage: err?.message || "模型流中断",
+              timestamp: Date.now(),
+            },
+          };
+          return;
+        }
+        // The gateway always terminates, but never leave the caller without a terminal event.
+        yield {
+          type: "error",
+          reason: "error",
+          error: {
+            role: "assistant",
+            content: [],
+            api: String(active.api ?? ""),
+            provider: PROVIDER_ID,
+            model: String(active.id ?? ""),
+            usage: toPiUsage(usage),
+            stopReason: "error",
+            errorMessage: "模型流在 finish 之前结束",
+            timestamp: Date.now(),
+          },
+        };
+      })();
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ engine */
 
 export async function createEngine(opts = {}) {
   ensureDirs();
-  const pi = await loadPi();
-  const { ModelRuntime } = pi;
   let config = normalizeProviderSettings(opts);
   let selected = stripProvider(opts.defaultModel);
   let models = [];
   let revision = 0;
+  let generation = 0;
+  /** @type {any} */
   let modelRuntime;
+  /** @type {ModelGateway|undefined} */
+  let modelGateway;
 
   const legacyLocal = (c) => c.provider === "custom" && c.loopback && !c.apiKey;
   const manualModel = (id, list, c) => {
@@ -563,7 +1031,7 @@ export async function createEngine(opts = {}) {
     const found = list.find((m) => m.id === wanted);
     return found || withProviderCompatibility({ ...normalizeModel({ id: wanted }, list.length, c.gatewayUrl, legacyLocal(c)), source: "manual" }, c);
   };
-  const modelRef = (id) => id ? modelRuntime?.getModel(PROVIDER_ID, id) : undefined;
+  const modelRef = (id) => (id ? models.find((m) => m.id === id) : undefined);
   const defaultModelRef = () => modelRef(selected) ||
     (legacyLocal(config) && modelRef(DEFAULT_MODEL)) ||
     (models[0] && modelRef(models[0].id));
@@ -576,46 +1044,38 @@ export async function createEngine(opts = {}) {
     return alias ? modelRef(alias.id) : defaultModelRef();
   }
 
-  async function revoke(runtime) {
-    if (!runtime) return;
-    runtime.unregisterProvider(PROVIDER_ID);
-    await runtime.removeRuntimeApiKey(PROVIDER_ID);
-  }
-  async function buildRuntime(next, list) {
-    const runtime = await ModelRuntime.create({
-      credentials: noStoredCredentials,
-      modelsPath: null,
-      allowModelNetwork: false,
-      refreshOnCreate: false,
-    });
-    if (list.length && (next.apiKey || next.loopback)) {
-      const definition = buildModelsJson(list, next.gatewayUrl).providers[PROVIDER_ID];
-      if (!legacyLocal(next)) delete definition.compat;
-      if (next.provider === "gemini") {
-        definition.compat = {
-          supportsStore: false,
-          supportsDeveloperRole: false,
-          supportsReasoningEffort: false,
-          maxTokensField: "max_tokens",
-        };
-      }
-      runtime.registerProvider(PROVIDER_ID, definition);
-      await runtime.setRuntimeApiKey(PROVIDER_ID, next.apiKey || "agentfusion-loopback");
-    }
-    return legacyLocal(next) ? runtime : boundRuntime(runtime, next);
-  }
   function persistCatalog() {
     try { writeModelsJson(models, config.gatewayUrl); }
     catch { log.warn("Could not write the local model catalog"); }
   }
-  function publish(runtime, list) {
-    modelRuntime = runtime;
+
+  /** Publish a model list: new gateway + new compatibility runtime (retires the old generation). */
+  function publish(list) {
     models = list;
-    engine.modelRuntime = runtime;
+    generation += 1;
+    modelRuntime = createCompatModelRuntime({
+      generation,
+      currentGeneration: () => generation,
+      modelById: (id) => modelRef(stripProvider(id)),
+      getGateway: () => modelGateway,
+    });
+    modelGateway = new ModelGateway({
+      adapter: createEngineTransportAdapter({
+        resolveModel: (id) => modelRef(stripProvider(id)),
+        defaultModel: () => defaultModelRef(),
+        getApiKey: () => config.apiKey,
+        getFetchImpl: () => globalThis.fetch,
+        defaultModelId: () => defaultModelRef()?.id || "",
+      }),
+      defaultModelId: String(defaultModelRef()?.id || ""),
+    });
+    engine.modelRuntime = modelRuntime;
+    engine.modelGateway = modelGateway;
     engine.models = list;
     engine.defaultModel = defaultModelRef();
     engine.defaultModelId = engine.defaultModel?.id || "";
   }
+
   async function refresh(settings, initial = false) {
     const rev = ++revision;
     const previous = config;
@@ -630,11 +1090,8 @@ export async function createEngine(opts = {}) {
     engine.provider = next.provider;
     if (changed) {
       selected = "";
-      const old = modelRuntime;
-      const retired = [...retiredRuntimes].map((entry) => entry.deref());
-      retiredRuntimes.clear();
-      publish(undefined, []);
-      await Promise.all([old, ...retired].map(revoke));
+      // Retire the previous generation immediately: its runtime must stop working now.
+      publish([]);
     }
     if (rev !== revision) return engine.gatewayStatus;
     if (Object.hasOwn(settings, "model")) selected = stripProvider(settings.model);
@@ -658,29 +1115,28 @@ export async function createEngine(opts = {}) {
       const prior = models.find((m) => m.id === selected && m.source === "manual");
       if (prior && !list.some((m) => m.id === selected)) list.push(prior);
     }
-    // Unchanged selections can keep the existing SDK runtime when the catalog did not change.
-    const sameList = modelRuntime && !changed && JSON.stringify(list) === JSON.stringify(models);
+    // Until the first publish there is no gateway/runtime, so an empty catalog still publishes once.
+    const sameList = Boolean(modelGateway) && !changed && JSON.stringify(list) === JSON.stringify(models);
     if (!sameList) {
-      const updatedRuntime = await buildRuntime(next, list);
-      if (rev !== revision) {
-        await revoke(updatedRuntime);
-        return engine.gatewayStatus;
-      }
-      // A same-endpoint catalog refresh does not change credentials. Existing sessions can
-      // finish with their unchanged runtime until the next connection settings change.
-      if (modelRuntime) retiredRuntimes.add(new WeakRef(modelRuntime));
-      publish(updatedRuntime, list);
+      publish(list);
       persistCatalog();
-    } else publish(modelRuntime, list);
+    } else {
+      // Same catalog: keep the runtime generation, but refresh the resolved default model.
+      engine.models = list;
+      engine.defaultModel = defaultModelRef();
+      engine.defaultModelId = engine.defaultModel?.id || "";
+    }
     engine.gatewayStatus = { ok: probe.ok, url: probe.url, models: probe.models.length, ms: probe.ms,
       ...(probe.error ? { error: probe.error } : {}), ...(probe.status ? { status: probe.status } : {}),
     };
     return engine.gatewayStatus;
   }
-  const retiredRuntimes = new Set();
+
   const engine = {
-    pi, models, getModel, modelsFile: MODELS_FILE, provider: config.provider,
+    models, getModel, modelsFile: MODELS_FILE, provider: config.provider,
     gatewayUrl: config.gatewayUrl, gatewayStatus: {},
+    modelGateway,
+    modelRuntime,
     reloadModels: refresh,
     async ensureModel(id) {
       const wanted = stripProvider(id);
@@ -689,14 +1145,9 @@ export async function createEngine(opts = {}) {
       if (existing || !legacyLocal(config)) return existing;
       const entry = manualModel(wanted, models, config);
       if (!entry) return undefined;
-      const rev = revision, active = config, list = [...models, entry];
-      const runtime = await buildRuntime(active, list);
-      if (rev !== revision) {
-        await revoke(runtime);
-        return undefined;
-      }
-      if (modelRuntime) retiredRuntimes.add(new WeakRef(modelRuntime));
-      publish(runtime, list);
+      const rev = revision, list = [...models, entry];
+      if (rev !== revision) return undefined;
+      publish(list);
       persistCatalog();
       return modelRef(wanted);
     },

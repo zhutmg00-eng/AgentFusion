@@ -3,7 +3,7 @@
  *
  * Owns:
  *   - the persisted session record + message transcript
- *   - the main HarnessRunner (one persistent pi AgentSession)
+ *   - the main HarnessRunner (one persistent kernel session)
  *   - the task file space (inputs + deliverables)
  *   - native subagent runs (persisted per run, streamed live)
  *   - turn lifecycle: queued → running → ready / accepted / attention / interrupted
@@ -362,6 +362,7 @@ export class HarnessSession {
       pluginManager: this.pluginManager,
       sessionId: this.session_id,
       role: "main",
+      initialTurnNumber: this.messages.filter((message) => message.speaker === "assistant").length,
       preset,
       fileSpace: this.fileSpace,
       project: projectObj,
@@ -669,6 +670,7 @@ export class HarnessSession {
         kind: "assistant",
         meta: {
           turn_id: turnId,
+          steps: result?.steps ?? null,
           preset: this.presetKey,
           model: result?.model || this.model || null,
           ms: Number(result?.ms) || (Date.now() - startedAt),

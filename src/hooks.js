@@ -331,27 +331,34 @@ export function getViolations(limit = MAX_VIOLATIONS) {
 }
 
 /**
- * Build the pi inline extension that enforces the hooks.
- * @param {object[]|null} hooks normalised rules; when omitted the file is read
- * @param {{
- *   includeBuiltin?:boolean,
- *   onViolation?:Function,
- *   onPostTool?:Function,
- *   approval?:object,                 // createApproval() 实例（src/approval.js）
- *   approvalContext?:{roomId?:string,botId?:string},
- *   approvalTimeoutMs?:number,
- *   onApprovalRequested?:Function,    // (request, {tool, input, verdict}) => void
- *   onApprovalResolved?:Function,     // ({requestId, outcome, reason}) => void
- * }} [opts]
- * @returns {(pi:any)=>void} InlineExtension factory for DefaultResourceLoader
+ * Build the reusable `tool_call` decision gate (no pi dependency).
  *
  * 判定顺序（对齐 Hermes：地板先于模式、模式先于人工，见 tools/approval_floors.py:1-8）：
  *   1. hooks.json 静态规则 + 内置 C 盘守卫（deny 立即阻断）
  *   2. approval.evaluate()：地板 / 三态缓存 / 模式 → allow | deny | ask
  *   3. ask → 落一条审批单 → **await waitFor()**（UI/API 裁决唤醒；超时或中止按 deny 处理）
  * 第 2/3 步任何异常都 **fail-closed**（拦截并说明原因），绝不因为审批层挂了就放行危险调用。
+ *
+ * The pi extension (`createHooksExtension`) and the kernel tool guard
+ * (`src/harness/kernel_backend.js`) both call this one function, so both paths
+ * enforce exactly the same policy.
+ *
+ * @param {object[]|null} hooks normalised rules; when omitted the file is read on first use
+ * @param {{
+ *   includeBuiltin?:boolean,
+ *   onViolation?:Function,
+ *   approval?:object,                 // createApproval() 实例（src/approval.js）
+ *   approvalContext?:{roomId?:string,botId?:string},
+ *   approvalTimeoutMs?:number,
+ *   pluginManager?:object,
+ *   runPluginHook?:Function,
+ *   onForegroundApproved?:Function,   // (toolCallId, toolName, input, signal) => boolean
+ *   onApprovalRequested?:Function,    // (request, {tool, input, verdict}) => void
+ *   onApprovalResolved?:Function,     // ({requestId, outcome, reason}) => void
+ * }} [opts]
+ * @returns {(event: { toolName?: string, input?: object, args?: object, toolCallId?: string }, ctx?: { signal?: AbortSignal }) => Promise<{ block: true, reason: string }|undefined>}
  */
-export function createHooksExtension(hooks = null, opts = {}) {
+export function createToolCallGate(hooks = null, opts = {}) {
   let rules = hooks;
   const includeBuiltin = opts.includeBuiltin !== false;
   const approval = opts.approval || null;
@@ -378,99 +385,121 @@ export function createHooksExtension(hooks = null, opts = {}) {
     return { block: true, reason };
   };
 
-  return (pi) => {
+  return async function toolCallGate(event, ctx) {
     if (!rules) rules = listHooks();
-    pi.on("tool_call", async (event, ctx) => {
-      const toolName = String(event?.toolName || "");
-      const input = event?.input || event?.args || {};
-      const block = (name, reason, rule) => recordBlocked(name, reason, rule, event?.toolCallId);
+    const toolName = String(event?.toolName || "");
+    const input = event?.input || event?.args || {};
+    const block = (name, reason, rule) => recordBlocked(name, reason, rule, event?.toolCallId);
 
-      // 1) 静态策略：hooks.json + 内置 C 盘写入/命令守卫（最高优先级，插件不可绕过）
-      let hit;
+    // 1) 静态策略：hooks.json + 内置 C 盘写入/命令守卫（最高优先级，插件不可绕过）
+    let hit;
+    try {
+      hit = checkToolCall(event, rules, { includeBuiltin });
+    } catch (err) {
+      log.warn("hook evaluation failed; allowing call", err?.message || err);
+      hit = null;
+    }
+    if (hit) return block(toolName, hit.reason || "blocked by hook", hit.rule?.id || null);
+
+    // 1.5) 插件 before_tool_call 钩子链（故障隔离：插件异常绝不影响宿主）
+    if (runPluginHookFn) {
       try {
-        hit = checkToolCall(event, rules, { includeBuiltin });
-      } catch (err) {
-        log.warn("hook evaluation failed; allowing call", err?.message || err);
-        hit = null;
-      }
-      if (hit) return block(toolName, hit.reason || "blocked by hook", hit.rule?.id || null);
-
-      // 1.5) 插件 before_tool_call 钩子链（故障隔离：插件异常绝不影响宿主）
-      if (runPluginHookFn) {
-        try {
-          const pluginRes = await runPluginHookFn("before_tool_call", {
-            toolName,
-            input,
-            context: approvalContext,
-          });
-          if (pluginRes?.blocked) {
-            return block(
-              toolName,
-              pluginRes.reason || "blocked by plugin hook",
-              pluginRes.blockedBy ? `plugin.${pluginRes.blockedBy}` : "plugin.hook",
-            );
-          }
-        } catch (err) {
-          log.warn("plugin before_tool_call hook failed (isolated):", err?.message || err);
-        }
-      }
-
-      // 2) 审批层：地板 → 缓存 → 模式
-      const foreground = isDesktopForegroundTool(toolName);
-      if (!approval) return foreground ? block(toolName, "桌面接管审批不可用", "approval.desktop_unavailable") : undefined;
-      let verdict;
-      try {
-        verdict = approval.evaluate({ tool: toolName, input, ctx: approvalContext });
-      } catch (err) {
-        return block(toolName, `审批判定失败，已按 fail-closed 拦截：${err?.message || err}`, "approval.error");
-      }
-      if (!verdict || verdict.decision === "allow") return foreground ? block(toolName, "桌面接管需要这一次的人工批准", "approval.desktop_once") : undefined;
-      if (verdict.decision === "deny") {
-        return block(toolName, verdict.reason || "审批地板拒绝", verdict.rule?.id || verdict.patternKey || "approval.deny");
-      }
-
-      // 3) ask：落单 + 等待裁决
-      let pending;
-      try {
-        pending = approval.request({
-          tool: toolName,
+        const pluginRes = await runPluginHookFn("before_tool_call", {
+          toolName,
           input,
-          ctx: approvalContext,
-          reason: verdict.reason,
-          patternKey: verdict.patternKey,
+          context: approvalContext,
         });
+        if (pluginRes?.blocked) {
+          return block(
+            toolName,
+            pluginRes.reason || "blocked by plugin hook",
+            pluginRes.blockedBy ? `plugin.${pluginRes.blockedBy}` : "plugin.hook",
+          );
+        }
       } catch (err) {
-        return block(toolName, `审批单创建失败，已按 fail-closed 拦截：${err?.message || err}`, "approval.error");
+        log.warn("plugin before_tool_call hook failed (isolated):", err?.message || err);
       }
-      try {
-        opts.onApprovalRequested?.(pending, { tool: toolName, input, verdict });
-      } catch {
-        /* listeners must not break the hook */
-      }
-      let outcome;
-      try {
-        outcome = await approval.waitFor(pending.id, { timeoutMs: approvalTimeoutMs, signal: ctx?.signal });
-      } catch (err) {
-        outcome = { outcome: "deny", reason: `审批等待失败：${err?.message || err}` };
-      }
-      try {
-        opts.onApprovalResolved?.({ requestId: pending.id, outcome: outcome.outcome, reason: outcome.reason });
-      } catch {
-        /* ignore listener errors */
-      }
-      if (outcome?.outcome === "allow") {
-        if (!foreground) return undefined;
-        if (opts.onForegroundApproved?.(event?.toolCallId, toolName, input, ctx?.signal)) return undefined;
-        return block(toolName, "桌面接管授权已取消或无法匹配到本次操作", "approval.desktop_once");
-      }
-      const why =
-        outcome?.outcome === "timeout"
-          ? `审批超时（${Math.round(approvalTimeoutMs / 1000)}s 内无人裁决）`
-          : outcome?.outcome === "aborted"
-            ? "调用方已中止，审批作废"
-            : outcome?.reason || "人工拒绝";
-      return block(toolName, `需要人工审批，未获批准：${why}`, "approval.ask");
-    });
+    }
+
+    // 2) 审批层：地板 → 缓存 → 模式
+    const foreground = isDesktopForegroundTool(toolName);
+    if (!approval) return foreground ? block(toolName, "桌面接管审批不可用", "approval.desktop_unavailable") : undefined;
+    let verdict;
+    try {
+      verdict = approval.evaluate({ tool: toolName, input, ctx: approvalContext });
+    } catch (err) {
+      return block(toolName, `审批判定失败，已按 fail-closed 拦截：${err?.message || err}`, "approval.error");
+    }
+    if (!verdict || verdict.decision === "allow") return foreground ? block(toolName, "桌面接管需要这一次的人工批准", "approval.desktop_once") : undefined;
+    if (verdict.decision === "deny") {
+      return block(toolName, verdict.reason || "审批地板拒绝", verdict.rule?.id || verdict.patternKey || "approval.deny");
+    }
+
+    // 3) ask：落单 + 等待裁决
+    let pending;
+    try {
+      pending = approval.request({
+        tool: toolName,
+        input,
+        ctx: approvalContext,
+        reason: verdict.reason,
+        patternKey: verdict.patternKey,
+      });
+    } catch (err) {
+      return block(toolName, `审批单创建失败，已按 fail-closed 拦截：${err?.message || err}`, "approval.error");
+    }
+    try {
+      opts.onApprovalRequested?.(pending, { tool: toolName, input, verdict });
+    } catch {
+      /* listeners must not break the hook */
+    }
+    let outcome;
+    try {
+      outcome = await approval.waitFor(pending.id, { timeoutMs: approvalTimeoutMs, signal: ctx?.signal });
+    } catch (err) {
+      outcome = { outcome: "deny", reason: `审批等待失败：${err?.message || err}` };
+    }
+    try {
+      opts.onApprovalResolved?.({ requestId: pending.id, outcome: outcome.outcome, reason: outcome.reason });
+    } catch {
+      /* ignore listener errors */
+    }
+    if (outcome?.outcome === "allow") {
+      if (!foreground) return undefined;
+      if (opts.onForegroundApproved?.(event?.toolCallId, toolName, input, ctx?.signal)) return undefined;
+      return block(toolName, "桌面接管授权已取消或无法匹配到本次操作", "approval.desktop_once");
+    }
+    const why =
+      outcome?.outcome === "timeout"
+        ? `审批超时（${Math.round(approvalTimeoutMs / 1000)}s 内无人裁决）`
+        : outcome?.outcome === "aborted"
+          ? "调用方已中止，审批作废"
+          : outcome?.reason || "人工拒绝";
+    return block(toolName, `需要人工审批，未获批准：${why}`, "approval.ask");
+  };
+}
+
+/**
+ * Build the pi inline extension that enforces the hooks. The `tool_call`
+ * decision itself lives in {@link createToolCallGate} so the kernel backend can
+ * reuse it without going through pi.
+ * @param {object[]|null} hooks normalised rules; when omitted the file is read
+ * @param {object} [opts] see {@link createToolCallGate} (plus `onPostTool`)
+ * @returns {(pi:any)=>void} InlineExtension factory for DefaultResourceLoader
+ */
+export function createHooksExtension(hooks = null, opts = {}) {
+  const toolCallGate = createToolCallGate(hooks, opts);
+  const approvalContext = opts.approvalContext || {};
+  const pluginManager = opts.pluginManager || null;
+  const runPluginHookFn =
+    typeof opts.runPluginHook === "function"
+      ? opts.runPluginHook
+      : pluginManager && typeof pluginManager.runHook === "function"
+        ? (ev, payload) => pluginManager.runHook(ev, payload)
+        : null;
+
+  return (pi) => {
+    pi.on("tool_call", async (event, ctx) => toolCallGate(event, ctx));
     // Keep post-tool hooks observable without changing results.
     pi.on("tool_result", async (event) => {
       const toolName = String(event?.toolName || "");

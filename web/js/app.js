@@ -1869,7 +1869,7 @@ function renderAboutPane() {
       <h3>关于 AgentFusion</h3>
       <div class="set-card">
         <div class="list-row"><div class="lr-main"><div class="lr-title">版本 ${esc(version)}</div><div class="lr-sub">单一 harness + 原生子代理架构</div></div></div>
-        <div class="list-row"><div class="lr-main"><div class="lr-title">内核</div><div class="lr-sub">${esc(health?.kernel || state.settings?.kernel || "pi")} ${esc(health?.kernel_version || "")}</div></div></div>
+        <div class="list-row"><div class="lr-main"><div class="lr-title">内核</div><div class="lr-sub">${esc(health?.kernel || state.settings?.kernel || "AgentFusion Kernel")}</div></div></div>
         <div class="list-row"><div class="lr-main"><div class="lr-title">数据目录</div><div class="lr-sub">${esc(health?.data_root || state.settings?.data_root || "")}</div></div></div>
         <div class="list-row"><div class="lr-main"><div class="lr-title">默认工作区</div><div class="lr-sub">${esc(health?.workspace_root || state.settings?.workspace_root || "")}</div></div></div>
         <div class="list-row"><div class="lr-main"><div class="lr-title">C 盘隔离</div><div class="lr-sub">${health?.cdrive_isolation?.ok ? "通过" : "存在风险"}${audit?.score !== undefined ? `（评分 ${audit.score}）` : ""}</div></div></div>

@@ -1,52 +1,38 @@
 /**
- * HarnessRunner — one persistent pi AgentSession for the single-harness architecture.
+ * HarnessRunner — one persistent kernel session for the single-harness architecture.
  *
- * A main harness is the primary agent of a session (task). A subagent child is a
- * second HarnessRunner with `role: "subagent"`, its own isolated pi session, its own
- * session file and tool allow-list, and no `subagent` tool (delegation is leaf-only).
+ * The main runner delegates to TaskManager. Each child has a dedicated
+ * task session, an intersected tool set and its own context budget.
  *
- * Reused infrastructure: model runtime, hooks + approval gate, toolsets, skills,
- * memory, cache optimizer, tool accuracy guards, output spooling, MCP/plugins,
- * browser/computer automation.
+ * P6: the pi `AgentSession` path is gone. `ensureSession()` only creates the
+ * kernel backend (`src/harness/kernel_backend.js`); hooks/approval gate, the
+ * context budget, the loop guard, the tool-output clamp and the task runtime all
+ * come from `src/kernel/*`. Reused infrastructure: model runtime, toolsets,
+ * skills, memory, MCP/plugins, browser/computer automation.
  *
  * Removed from the old BotRunner: room protocol, archetype personas, room tools,
  * multi-member turn orchestration.
  */
-import fs from "node:fs";
 import path from "node:path";
-import { DIRS, assertNotC, ensureDirs, piProjectSettings, TOOL_OUTPUT_CLAMP } from "../config.js";
+import { DIRS, assertNotC } from "../config.js";
 import { createLogger } from "../log.js";
-import { loadPi } from "../engine/pi.js";
-import { createHooksExtension } from "../hooks.js";
+import { createKernelBackend } from "./kernel_backend.js";
 import { builtinResearchPrompt } from "../skills.js";
 import { getMcpCustomTools } from "../mcp/index.js";
 import { getPluginCustomTools, getPluginManager } from "../plugins/index.js";
 import { CORE_TOOLS, MUTATING_TOOLS, filterDynamicTools, resolveToolsets } from "../toolsets.js";
-import { spoolToolOutput, clampToolOutput } from "../engine/clamp.js";
 import { computeTurnTelemetry } from "../engine/telemetry.js";
-import { openAiUsageFromStream } from "../engine/provider_usage.js";
 import {
   canonicalizeTools,
-  createCacheOptimizerExtension,
   extractUsageCacheStats,
   appendDeferredReminderToPrompt,
-  PrefixCacheTracker,
-  PrefixReusingCompactor,
 } from "../engine/cache_optimizer.js";
 import { scopeTaskEffort, formatUnsupportedEffortError } from "../engine/task_effort.js";
-import { supportsPromptCacheKey } from "../engine/provider_config.js";
-import {
-  FileReadTracker,
-  ToolLoopGuard,
-  createToolAccuracyExtension,
-  enhanceSessionToolAccuracy,
-} from "../engine/tool_accuracy.js";
-import { isDesktopForegroundTool, makeForegroundGrants, withDesktopForeground } from "../automation/desktop-consent.js";
 import { createBrowserTools } from "../automation/browser.js";
 import { createComputerTools } from "../automation/computer.js";
 import { COMMON_GUIDE, DEFAULT_PRESET_KEY, getPreset, presetPrompt } from "./presets.js";
-import { agentSystemPrompt, getAgent, listAgents } from "./agents.js";
-import { createSubagentTool, SUBAGENT_TOOL_NAME } from "./subagent.js";
+import { agentSystemPrompt, listAgents, SUBAGENT_PREAMBLE } from "./agents.js";
+import { SUBAGENT_TOOL_NAME } from "./subagent.js";
 import { memoryTools, skillTools, taskFileTools } from "./tools.js";
 
 const log = createLogger("harness.runner");
@@ -55,7 +41,7 @@ const HARNESS_PREAMBLE = `你是 AgentFusion 的主代理（单一 harness）。
 你在一个持久会话里与用户协作：直接理解目标、动手完成、如实汇报。需要并行或隔离上下文的工作通过原生子代理工具 subagent 委派，子代理的结果回到你这里统一核对与交付。
 保持简洁、具体、结论先行；不要输出与任务无关的客套。`;
 
-const SUBAGENT_PREAMBLE = `你是 AgentFusion 的子代理，在隔离的上下文窗口中运行。独立完成主代理委派的子任务，只返回与任务相关的结果与依据；你不能再委派子代理。`;
+export { SUBAGENT_PREAMBLE };
 
 /** Extract plain text from a pi assistant message (content blocks). */
 export function assistantText(message) {
@@ -89,30 +75,6 @@ export function normalizeUsage(usage) {
     cacheHitRatePct: stats.hitRatePct,
     protocol: stats.protocol,
   };
-}
-
-function summariseArgs(args) {
-  try {
-    const text = JSON.stringify(args ?? {});
-    return text.length > 800 ? `${text.slice(0, 800)}…` : text;
-  } catch {
-    return "";
-  }
-}
-
-function summariseResult(result) {
-  try {
-    if (result === undefined || result === null) return "";
-    const raw = typeof result === "string" ? result : result?.content ?? result;
-    const text = typeof raw === "string" ? raw : JSON.stringify(raw);
-    return String(text || "").slice(0, 240);
-  } catch {
-    return "";
-  }
-}
-
-function toolInputOf(args) {
-  return args && typeof args === "object" && !Array.isArray(args) ? args : {};
 }
 
 export class HarnessRunner {
@@ -174,7 +136,7 @@ export class HarnessRunner {
     this.session = null;
     this.loader = null;
     this.sessionPath = null;
-    this.turnCount = 0;
+    this.turnCount = options.initialTurnNumber || 0;
     this._creating = null;
     this._runPromise = null;
     this._disposed = false;
@@ -303,10 +265,10 @@ export class HarnessRunner {
 
   _availableSubagentAgents() {
     const all = this._agentsForSession();
-    if (!this.subagentNames?.length) return all;
+    if (!this.subagentNames) return all;
     const allow = new Set(this.subagentNames.map((n) => String(n).toLowerCase()));
     const filtered = all.filter((agent) => allow.has(agent.name.toLowerCase()));
-    return filtered.length ? filtered : all;
+    return filtered;
   }
 
   resolveCustomTools() {
@@ -341,13 +303,6 @@ export class HarnessRunner {
     }
     if (this.role === "main" && this.memory) {
       pushTools(memoryTools({ memory: this.memory, sessionId: this.sessionId, botId: this.runnerKey }));
-    }
-    if (this.role === "main" && this.allowSubagents) {
-      pushTools([createSubagentTool({
-        agents: this._availableSubagentAgents(),
-        spawnChild: (job, hooks) => this._spawnChild(job, hooks),
-        onLifecycle: (kind, payload) => this._handleSubagentLifecycle(kind, payload),
-      })]);
     }
     if (this.role === "main" && this.allowBrowser && this.automation?.browser) {
       try {
@@ -411,16 +366,18 @@ export class HarnessRunner {
     return canonicalizeTools(merged) || [];
   }
 
-  /** Deterministically sorted names of the tools this runner exposes to pi. */
-  activeToolNames() {
-    const customNames = this.resolveCustomTools().map((tool) => String(tool?.name || "")).filter(Boolean);
+  /** Discover custom tools once per registry, then apply the parent policy. */
+  activeToolNames(custom = this.resolveCustomTools()) {
+    const customNames = custom.map((tool) => String(tool?.name || "")).filter(Boolean);
+    const delegate = this.role === "main" && this.allowSubagents && this._availableSubagentAgents().length > 0;
+    if (delegate) customNames.push(SUBAGENT_TOOL_NAME);
     let names = resolveToolsets([], {
       disabled: this.disabledToolsets,
       extra: [...CORE_TOOLS, ...customNames],
     });
     // Custom tools whose toolset was disabled by name are already removed by resolveToolsets.
     if (this.readOnly) names = names.filter((name) => !MUTATING_TOOLS.includes(name));
-    if (this.role !== "main" || !this.allowSubagents) names = names.filter((name) => name !== SUBAGENT_TOOL_NAME);
+    if (!delegate) names = names.filter((name) => name !== SUBAGENT_TOOL_NAME);
     if (this.toolAllowlist) {
       const allow = new Set(this.toolAllowlist);
       names = names.filter((name) => allow.has(name));
@@ -474,81 +431,20 @@ export class HarnessRunner {
     }
   }
 
-  async _spawnChild(job, hooks = {}) {
-    const agent = getAgent(job.agent, { projectDir: this.projectDir }) || this._agentsForSession()[0];
-    if (!agent) throw new Error(`子代理类型不可用：${job.agent}`);
-    const preset = this.preset || getPreset(DEFAULT_PRESET_KEY);
-    const child = new HarnessRunner({
-      engine: this.engine,
-      store: this.store,
-      events: this.events,
-      hooks: this.hooks,
-      skills: this.skills,
-      approval: this.approval,
-      approvalTimeoutMs: this.approvalTimeoutMs,
-      telemetry: this.telemetry,
-      sessionId: this.sessionId,
-      role: "subagent",
-      agentDef: agent,
-      preset,
-      fileSpace: this.fileSpace,
-      project: this.project,
-      internalWorkspace: this._internalWorkspace,
-      model: agent.model || this.modelId,
-      thinkingLevel: agent.thinkingLevel || this.thinkingLevel,
-      readOnly: this.readOnly || agent.readOnly,
-      disabledToolsets: this.disabledToolsets,
-      allowSubagents: false,
-      allowBrowser: false,
-      allowComputer: false,
-      allowTaskFileWrite: false,
-      toolAllowlist: agent.tools === "all" ? null : agent.tools,
-      customTools: [],
-      runnerKey: job.runId,
-      approvalContext: { roomId: this.sessionId, botId: job.runId },
-    });
-    try {
-      const result = await child.run({
-        prompt: job.task,
-        signal: hooks.signal,
-        onEvent: (evt) => {
-          if (!evt) return;
-          if (evt.type === "thinking_delta") return;
-          try {
-            hooks.onEvent?.(evt);
-          } catch {
-            /* listener errors must not break the child */
-          }
-        },
-      });
-      return {
-        text: result.text || "",
-        error: result.error || null,
-        aborted: Boolean(result.aborted),
-        usage: result.usage || null,
-        usageRaw: result.usageRaw || null,
-        ms: result.ms || 0,
-        model: result.model || null,
-      };
-    } finally {
-      try {
-        child.dispose();
-      } catch (err) {
-        log.debug("child dispose failed", err?.message || err);
-      }
-    }
-  }
+  /* --------------------------------------------------------------- session */
 
-  /* ------------------------------------------------------------- pi session */
-
+  /**
+   * The session of this runner. P6: there is exactly one implementation left —
+   * the kernel backend; the pi `AgentSession` path is gone.
+   */
   async ensureSession() {
     const wantedId = this.modelId;
     const desired = (wantedId && this.engine?.getModel?.(wantedId)) || this.engine?.defaultModel;
-    if (this.session && this._sessionRuntime === this.engine?.modelRuntime && this.session.model?.id === desired?.id) return this.session;
+    if (this.session && this._sessionRuntime === this.engine?.modelGateway && this.session.model?.id === desired?.id) return this.session;
     if (this.session) this.resetSession();
     if (this._disposed) throw new Error(`HarnessRunner(${this.runnerKey}) is disposed`);
     if (this._creating) return this._creating;
-    this._creating = this._createSession();
+    this._creating = this._createKernelSession();
     try {
       return await this._creating;
     } finally {
@@ -556,224 +452,26 @@ export class HarnessRunner {
     }
   }
 
-  async _createSession() {
-    const pi = await loadPi();
-    ensureDirs();
-    const cwd = this.cwd;
-    fs.mkdirSync(cwd, { recursive: true });
-    // Write compaction policy into the internal workspace only; never pollute a bound project repo.
-    if (this._internalWorkspace) {
+  /**
+   * Create the kernel-backed session. Returns the `AgentSession`-shaped surface
+   * (`subscribe` / `prompt` / `abort` / `setModel` / …) `_runTurn` consumes.
+   */
+  async _createKernelSession() {
+    const session = await createKernelBackend(this);
+    if (this._disposed) {
       try {
-        const settingsDir = assertNotC(path.join(cwd, ".pi"), "harness pi settings");
-        fs.mkdirSync(settingsDir, { recursive: true });
-        fs.writeFileSync(path.join(settingsDir, "settings.json"), `${JSON.stringify(piProjectSettings(), null, 2)}\n`, "utf8");
-      } catch (err) {
-        log.warn("write project pi settings failed", err?.message || err);
-      }
-    }
-
-    const model = (this.modelId && this.engine?.getModel?.(this.modelId)) || this.engine?.defaultModel;
-    const runtime = this.engine?.modelRuntime;
-    if (!model) throw new Error("no model available: engine has no resolvable default model");
-
-    const settingsManager = pi.SettingsManager.create(cwd, this.agentDir);
-    let pluginMgr = this.pluginManager;
-    if (!pluginMgr) {
-      try {
-        pluginMgr = getPluginManager();
+        session.dispose?.();
       } catch {
-        pluginMgr = null;
+        /* ignore */
       }
+      throw new Error(`HarnessRunner(${this.runnerKey}) is disposed`);
     }
-    const foregroundGrants = makeForegroundGrants();
-    const hooksExtension = createHooksExtension(this.hooks, {
-      onForegroundApproved: foregroundGrants.grant,
-      approval: this.approval,
-      approvalContext: this.approvalContext,
-      approvalTimeoutMs: this.approvalTimeoutMs,
-      pluginManager: pluginMgr,
-      onViolation: (info) => this._publish("tool_blocked", { ...info, turn: this.turnCount }),
-      onApprovalRequested: (request, detail) => {
-        this._publish("approval_requested", {
-          id: request?.id,
-          status: request?.status,
-          tool: detail?.tool,
-          reason: detail?.verdict?.reason || detail?.reason || null,
-          session_id: this.sessionId,
-          runner: this.runnerKey,
-        });
-        try {
-          this.onApprovalRequested?.(request, detail);
-        } catch {
-          /* listener errors must not break the gate */
-        }
-      },
-      onApprovalResolved: (info) => {
-        this._publish("approval_resolved", { ...info, session_id: this.sessionId, runner: this.runnerKey });
-        try {
-          this.onApprovalResolved?.(info);
-        } catch {
-          /* ignore */
-        }
-      },
-    });
-    const fileTracker = new FileReadTracker();
-    const loopGuard = new ToolLoopGuard();
-    const sessionKey = `harness:${this.sessionId}:${this.runnerKey}`;
-    const cacheTracker = new PrefixCacheTracker({ sessionKey });
-    const compactor = new PrefixReusingCompactor();
-    this.cacheTracker = cacheTracker;
-    this.compactor = compactor;
-    const reportToolAccuracy = (metric) => {
-      void this._publish("tool_accuracy", { runner: this.runnerKey, session_id: this.sessionId, ...metric });
-    };
-    const reportCacheMetrics = (info) => {
-      void this._publish("cache_checked", { runner: this.runnerKey, session_id: this.sessionId, ...info });
-    };
-
-    this._rawProviderUsage = null;
-    const resolvedCustomTools = this.resolveCustomTools().map((tool) => {
-      if (!isDesktopForegroundTool(tool.name) || typeof tool.execute !== "function") return tool;
-      return {
-        ...tool,
-        execute: (id, input, signal, ...rest) => {
-          if (!foregroundGrants.consume(id, tool.name, input, signal)) {
-            throw new Error("本次桌面接管未获授权，或授权已过期");
-          }
-          return withDesktopForeground({ id, tool: tool.name, input, signal }, () => tool.execute(id, input, signal, ...rest));
-        },
-      };
-    });
-
-    const extensions = [
-      (api) => {
-        api.on("before_provider_request", () => { this._rawProviderUsage = null; });
-        api.on("provider_stream_event", (event) => {
-          const sample = openAiUsageFromStream(event);
-          if (sample) this._rawProviderUsage = sample;
-        });
-      },
-      hooksExtension,
-      this._createGuardExtension(),
-      createCacheOptimizerExtension({
-        sessionKey,
-        modelId: model.id,
-        supportsLongTtl: Boolean(model.compat?.supportsLongCacheRetention),
-        supportsPromptCacheKey: supportsPromptCacheKey(model.baseUrl, this.engine?.provider),
-        tracker: cacheTracker,
-        compactor,
-        onMetrics: reportCacheMetrics,
-      }),
-      createToolAccuracyExtension({
-        cwd,
-        fileTracker,
-        loopGuard,
-        getActiveTools: () => this.activeToolNames(),
-        onMetric: reportToolAccuracy,
-      }),
-      this._createToolOutputClampExtension(),
-    ];
-
-    const loader = new pi.DefaultResourceLoader({
-      cwd,
-      agentDir: this.agentDir,
-      settingsManager,
-      noExtensions: true,
-      noContextFiles: true,
-      additionalSkillPaths: [DIRS.skills],
-      systemPromptOverride: (base) => `${this.buildSystemPrompt()}\n\n${base || ""}`.trim(),
-      appendSystemPrompt: [this.buildAppendix()],
-      extensionFactories: extensions,
-    });
-    await loader.reload();
-
-    const sessionManager = pi.SessionManager.create(cwd, DIRS.sessions);
-    const { session } = await pi.createAgentSession({
-      cwd,
-      agentDir: this.agentDir,
-      modelRuntime: runtime,
-      model,
-      settingsManager,
-      sessionManager,
-      resourceLoader: loader,
-      tools: this.activeToolNames(),
-      customTools: resolvedCustomTools,
-      thinkingLevel: this.thinkingLevel || "off",
-    });
-
-    enhanceSessionToolAccuracy(session, { cwd, fileTracker, onMetric: reportToolAccuracy });
-
-    if (runtime !== this.engine.modelRuntime) {
-      session.dispose?.();
-      throw new Error("模型连接刚刚切换，请重试。");
-    }
-    this._sessionRuntime = runtime;
+    this._sessionRuntime = this.engine?.modelGateway;
     this.session = session;
-    this.loader = loader;
-    this._extensions = extensions;
-    this._fileTracker = fileTracker;
-    this._loopGuard = loopGuard;
-    try {
-      this.sessionPath = sessionManager.getSessionFile?.() || null;
-    } catch {
-      this.sessionPath = null;
-    }
-    log.info(`session ready for ${this.runnerKey}@${this.sessionId} role=${this.role} model=${model.provider}/${model.id} tools=${this.activeToolNames().join(",")}`);
+    this.loader = null;
+    this.sessionPath = null;
+    log.info(`kernel session attached for ${this.runnerKey}@${this.sessionId} role=${this.role}`);
     return session;
-  }
-
-  _createGuardExtension() {
-    const key = this.runnerKey;
-    return (pi) => {
-      pi.on("tool_call", async (event) => {
-        if (!this.readOnly) return undefined;
-        const name = String(event?.toolName || "");
-        if (MUTATING_TOOLS.includes(name)) {
-          log.warn(`${key} (read_only) attempted ${name}; blocked`);
-          void this._publish("tool_blocked", { tool: name, tool_call_id: event.toolCallId, turn: this.turnCount });
-          return {
-            block: true,
-            reason: `当前会话为只读约束，禁止执行变更类工具 ${name}。`,
-          };
-        }
-        return undefined;
-      });
-    };
-  }
-
-  _createToolOutputClampExtension() {
-    const runnerKey = this.runnerKey;
-    const sessionId = this.sessionId;
-    const thresholdChars = Number(process.env.FUSION_SPOOL_THRESHOLD_CHARS || 8192);
-    const useLegacy = process.env.FUSION_SPOOL_FORMAT === "legacy";
-    return (pi) => {
-      pi.on("tool_result", async (event) => {
-        if (!TOOL_OUTPUT_CLAMP.enabled) return undefined;
-        if (event.toolName === "task_file_read" && event.details?.paged === true) return undefined;
-        if (!Array.isArray(event?.content)) return undefined;
-        let hasClamped = false;
-        const newContent = [];
-        for (const block of event.content) {
-          if (block && block.type === "text" && typeof block.text === "string" && block.text.length > thresholdChars) {
-            hasClamped = true;
-            const res = useLegacy
-              ? clampToolOutput(block.text, { maxChars: thresholdChars, toolName: event.toolName, toolCallId: event.toolCallId, fileSpace: this.fileSpace, roomId: sessionId })
-              : spoolToolOutput(block.text, { thresholdChars, toolName: event.toolName, toolCallId: event.toolCallId, fileSpace: this.fileSpace, roomId: sessionId });
-            newContent.push({ type: "text", text: res.text });
-          } else {
-            newContent.push(block);
-          }
-        }
-        if (hasClamped) {
-          log.info(`[${runnerKey}] spooled large tool output for ${event.toolName}`);
-          return {
-            content: newContent,
-            details: { ...(event.details || {}), is_clamped: true, is_spooled: !useLegacy },
-          };
-        }
-        return undefined;
-      });
-    };
   }
 
   async _publish(kind, payload) {
@@ -818,13 +516,8 @@ export class HarnessRunner {
       if (facts.length) deferred.push({ kind: "上下文", content: facts.map((f) => `[${f.kind}] ${f.content}`).join("\n") });
     }
     const promptText = appendDeferredReminderToPrompt(String(prompt ?? ""), deferred);
-    const toolsUsed = [];
-    const toolCalls = [];
-    const segments = [];
-    const deltas = [];
-    let authoritativeText = "";
+    let result = null;
     let usage = normalizeUsage(null);
-    let usageRaw = null;
     let error = null;
     let aborted = false;
     let firstTokenAt = null;
@@ -847,9 +540,9 @@ export class HarnessRunner {
 
     let session, effort;
     try {
-      this.turnCount += 1;
       session = await this.ensureSession();
       signal?.throwIfAborted();
+      this.turnCount = session.nextTurnNumber?.() ?? this.turnCount + 1;
       try {
         effort = scopeTaskEffort(session, thinkingLevel);
       } catch (err) {
@@ -864,176 +557,22 @@ export class HarnessRunner {
       emit({ type: "start", model: modelId || null });
       await this._publish("turn_started", { runner: this.runnerKey, session_id: this.sessionId, turn: this.turnCount });
 
+      // Events are for observers. Only the native TurnResult determines the
+      // outcome, including partial output on errors and cancellation.
       const unsubscribe = session.subscribe((event) => {
-        try {
-          const type = event?.type;
-          if (type === "message_update") {
-            const inner = event.assistantMessageEvent;
-            if (inner?.type === "text_delta") {
-              if (firstTokenAt === null) firstTokenAt = Date.now();
-              const delta = String(inner.delta || "");
-              if (delta) {
-                deltas.push(delta);
-                emit({ type: "text_delta", delta });
-              }
-            } else if (inner?.type === "thinking_delta") {
-              const delta = String(inner.delta || "");
-              if (delta) emit({ type: "thinking_delta", delta });
-            }
-            return;
-          }
-          if (type === "message_end" && event.message?.role === "assistant") {
-            const text = assistantText(event.message);
-            if (text.trim()) {
-              segments.push(text);
-              emit({ type: "text_segment", text });
-            }
-            authoritativeText = text || authoritativeText;
-            if (event.message.usage) {
-              const sample = this._rawProviderUsage;
-              this._rawProviderUsage = null;
-              const source = sample?.model === event.message.model && sample
-                ? { ...sample.usage, cost: event.message.usage.cost }
-                : event.message.usage;
-              usageRaw = event.message.usage;
-              usage = normalizeUsage(source);
-              const stats = extractUsageCacheStats(source);
-              const model = session.routedModel?.model || session.model;
-              const contextModel = model?.id === (event.message.model || model?.id) ? model : this.engine?.getModel?.(event.message.model);
-              this._publish("request_usage", {
-                turn: this.turnCount,
-                model: event.message.model || model?.id || null,
-                context_window_tokens: contextModel?.contextWindow || null,
-                total_prompt_tokens: stats.totalPromptTokens,
-                output_tokens: stats.outputTokens,
-                cache_reported: stats.cacheReported === true,
-                cache_hit_tokens: stats.cacheHitTokens,
-                cache_write_tokens: stats.cacheWriteTokens,
-              });
-              emit({ type: "usage_sample", usage, raw: usageRaw, model: event.message.model || model?.id || null });
-            }
-            return;
-          }
-          if (type === "compaction_end" && event.result && !event.aborted) {
-            emit({ type: "compacted", reason: event.reason || null });
-            this._publish("context_compacted", { turn: this.turnCount, reason: event.reason || null });
-            return;
-          }
-          if (type === "tool_execution_start") {
-            if (firstTokenAt === null) firstTokenAt = Date.now();
-            const name = String(event.toolName || "");
-            toolsUsed.push(name);
-            const item = {
-              tool_call_id: event.toolCallId || null,
-              name,
-              args: toolInputOf(event.args),
-              args_preview: summariseArgs(event.args),
-              started_at: Date.now(),
-              ok: null,
-              ms: null,
-            };
-            toolCalls.push(item);
-            emit({ type: "tool_start", tool: name, args: item.args, toolCallId: item.tool_call_id });
-            this._publish("tool_invoked", { runner: this.runnerKey, tool: name, args: item.args_preview, tool_call_id: item.tool_call_id, turn: this.turnCount });
-            return;
-          }
-          if (type === "tool_execution_update") {
-            emit({ type: "tool_update", tool: event.toolName, toolCallId: event.toolCallId, partial: event.partialResult });
-            return;
-          }
-          if (type === "tool_execution_end") {
-            const name = String(event.toolName || "");
-            const found = toolCalls.find((call) => call.tool_call_id === event.toolCallId);
-            if (found) {
-              found.ok = !event.isError;
-              found.ms = Number(event.durationMs) || (Date.now() - found.started_at);
-              found.result_summary = summariseResult(event.result);
-            }
-            emit({
-              type: "tool_end",
-              tool: name,
-              toolCallId: event.toolCallId,
-              error: Boolean(event.isError),
-              ms: event.durationMs,
-              result: summariseResult(event.result),
-            });
-            this._publish("tool_result", {
-              runner: this.runnerKey,
-              tool: name,
-              ok: !event.isError,
-              tool_call_id: event.toolCallId,
-              turn: this.turnCount,
-              ms: event.durationMs ?? null,
-            });
-            return;
-          }
-          if (type === "auto_retry_start") {
-            log.warn(`${this.runnerKey} retrying (${event.attempt}/${event.maxAttempts}): ${event.errorMessage}`);
-            emit({ type: "retry", attempt: event.attempt, maxAttempts: event.maxAttempts, error: event.errorMessage });
-            return;
-          }
-          if (type === "agent_end") {
-            const messages = Array.isArray(event.messages) ? event.messages : [];
-            const lastAssistant = [...messages].reverse().find((m) => m?.role === "assistant");
-            if (lastAssistant) {
-              const text = assistantText(lastAssistant);
-              if (text) authoritativeText = text;
-              if (lastAssistant.usage && !usage.total) {
-                usageRaw = lastAssistant.usage;
-                usage = normalizeUsage(lastAssistant.usage);
-              }
-            }
-          }
-        } catch (err) {
-          log.warn("session event handler failed", err?.message || err);
-        }
+        if (firstTokenAt === null && ["text_delta", "tool_start"].includes(event.type)) firstTokenAt = Date.now();
+        this._forwardTurnEvent(event, session.model, emit);
       });
-
-      const onAbort = () => {
-        aborted = true;
-        try {
-          void session.abort();
-        } catch (err) {
-          log.warn("abort failed", err?.message || err);
-        }
-      };
-      if (signal) signal.addEventListener("abort", onAbort, { once: true });
-
       try {
         signal?.throwIfAborted();
-        const pending = session.prompt(promptText);
-        if (pending && typeof pending.then === "function") await pending;
+        result = await session.prompt(promptText, { signal });
+        if (!result) result = { text: session.getLastAssistantText?.() || "" };
+        usage = normalizeUsage(result.usage);
+        aborted = Boolean(result.aborted || signal?.aborted);
+        error = result.error || (aborted ? (signal?.reason?.message || String(signal?.reason || "turn aborted")) : null);
       } finally {
-        if (signal) signal.removeEventListener("abort", onAbort);
-        try {
-          unsubscribe();
-        } catch {
-          /* ignore */
-        }
-        if (signal?.aborted || aborted) {
-          aborted = true;
-          const abortReason = signal?.reason
-            ? (signal.reason instanceof Error ? signal.reason.message : String(signal.reason))
-            : "turn aborted";
-          if (!error) error = abortReason;
-          if (session && !session.isIdle) {
-            try {
-              session.dispose?.();
-            } catch {
-              /* ignore */
-            }
-            this.session = null;
-          }
-        }
+        unsubscribe();
       }
-
-      if (!authoritativeText && deltas.length) authoritativeText = deltas.join("");
-      if (!authoritativeText) {
-        const fallback = session.getLastAssistantText?.();
-        if (fallback) authoritativeText = String(fallback);
-      }
-      // A partial segment captured before an abort/error is still part of the result.
-      if (segments.length === 0 && deltas.length) segments.push(deltas.join(""));
     } catch (err) {
       error = String(err?.message || err);
       if (signal?.aborted || aborted) {
@@ -1057,21 +596,69 @@ export class HarnessRunner {
     const endedAt = Date.now();
     const telemetry = computeTurnTelemetry({ startedAt, firstTokenAt, endedAt, usage });
     const ms = telemetry.total_ms;
-    const finalText = String(authoritativeText || "").trim();
+    const segments = (result?.segments || []).map((text) => String(text).trim()).filter(Boolean);
+    if (result?.partialText) segments.push(result.partialText);
     return {
-      text: finalText,
-      segments: segments.map((s) => String(s || "").trim()).filter(Boolean),
+      text: segments.at(-1) || String(result?.text || "").trim(),
+      segments,
       usage,
-      usageRaw,
+      usageRaw: result?.usageRaw ?? null,
       ms,
       telemetry,
       ...(effort ? { task_effort: effort.details } : {}),
-      toolsUsed,
-      toolCalls,
+      toolsUsed: result?.toolsUsed || [],
+      toolCalls: result?.toolCalls || [],
+      steps: result?.steps || 0,
       model: modelId,
       error: error || undefined,
       aborted: aborted || undefined,
     };
+  }
+
+  /** Keep the public timeline and durable metrics independent of provider events. */
+  _forwardTurnEvent(event, model, emit) {
+    const turn = this.turnCount;
+    const runner = this.runnerKey;
+    switch (event.type) {
+      case "start": // emitted by the harness before prompt dispatch
+        return;
+      case "usage_sample": {
+        const stats = extractUsageCacheStats(event.stepUsage);
+        void this._publish("request_usage", {
+          turn,
+          model: event.model || model?.id || null,
+          context_window_tokens: model?.contextWindow || null,
+          total_prompt_tokens: stats.totalPromptTokens,
+          output_tokens: stats.outputTokens,
+          cache_reported: stats.cacheReported === true,
+          cache_hit_tokens: stats.cacheHitTokens,
+          cache_write_tokens: stats.cacheWriteTokens,
+        });
+        emit({ ...event, usage: normalizeUsage(event.usage), raw: event.stepUsage });
+        return;
+      }
+      case "compaction_end":
+        if (event.result && !event.aborted) {
+          emit({ type: "compacted", reason: event.reason || null });
+          void this._publish("context_compacted", { turn, reason: event.reason || null });
+        }
+        return;
+      case "tool_start":
+        void this._publish("tool_invoked", {
+          runner, turn, tool: event.tool, tool_call_id: event.toolCallId,
+          args: JSON.stringify(event.args ?? {}).slice(0, 800),
+        });
+        break;
+      case "tool_update":
+        emit({ ...event, partial: event.partial ?? event.args });
+        return;
+      case "tool_end":
+        void this._publish("tool_result", {
+          runner, turn, tool: event.tool, tool_call_id: event.toolCallId, ok: !event.error, ms: event.ms,
+        });
+        break;
+    }
+    emit(event);
   }
 
   /** Hot-swap the active tool set without recreating the session. */

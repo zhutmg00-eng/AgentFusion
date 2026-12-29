@@ -110,7 +110,7 @@ npm run smoke -- --isolated --data-root D:\AgentFusion-smoke
 ## 数据、备份与恢复
 
 - `data/fusion.db` 保存会话、消息与时间线、任务文件索引、子代理运行记录、项目绑定、审批、事件和用量。运行时 SQLite 可能同时使用 WAL 文件。
-- `harness/files/<会话 id>/` 保存每个会话的任务文件（输入附件与交付物）；`workspace/` 和 `sessions/` 含 Agent 工作文件和 pi 会话。绑定的外部项目需要各自备份。
+- `harness/files/<会话 id>/` 保存每个会话的任务文件（输入附件与交付物）；`workspace/` 和 `sessions/` 含 Agent 工作文件与历史会话记录。绑定的外部项目需要各自备份。
 - `.fusion/`（含 `.fusion/agents/` 自定义子代理档案）、`agents/`、`mcp.json` 和 `plugins/` 可能包含配置、授权信息、技能和本地扩展。备份需要相应的访问权限。
 - 退出应用后复制整个数据根。恢复时将备份复制到独立目录，指定 `--data-root` 启动并核对会话、任务文件、项目路径和审批策略。
 

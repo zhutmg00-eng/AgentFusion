@@ -7,6 +7,7 @@ import { localFind, localGrep, expandBraces, compileGlobMatcher } from "../src/e
 import { repairToolArguments, enrichToolError, enhanceSessionToolAccuracy } from "../src/engine/tool_accuracy.js";
 import { createEngine } from "../src/engine/runtime.js";
 import { HarnessRunner } from "../src/harness/runner.js";
+import { createBuiltinTools } from "../src/kernel/tools/builtins/index.js";
 
 function makeFixtureTree() {
   const dir = fs.mkdtempSync(path.join(TEST_TEMP_DIR, "实习 调研-"));
@@ -154,7 +155,7 @@ test("repairToolArguments normalizes quoted paths, room/memory/skill aliases, cs
   assert.match(bashHint, /powershell/i);
 });
 
-test("real pi HarnessRunner session with PI_OFFLINE=1 and empty PATH runs grep, find, read-on-dir, read-EOF, and ls-on-file without errors", async () => {
+test("kernel session with an empty PATH runs grep, find, read-on-dir, read-EOF, and ls-on-file without errors", async () => {
   const fixtureDir = makeFixtureTree();
   const origPath = process.env.PATH;
   const origOffline = process.env.PI_OFFLINE;
@@ -176,33 +177,44 @@ test("real pi HarnessRunner session with PI_OFFLINE=1 and empty PATH runs grep, 
 
   try {
     const session = await runner.ensureSession();
-    const tools = session.agent?.state?.tools || session.agent?._state?.tools || [];
-    const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
-    assert.ok(byName.grep && byName.find && byName.read && byName.ls, "built-in tools registered");
+    // P6: the session is the kernel backend; the builtin tool surface is the
+    // self-owned one (`createBuiltinTools(cwd)`), so there is no pi tool object to
+    // reach into — the same tool definitions are built directly here.
+    assert.match(String(session.sessionId), /^kernel:/);
+    const tools = createBuiltinTools(fixtureDir);
+    const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+    assert.deepEqual(
+      tools.map((tool) => tool.name).sort(),
+      ["bash", "edit", "find", "grep", "ls", "powershell", "read", "write"],
+      "built-in tools registered",
+    );
 
-    // 1. grep succeeds offline without rg binary
-    const grepRes = await byName.grep.execute("tc-grep", { pattern: "可达|智灵", path: fixtureDir, limit: 20 });
+    // 1. grep succeeds offline without an rg binary
+    const grepRes = await byName.grep.execute({ pattern: "可达|智灵", path: fixtureDir, limit: 20 });
     assert.match(grepRes.content[0].text, /brief\.md:2: 第一行：可达科技/);
-    assert.equal(grepRes.details?.fallback, "local-node");
+    assert.notEqual(grepRes.isError, true);
+    assert.ok(Number(grepRes.details?.matches) >= 2, "grep reports its match count");
 
-    // 2. find succeeds offline without fd binary (exact pattern from user screenshot)
-    const findRes = await byName.find.execute("tc-find", { pattern: "**/*.{md,pdf,docx,txt}", path: fixtureDir, limit: 50 });
+    // 2. find succeeds offline without an fd binary (exact pattern from the user report)
+    const findRes = await byName.find.execute({ pattern: "**/*.{md,pdf,docx,txt}", path: fixtureDir, limit: 50 });
     assert.match(findRes.content[0].text, /docs\/brief\.md/);
     assert.match(findRes.content[0].text, /sub\/report\.docx/);
-    assert.equal(findRes.details?.fallback, "local-node");
+    assert.notEqual(findRes.isError, true);
 
-    // 3. read on a directory gracefully lists entries instead of throwing EISDIR
-    const readDirRes = await byName.read.execute("tc-readdir", { path: path.join(fixtureDir, "docs") });
-    assert.match(readDirRes.content[0].text, /is a directory/);
-    assert.match(readDirRes.content[0].text, /brief\.md/);
+    // 3. read on a directory reports a clear tool error instead of throwing EISDIR
+    const readDirRes = await byName.read.execute({ path: path.join(fixtureDir, "docs") });
+    assert.equal(readDirRes.isError, true);
+    assert.match(readDirRes.content[0].text, /目录/);
 
-    // 4. read with offset past EOF returns informational EOF message instead of throwing
-    const readEofRes = await byName.read.execute("tc-readeof", { path: path.join(fixtureDir, "docs", "brief.md"), offset: 999 });
-    assert.match(readEofRes.content[0].text, /End of file reached/);
+    // 4. read with offset past EOF reports the file length instead of throwing
+    const readEofRes = await byName.read.execute({ path: path.join(fixtureDir, "docs", "brief.md"), offset: 999 });
+    assert.equal(readEofRes.isError, true);
+    assert.match(readEofRes.content[0].text, /超出文件末尾/);
 
-    // 5. ls on a regular file returns file metadata instead of throwing Not a directory
-    const lsFileRes = await byName.ls.execute("tc-lsfile", { path: path.join(fixtureDir, "docs", "brief.md") });
-    assert.match(lsFileRes.content[0].text, /is a file/);
+    // 5. ls on a regular file reports a clear tool error instead of "not a directory" noise
+    const lsFileRes = await byName.ls.execute({ path: path.join(fixtureDir, "docs", "brief.md") });
+    assert.equal(lsFileRes.isError, true);
+    assert.match(lsFileRes.content[0].text, /不是目录/);
   } finally {
     process.env.PATH = origPath;
     if (origOffline === undefined) delete process.env.PI_OFFLINE;

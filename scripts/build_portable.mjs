@@ -13,10 +13,11 @@
  *   └─ resources/app/
  *        ├─ package.json              （main = desktop/main.cjs）
  *        ├─ desktop/{main.cjs,preload.cjs,splash.html,assets/**}
- *        ├─ src/**                    （ESM 服务端；跳过临时 *.mjs）
+ *        ├─ src/**                    （ESM 服务端，含自研内核 src/kernel/**；跳过临时 *.mjs）
  *        ├─ web/**                    （静态前端）
- *        └─ node_modules/@earendil-works/pi-coding-agent/{package.json,dist,CHANGELOG.md}
+ *        └─ node_modules/{@playwright/cli,playwright,playwright-core}
  *
+ * P6：内核是自研的 `src/kernel/`，不再打包任何 pi 包。
  * 安全：任何删除/复制前都做「只允许 C 盘以外 + 只允许 fusion/dist 之下」的绝对路径校验。
  */
 import fs from 'node:fs';
@@ -31,7 +32,6 @@ const DIST_PARENT = path.join(ROOT, 'dist');
 const OUT_DIR = path.join(DIST_PARENT, 'AgentFusion-win64');
 const RES_DIR = path.join(OUT_DIR, 'resources');
 const APP_DIR = path.join(RES_DIR, 'app');
-const PI_REL = path.join('node_modules', '@earendil-works', 'pi-coding-agent');
 const EXE_NAME = 'AgentFusion.exe';
 const SRC_EXE = 'electron.exe';
 const PRODUCT = 'AgentFusion';
@@ -226,44 +226,15 @@ async function resolveElectronDist(cfg) {
   );
 }
 
-async function resolvePiPackage(cfg) {
-  const dirs = [];
-  if (typeof cfg.piPackageCandidates === 'function') {
-    try {
-      dirs.push(...cfg.piPackageCandidates());
-    } catch {
-      /* ignore */
-    }
+/** Version of the self-owned kernel (`src/kernel/contracts.js` → `KERNEL_VERSION`). */
+function readKernelVersion() {
+  try {
+    const text = fs.readFileSync(path.join(ROOT, 'src', 'kernel', 'contracts.js'), 'utf8');
+    const m = /KERNEL_VERSION\s*=\s*["']([^"']+)["']/.exec(text);
+    return m ? m[1] : 'unknown';
+  } catch {
+    return 'unknown';
   }
-  dirs.push(
-    process.env.FUSION_PI_PACKAGE,
-    path.join(ROOT, 'node_modules', '@earendil-works', 'pi-coding-agent'),
-    'D:\\tools\\pi\\node_modules\\@earendil-works\\pi-coding-agent',
-  );
-  for (const candidate of dirs.filter(Boolean)) {
-    try {
-      const real = fs.realpathSync(candidate); // junction → 真实目录
-      const pkgFile = path.join(real, 'package.json');
-      if (!fs.existsSync(pkgFile)) continue;
-      const dist = path.join(real, 'dist');
-      if (!fs.existsSync(dist)) continue;
-      const bundle = path.join(dist, 'bundle', 'index.js');
-      const plain = path.join(dist, 'index.js');
-      return {
-        dir: real,
-        pkgFile,
-        dist,
-        entry: fs.existsSync(bundle) ? bundle : plain,
-        hasBundle: fs.existsSync(bundle),
-      };
-    } catch {
-      /* next */
-    }
-  }
-  throw new Error(
-    '未找到 @earendil-works/pi-coding-agent（需要 package.json + dist/）。\n' +
-      '  可通过环境变量 FUSION_PI_PACKAGE 指定。',
-  );
 }
 
 /* ------------------------------------------------------------- 前置校验 */
@@ -306,10 +277,9 @@ async function main() {
 
   const cfg = await loadConfig();
   const electron = await resolveElectronDist(cfg);
-  const pi = await resolvePiPackage(cfg);
 
   log(`Electron dist：${electron.dir}（${electron.via}）`);
-  log(`pi 包：${pi.dir}${pi.hasBundle ? '（bundle 入口）' : '（无 bundle，使用 dist/index.js）'}`);
+  log(`内核：AgentFusion Kernel ${readKernelVersion()}（src/kernel/，无第三方 agent 包）`);
 
   if (DRY_RUN) {
     /* 继续走流程只为打印计划 */
@@ -367,7 +337,7 @@ async function main() {
       packaged: true,
       buildTime: new Date().toISOString(),
       electron: readVersionFile(path.join(OUT_DIR, 'version')),
-      pi: readPiVersion(pi.pkgFile),
+      kernel: readKernelVersion(),
     };
     fs.mkdirSync(APP_DIR, { recursive: true });
     fs.writeFileSync(path.join(APP_DIR, 'package.json'), JSON.stringify(pkg, null, 2) + '\n', 'utf8');
@@ -415,15 +385,7 @@ async function main() {
   };
   copyTree(webRoot, path.join(APP_DIR, 'web'), webFilter);
 
-  // 3.5 pi 包（package.json + dist + CHANGELOG.md）
-  const piDest = path.join(APP_DIR, PI_REL);
-  if (!DRY_RUN) fs.mkdirSync(piDest, { recursive: true });
-  copyFile(pi.pkgFile, path.join(piDest, 'package.json'));
-  copyTree(pi.dist, path.join(piDest, 'dist'));
-  const changelog = path.join(pi.dir, 'CHANGELOG.md');
-  if (fs.existsSync(changelog)) copyFile(changelog, path.join(piDest, 'CHANGELOG.md'));
-  const readme = path.join(pi.dir, 'README.md');
-  if (fs.existsSync(readme)) copyFile(readme, path.join(piDest, 'README.md'));
+  // 3.5 内核：src/kernel/** 已随 3.3 的 src 拷贝一起进入产物（P6 无需额外依赖树）
 
   // Browser Use must work in the installer without global npm or Node.
   for (const name of ["@playwright/cli", "playwright", "playwright-core"]) {
@@ -439,11 +401,9 @@ async function main() {
       version: readPkgVersion(),
       builtAt: new Date().toISOString(),
       electron: readVersionFile(path.join(OUT_DIR, 'version')),
-      pi: readPiVersion(pi.pkgFile),
+      kernel: readKernelVersion(),
       repo: ROOT,
       electronDist: electron.dir,
-      piPackage: pi.dir,
-      entry: pi.entry,
       skippedMjs: skipped,
     };
     fs.writeFileSync(path.join(APP_DIR, 'build-info.json'), JSON.stringify(buildInfo, null, 2) + '\n', 'utf8');
@@ -472,7 +432,7 @@ async function main() {
     log(`dry-run 完成（${((Date.now() - T0) / 1000).toFixed(1)}s）`);
     return;
   }
-  report({ electron, pi, skipped });
+  report({ electron, skipped });
 }
 
 function readVersionFile(file) {
@@ -491,14 +451,6 @@ function readPkgVersion() {
   }
 }
 
-function readPiVersion(pkgFile) {
-  try {
-    return JSON.parse(fs.readFileSync(pkgFile, 'utf8')).version || 'unknown';
-  } catch {
-    return 'unknown';
-  }
-}
-
 function launchReadme(info) {
   return [
     `${PRODUCT} ${info.version} — 便携版`,
@@ -509,7 +461,7 @@ function launchReadme(info) {
     '端口：默认 8720，被占用时自动向后选择空闲端口',
     '',
     `Electron：${info.electron}`,
-    `pi 内核：${info.pi}`,
+    `内核：AgentFusion Kernel ${info.kernel}`,
     `构建时间：${info.builtAt}`,
     '',
     '卸载：关闭应用后直接删除本目录与 D:\\AgentFusion 即可（本程序不写 C 盘、不写注册表）。',
@@ -558,8 +510,7 @@ function validate() {
     path.join(APP_DIR, 'desktop', 'preload.cjs'),
     path.join(APP_DIR, 'desktop', 'splash.html'),
     path.join(APP_DIR, 'web', 'index.html'),
-    path.join(APP_DIR, PI_REL, 'package.json'),
-    path.join(APP_DIR, PI_REL, 'dist', 'bundle', 'index.js'),
+    path.join(APP_DIR, 'src', 'kernel', 'contracts.js'),
   ];
   if (!ALLOW_MISSING_SERVER) required.push(path.join(APP_DIR, 'src', 'api', 'server.js'));
   required.push(path.join(APP_DIR, 'src', 'config.js'));
@@ -645,14 +596,10 @@ function resolveSpec(fromFile, spec) {
   } catch {
     /* ignore */
   }
-  // 允许打包产物里不需要的纯工具依赖：@earendil-works/* 由 pi 包自带 dist 解析
-  if (bare.startsWith('@earendil-works/')) {
-    return fs.existsSync(path.join(APP_DIR, PI_REL, 'package.json'));
-  }
   return false;
 }
 
-function report({ electron, pi }) {
+function report({ electron }) {
   const total = dirStats(OUT_DIR);
   const appStats = dirStats(APP_DIR);
   const exeStat = fs.statSync(path.join(OUT_DIR, EXE_NAME));
@@ -660,7 +607,6 @@ function report({ electron, pi }) {
     ['src', path.join(APP_DIR, 'src')],
     ['web', path.join(APP_DIR, 'web')],
     ['desktop', path.join(APP_DIR, 'desktop')],
-    ['pi', path.join(APP_DIR, PI_REL)],
   ].map(([name, dir]) => `${name} ${fmtSize(dirStats(dir).bytes)}`);
 
   const elapsed = ((Date.now() - T0) / 1000).toFixed(1);
@@ -671,7 +617,7 @@ function report({ electron, pi }) {
   log(`   resources/app：${fmtSize(appStats.bytes)}（${appStats.files} 个文件）`);
   log(`     ${parts.join(' · ')}`);
   log(`   Electron：${readVersionFile(path.join(OUT_DIR, 'version')) || '?'}（${electron.dir}）`);
-  log(`   pi：${readPiVersion(pi.pkgFile)}（入口 ${pi.hasBundle ? 'dist/bundle/index.js' : 'dist/index.js'}）`);
+  log(`   内核：AgentFusion Kernel ${readKernelVersion()}（src/kernel/）`);
   log(`   耗时：${elapsed}s`);
   console.log('');
 }

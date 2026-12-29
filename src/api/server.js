@@ -30,9 +30,9 @@ import {
   DEFAULT_MODEL,
   ensureDirs,
   assertNotC,
-  piPackageCandidates,
   getCDriveAuditReport,
 } from "../config.js";
+import { KERNEL_VERSION } from "../kernel/contracts.js";
 import { createLogger, readTail } from "../log.js";
 import { EventBus } from "../events.js";
 import { PerfMonitor } from "../perf_monitor.js";
@@ -133,25 +133,14 @@ function readJsonQuiet(file) {
 const PKG = readJsonQuiet(path.join(ROOT, "package.json")) || {};
 const APP_VERSION = String(PKG.version || "0.1.0");
 
-let kernelVersionCache;
+/** Version of the self-owned AgentFusion Kernel (`src/kernel/`). */
 function kernelVersion() {
-  if (kernelVersionCache !== undefined) return kernelVersionCache;
-  kernelVersionCache = null;
-  try {
-    const pkgDir = piPackageCandidates?.()[0];
-    if (pkgDir) {
-      const doc = readJsonQuiet(path.join(pkgDir, "package.json"));
-      if (doc?.version) kernelVersionCache = String(doc.version);
-    }
-  } catch {
-    /* pi not installed */
-  }
-  return kernelVersionCache;
+  return KERNEL_VERSION;
 }
 
+/** Human-readable kernel label shown by the UI / health endpoints. */
 function kernelLabel() {
-  const version = kernelVersion();
-  return version ? `pi ${version}` : "pi";
+  return `AgentFusion Kernel ${kernelVersion()}`;
 }
 
 function isoNow() {
@@ -394,6 +383,8 @@ export async function createApp(options = {}) {
     hooksModule: null,
     wiring: {},
     errors: {},
+    kernel: kernelLabel(),
+    kernel_version: kernelVersion(),
     ownsStore: false,
     stats: { requests: 0 },
     sse: new Set(),

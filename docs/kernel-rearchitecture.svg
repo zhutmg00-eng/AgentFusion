@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1140" width="1440" height="1140"
+     font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC','Segoe UI',sans-serif">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748B"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-violet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7C3AED"/>
+    </marker>
+    <marker id="arr-rose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#DB2777"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1440" height="1140" fill="#FAFBFD"/>
+
+  <!-- Title -->
+  <text x="40" y="38" font-size="24" font-weight="700" fill="#0F172A">AgentFusion 内核重构 · 技术路线架构图</text>
+  <text x="40" y="62" font-size="13" fill="#475569">目标：以自有 Kernel 替换 pi · 分层：Turn 运行时 → Task 运行时 → Mission / Sprint Harness · 策略：兼容外壳 + 特性开关 + 分阶段切换 · 对标 Alma 自有 harness（不含 herdr）</text>
+
+  <!-- ================= Lane 1 ================= -->
+  <rect x="32" y="84" width="1376" height="86" rx="14" fill="#EEF4FF" stroke="#B9D0F2" stroke-width="1.4"/>
+  <text x="48" y="106" font-size="15" font-weight="700" fill="#1D4ED8">① 交互层 · 现有工作台（第一阶段不改）</text>
+  <g fill="#FFFFFF" stroke="#93B4EA" stroke-width="1.3">
+    <rect x="48" y="116" width="206" height="44" rx="9"/>
+    <rect x="266" y="116" width="170" height="44" rx="9"/>
+    <rect x="448" y="116" width="150" height="44" rx="9"/>
+    <rect x="610" y="116" width="206" height="44" rx="9"/>
+    <rect x="828" y="116" width="228" height="44" rx="9"/>
+    <rect x="1068" y="116" width="324" height="44" rx="9"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="151" y="135" font-size="12.5" font-weight="600" fill="#0F172A">工作台 / 会话时间线</text>
+    <text x="151" y="151" font-size="10" fill="#475569">流式文本 · 工具行 · 审批卡</text>
+    <text x="351" y="135" font-size="12.5" font-weight="600" fill="#0F172A">子代理卡片</text>
+    <text x="351" y="151" font-size="10" fill="#475569">活动 / 结果 / 用量</text>
+    <text x="523" y="135" font-size="12.5" font-weight="600" fill="#0F172A">审批</text>
+    <text x="523" y="151" font-size="10" fill="#475569">允许 / 拒绝 / 缓存</text>
+    <text x="713" y="135" font-size="12.5" font-weight="600" fill="#0F172A">检查器</text>
+    <text x="713" y="151" font-size="10" fill="#475569">任务文件 · 上下文用量</text>
+    <text x="942" y="135" font-size="12.5" font-weight="600" fill="#0F172A">Crew / Mission 视图（新增）</text>
+    <text x="942" y="151" font-size="10" fill="#475569">sprint · 契约 · 评估 · 交接时间线</text>
+    <text x="1230" y="135" font-size="12.5" font-weight="600" fill="#0F172A">后台任务 / TaskOutput</text>
+    <text x="1230" y="151" font-size="10" fill="#475569">运行中 send / stop · 完成后唤醒会话</text>
+  </g>
+
+  <!-- ================= Lane 2 ================= -->
+  <rect x="32" y="182" width="1376" height="84" rx="14" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.4"/>
+  <text x="48" y="204" font-size="15" font-weight="700" fill="#0F766E">② 接口层 · HTTP + SSE（对外契约保持不变）</text>
+  <g fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.3">
+    <rect x="48" y="214" width="398" height="42" rx="9"/>
+    <rect x="458" y="214" width="314" height="42" rx="9"/>
+    <rect x="784" y="214" width="286" height="42" rx="9"/>
+    <rect x="1082" y="214" width="310" height="42" rx="9"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="247" y="233" font-size="12.5" font-weight="600" fill="#0F172A">REST /api/sessions* · /api/presets · /api/agents</text>
+    <text x="247" y="248" font-size="10" fill="#475569">快照 / 控制 / 文件 / 验收</text>
+    <text x="615" y="233" font-size="12.5" font-weight="600" fill="#0F172A">SSE /api/events</text>
+    <text x="615" y="248" font-size="10" fill="#475569">持久化事件（带 seq，可补发）</text>
+    <text x="927" y="233" font-size="12.5" font-weight="600" fill="#0F172A">临时事件 session.*.turn_event</text>
+    <text x="927" y="248" font-size="10" fill="#475569">流式增量（seq=null，不落库）</text>
+    <text x="1237" y="233" font-size="12.5" font-weight="600" fill="#0F172A">GET /api/thread/session:&lt;id&gt;/events</text>
+    <text x="1237" y="248" font-size="10" fill="#475569">线程回放 · 有界分页</text>
+  </g>
+
+  <!-- ================= Lane 3 ================= -->
+  <rect x="32" y="276" width="1376" height="94" rx="14" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.4"/>
+  <text x="48" y="298" font-size="15" font-weight="700" fill="#6D28D9">③ Harness 兼容层 · 外观与事件映射保持稳定（防腐蚀层）</text>
+  <g fill="#FFFFFF" stroke="#A78BFA" stroke-width="1.3">
+    <rect x="48" y="308" width="188" height="48" rx="9"/>
+    <rect x="250" y="308" width="316" height="48" rx="9"/>
+    <rect x="580" y="308" width="256" height="48" rx="9"/>
+    <rect x="860" y="308" width="240" height="48" rx="9"/>
+    <rect x="1124" y="308" width="268" height="48" rx="9"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="142" y="328" font-size="12.5" font-weight="600" fill="#0F172A">HarnessManager</text>
+    <text x="142" y="344" font-size="10" fill="#475569">会话注册表 / 重启恢复</text>
+    <text x="408" y="328" font-size="12.5" font-weight="600" fill="#0F172A">HarnessSession</text>
+    <text x="408" y="344" font-size="10" fill="#475569">状态机 · 时间线 · 任务文件空间 · 子代理记录</text>
+    <text x="708" y="328" font-size="12.5" font-weight="600" fill="#0F172A">HarnessRunner 门面</text>
+    <text x="708" y="344" font-size="10" fill="#475569">run / ensureSession / dispose / 事件归一</text>
+    <text x="980" y="328" font-size="12.5" font-weight="600" fill="#0F172A">FUSION_KERNEL=0</text>
+    <text x="980" y="344" font-size="10" fill="#475569">旧 pi 路径（过渡期回退）</text>
+    <text x="1258" y="328" font-size="12.5" font-weight="600" fill="#0F172A">FUSION_KERNEL=1</text>
+    <text x="1258" y="344" font-size="10" fill="#475569">新 Kernel（本图主体）</text>
+  </g>
+  <line x1="836" y1="332" x2="856" y2="332" stroke="#7C3AED" stroke-width="1.6" marker-end="url(#arr-violet)"/>
+  <line x1="1100" y1="332" x2="1120" y2="332" stroke="#7C3AED" stroke-width="1.6" marker-end="url(#arr-violet)"/>
+
+  <!-- ================= Lane 4 : Kernel ================= -->
+  <rect x="32" y="382" width="1376" height="560" rx="16" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.8"/>
+  <text x="48" y="407" font-size="16" font-weight="700" fill="#0F172A">④ 自有 Kernel · src/kernel/（替换 pi 的 AgentSession 循环、JSONL 会话与扩展事件胶水）</text>
+
+  <!-- Turn runtime -->
+  <rect x="48" y="420" width="650" height="140" rx="12" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1.4"/>
+  <text x="64" y="443" font-size="14" font-weight="700" fill="#075985">Turn 运行时 · TurnRunner / Step Loop</text>
+  <g font-size="11" fill="#0C4A6E">
+    <text x="64" y="465">• 状态机：prepare → stream → tool step → finalize；一轮 = 多个 step</text>
+    <text x="64" y="483">• 护栏：maxSteps=100 · 4h 总看门狗 · 静默看门狗 · AbortSignal 立即停</text>
+    <text x="64" y="501">• 队列：steering（步间折入）/ follow-up（本轮结束后）</text>
+    <text x="64" y="519">• 健壮性：Retry/Fallback · 截断工具调用重试 · 空转续推（借鉴 announced-next-step）</text>
+    <text x="64" y="537">• 事件：text/thinking delta · tool_start/update/end · usage · retry · compacted</text>
+  </g>
+
+  <!-- Context engine -->
+  <rect x="714" y="420" width="320" height="140" rx="12" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.4"/>
+  <text x="730" y="443" font-size="14" font-weight="700" fill="#065F46">上下文引擎</text>
+  <g font-size="11" fill="#064E3B">
+    <text x="730" y="465">• PromptBuilder：系统提示/</text>
+    <text x="742" y="481">预设/技能/记忆/提醒</text>
+    <text x="730" y="499">• TokenBudget：窗口 · 输出预留 · 水位</text>
+    <text x="730" y="517">• Compactor：回合前 + 步间（间隔≥2 步）</text>
+    <text x="730" y="535">• 反抖动冷却 · 保留近 N 条 · 缓存前缀稳定</text>
+  </g>
+
+  <!-- Model gateway -->
+  <rect x="1050" y="420" width="342" height="140" rx="12" fill="#FFE4E6" stroke="#FDA4AF" stroke-width="1.4"/>
+  <text x="1066" y="443" font-size="14" font-weight="700" fill="#9F1239">ModelGateway · 流式适配</text>
+  <g font-size="11" fill="#881337">
+    <text x="1066" y="465">• 统一接口：stream(req) → 事件迭代器</text>
+    <text x="1066" y="483">• v1：包装现有 ModelRuntime 传输（唯一 pi 残留）</text>
+    <text x="1066" y="501">• v2：自有适配 OpenAI Chat / Responses /</text>
+    <text x="1078" y="517">Anthropic / Gemini / 自定义网关</text>
+    <text x="1066" y="535">• usage · cache token · finish_reason 归一</text>
+  </g>
+
+  <!-- Tool runtime -->
+  <rect x="48" y="574" width="650" height="146" rx="12" fill="#FEF3C7" stroke="#FCD34D" stroke-width="1.4"/>
+  <text x="64" y="597" font-size="14" font-weight="700" fill="#92400E">工具运行时 · ToolRegistry / ToolExecutor</text>
+  <g font-size="11" fill="#78350F">
+    <text x="64" y="619">• 注册：内置工具 · MCP（server__tool）· 插件 · 技能 · 浏览器/桌面动态工具</text>
+    <text x="64" y="637">• 统一 ToolDef：name · description · JSON Schema · execute(args, ctx)</text>
+    <text x="64" y="655">• 执行管道：参数校验/修补 → hooks → 审批地板 → 执行 → 截断/溢出落盘</text>
+    <text x="64" y="673">• 只读/写工具分类 · 安全并发调度 · 工具循环守卫 · FileReadTracker</text>
+    <text x="64" y="691">• 预设禁用集 / 子代理白名单 / 只读硬约束在注册表与执行器双重生效</text>
+  </g>
+
+  <!-- Session store -->
+  <rect x="714" y="574" width="678" height="146" rx="12" fill="#EDE9FE" stroke="#C4B5FD" stroke-width="1.4"/>
+  <text x="730" y="597" font-size="14" font-weight="700" fill="#5B21B6">会话存储 · SQLite 追加式条目（替代 pi JSONL 会话树）</text>
+  <g font-size="11" fill="#4C1D95">
+    <text x="730" y="619">• kernel_sessions / kernel_entries：message · tool_call · tool_result · compaction · model_change</text>
+    <text x="730" y="637">• 条目带 parent_id + 会话 leaf：分支 / fork / 回放；按叶重建“模型可见消息”</text>
+    <text x="730" y="655">• 压缩条目替换旧窗口；持久化事件与临时流分层（沿用现有 seq / ephemeral）</text>
+    <text x="730" y="673">• 崩溃恢复：重启后从 leaf 继续；旧 pi 会话只读回放，可选一次性导入</text>
+    <text x="730" y="691">• 原则：一把事实来源（SQLite），UI 快照由条目投影；合并优先、不整包覆盖</text>
+  </g>
+
+  <!-- Task runtime -->
+  <rect x="48" y="736" width="650" height="166" rx="12" fill="#E0E7FF" stroke="#A5B4FC" stroke-width="1.4"/>
+  <text x="64" y="759" font-size="14" font-weight="700" fill="#3730A3">Task 运行时（取代 subagent.js 的一次性子会话）</text>
+  <g font-size="11" fill="#312E81">
+    <text x="64" y="780">• TaskManager：持久任务记录（状态/结果/错误/用量/父任务/转录会话 id）</text>
+    <text x="64" y="797">• TaskRunner：独立 KernelSession + TurnRunner；泳道/档案/工具白名单；叶子约束</text>
+    <text x="64" y="814">• 前台等待超时 → 自动提升后台；后台完成自动唤醒父会话；TaskOutput(block,timeout)</text>
+    <text x="64" y="831">• 运行中 send（插话）/ stop / list；resume 续跑（运行中不可 resume，给指引）</text>
+    <text x="64" y="848">• max_steps 预算 + 收尾提示；并行上限；现有 subagent 工具 = 其 single/parallel/chain 语法糖</text>
+    <text x="64" y="865">• 支持受管专家档案（designer/developer/researcher/…）注入角色简报与模型/强度</text>
+  </g>
+
+  <!-- Mission / Sprint Harness -->
+  <rect x="714" y="736" width="678" height="166" rx="12" fill="#FCE7F3" stroke="#F9A8D4" stroke-width="1.4"/>
+  <text x="730" y="759" font-size="14" font-weight="700" fill="#9D174D">Mission / Crew 账本 与 Sprint Harness</text>
+  <g font-size="10.5" fill="#831843">
+    <text x="730" y="779">• 账本：agent_missions / agent_runs / agent_handoffs</text>
+    <text x="742" y="793">+ mission_sprints / sprint_contracts / sprint_evaluations</text>
+    <text x="730" y="808">• 每次 Task：注册 mission + run + handoff；handoff 包拼进 prompt（目标/约束/交付/验收/refs/writeBack）</text>
+    <text x="730" y="823">• 编排：Planner(spec+sprints.json) → 契约(threshold/weight/source) → Generator → 独立 Evaluator → 重试(默认5，1–20)</text>
+    <text x="730" y="838">• 代码判分：每条恰好一次、布尔+有限分数≥阈值；缺项/重复/畸形=失败；不信自报 overallPassed；评估文件先删</text>
+    <text x="730" y="853">• 续跑：有现成计划不重跑 Planner；passed 须有通过评估证据才跳过；failed/skipped 重置；陈旧 running 判失败</text>
+    <text x="730" y="868">• 严格 opt-in；用户原文准则不可改写；阶段/进度落库</text>
+    <text x="730" y="883">• 产物：&lt;DATA&gt;/missions/&lt;id&gt;/ spec.md · sprints.json · attempt-N/evaluation.json · summary.md</text>
+  </g>
+
+  <!-- internal arrows -->
+  <line x1="702" y1="482" x2="710" y2="482" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+  <line x1="1038" y1="482" x2="1046" y2="482" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+  <line x1="373" y1="560" x2="373" y2="570" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+  <line x1="1053" y1="560" x2="1053" y2="570" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+  <line x1="373" y1="720" x2="373" y2="732" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+  <line x1="1053" y1="720" x2="1053" y2="732" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+
+  <!-- ================= Lane 5 ================= -->
+  <rect x="32" y="954" width="1376" height="118" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
+  <text x="48" y="977" font-size="15" font-weight="700" fill="#334155">⑤ 持久化与外部依赖 · 复用现有基础设施</text>
+  <g fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3">
+    <rect x="48" y="988" width="320" height="68" rx="9"/>
+    <rect x="382" y="988" width="322" height="68" rx="9"/>
+    <rect x="718" y="988" width="292" height="68" rx="9"/>
+    <rect x="1024" y="988" width="368" height="68" rx="9"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="208" y="1009" font-size="12.5" font-weight="600" fill="#0F172A">SQLite（现有 store.js）</text>
+    <text x="208" y="1026" font-size="10" fill="#475569">会话条目 · 事件 · usage · 子任务</text>
+    <text x="208" y="1042" font-size="10" fill="#475569">mission / sprint / contract / evaluation</text>
+    <text x="543" y="1009" font-size="12.5" font-weight="600" fill="#0F172A">数据根产物目录</text>
+    <text x="543" y="1026" font-size="10" fill="#475569">&lt;DATA&gt;/missions/&lt;missionId&gt;/spec.md</text>
+    <text x="543" y="1042" font-size="10" fill="#475569">sprints.json · attempt-&gt;generator-output.md / evaluation.json</text>
+    <text x="864" y="1009" font-size="12.5" font-weight="600" fill="#0F172A">模型服务</text>
+    <text x="864" y="1026" font-size="10" fill="#475569">现有网关 / 兼容 OpenAI 端点</text>
+    <text x="864" y="1042" font-size="10" fill="#475569">Responses · Anthropic · Gemini</text>
+    <text x="1208" y="1009" font-size="12.5" font-weight="600" fill="#0F172A">现有能力 → 内核接口</text>
+    <text x="1208" y="1026" font-size="10" fill="#475569">MCP · 插件 · 技能 · 记忆 · hooks · 审批 · 浏览器/桌面自动化</text>
+    <text x="1208" y="1042" font-size="10" fill="#475569">由内核注册表/执行器直接调用，不再写 pi 扩展</text>
+  </g>
+
+  <!-- lane connectors -->
+  <line x1="720" y1="266" x2="720" y2="274" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+  <line x1="720" y1="370" x2="720" y2="380" stroke="#7C3AED" stroke-width="1.6" marker-end="url(#arr-violet)"/>
+  <line x1="373" y1="942" x2="373" y2="952" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+  <line x1="1053" y1="942" x2="1053" y2="952" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+
+  <!-- Footer -->
+  <text x="40" y="1102" font-size="11" fill="#64748B">参考源码：github.com/yetone/alma（main @ 32a1423，2026-12-28）— server-go/internal/turns、electron/tools/{missionHarness,harnessPrompts,harnessGrading,harnessArtifacts,task*,managedAgents}、shared/lib/{agentCrew,managedAgents}.ts</text>
+  <text x="40" y="1122" font-size="11" fill="#64748B">仅借鉴 Alma 自有 agent harness（Turn/Task/Crew/Sprint）；不涉及 herdr。旧路径与新路径由 FUSION_KERNEL 开关并存，按阶段验收后切换。</text>
+</svg>

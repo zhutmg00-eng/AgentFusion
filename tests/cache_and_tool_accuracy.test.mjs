@@ -33,6 +33,7 @@ import { PerfMonitor } from "../src/perf_monitor.js";
 import { computeTurnTelemetry } from "../src/engine/telemetry.js";
 import { createEngine } from "../src/engine/runtime.js";
 import { HarnessRunner } from "../src/harness/runner.js";
+import { createBuiltinTools } from "../src/kernel/tools/builtins/index.js";
 
 describe("Prompt Cache Optimizer (dsh Three Assembly Lines & OpenCode Breakpoints)", () => {
   it("canonicalizes tool order and nested JSON Schema keys for byte-identical prefix hashes", () => {
@@ -442,7 +443,7 @@ describe("Staleness Tracker, Doom-Loop Guard, Error Enricher & Live HarnessRunne
     }
   });
 
-  it("enhances live HarnessRunner session edit tool with arg repair + fuzzy fallback and tracks optimization metrics in PerfMonitor", async () => {
+  it("kernel session edit tool writes through the self-owned builtin and the runner keeps optimization metrics in PerfMonitor", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "af-harness-acc-"));
     try {
       const engine = await createEngine({ skipGateway: true });
@@ -454,25 +455,51 @@ describe("Staleness Tracker, Doom-Loop Guard, Error Enricher & Live HarnessRunne
       assert.ok(runner.buildSystemPrompt().includes("优化室"));
       assert.ok(runner.buildSystemPrompt().includes(tmpRoot));
 
-      // Verify edit tool has wrapped prepareArguments & fuzzy execute recovery
+      // P6: the session is the kernel backend and its tool surface is the
+      // self-owned builtin set (`createBuiltinTools(cwd)`) — pi's arg-repair /
+      // fuzzy-recovery wrappers are gone, so the edit tool is exercised directly.
+      assert.match(String(session.sessionId), /^kernel:/);
+
       const targetFile = path.join(tmpRoot, "demo.js");
       fs.writeFileSync(targetFile, "function run() {\n    const mode = 'slow';\n    return mode;\n}\n", "utf8");
 
-      const editTool = session.agent.state.tools.find((t) => t.name === "edit");
-      assert.ok(editTool, "edit tool should exist");
+      const editTool = createBuiltinTools(tmpRoot).find((tool) => tool.name === "edit");
+      assert.ok(editTool, "the kernel builtin edit tool should exist");
 
-      const repaired = editTool.prepareArguments({
-        file_path: "demo.js",
-        old_string: "  const mode = 'slow';\n  return mode;",
-        new_string: "  const mode = 'fast';\n  return mode;",
-      });
-      assert.equal(repaired.path, "demo.js");
-      assert.ok(Array.isArray(repaired.edits));
+      // Single-edit input (`path` + `oldText`/`newText`) is the kernel equivalent
+      // of the shape pi's argument repair used to synthesise.
+      const single = await editTool.execute({
+        path: "demo.js",
+        oldText: "    const mode = 'slow';\n    return mode;",
+        newText: "    const mode = 'fast';\n    return mode;",
+      }, { cwd: tmpRoot });
+      const textOf = (result) => (typeof result?.content === "string" ? result.content : JSON.stringify(result?.content ?? ""));
+      assert.ok(!single.isError, textOf(single));
+      assert.ok(textOf(single).length > 0);
+      const afterSingle = fs.readFileSync(targetFile, "utf8");
+      assert.ok(afterSingle.includes("    const mode = 'fast';"));
 
-      const execRes = await editTool.execute("tc-1", repaired, undefined, undefined, {});
-      assert.ok(execRes?.content?.[0]?.text);
-      const after = fs.readFileSync(targetFile, "utf8");
-      assert.ok(after.includes("    const mode = 'fast';"));
+      // The canonical multi-edit shape applies every edit against the original file.
+      const multi = await editTool.execute({
+        path: "demo.js",
+        edits: [
+          { oldText: "    const mode = 'fast';", newText: "    const mode = 'safer';" },
+          { oldText: "function run() {", newText: "function run(mode) {" },
+        ],
+      }, { cwd: tmpRoot });
+      assert.ok(!multi.isError, textOf(multi));
+      const afterMulti = fs.readFileSync(targetFile, "utf8");
+      assert.ok(afterMulti.includes("function run(mode) {"));
+      assert.ok(afterMulti.includes("    const mode = 'safer';"));
+
+      // A non-matching edit is an error and leaves the file untouched.
+      const failed = await editTool.execute({
+        path: "demo.js",
+        oldText: "  const mode = 'nope';",
+        newText: "  const mode = 'x';",
+      }, { cwd: tmpRoot });
+      assert.equal(failed.isError, true);
+      assert.equal(fs.readFileSync(targetFile, "utf8"), afterMulti);
 
       runner.dispose();
     } finally {
