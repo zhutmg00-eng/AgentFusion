@@ -1,0 +1,299 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 980" width="1440" height="980"
+     font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC','Segoe UI',sans-serif">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748B"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6D28D9"/>
+    </marker>
+    <marker id="arr-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#B45309"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#B91C1C"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1440" height="980" fill="#FAFBFD"/>
+
+  <!-- Title -->
+  <text x="40" y="38" font-size="24" font-weight="700" fill="#0F172A">AgentFusion 自演进 Harness · 技术框架图</text>
+  <text x="40" y="62" font-size="13" fill="#475569">双环飞轮：内环（诊断）只产出带证据的假设；外环（回放评测 + 金丝雀）决定改动能否上线 —— 不可验证的自我修改不上线</text>
+
+  <!-- ============ LANE 1 : 交互层 ============ -->
+  <rect x="32" y="82" width="1376" height="114" rx="14" fill="#EEF4FF" stroke="#B9D0F2" stroke-width="1.4"/>
+  <text x="48" y="104" font-size="15" font-weight="700" fill="#1D4ED8">① 交互层 · AgentFusion 产品</text>
+
+  <g fill="#FFFFFF" stroke="#93B4EA" stroke-width="1.3">
+    <rect x="52" y="120" width="132" height="52" rx="9"/>
+    <rect x="200" y="120" width="130" height="52" rx="9"/>
+    <rect x="346" y="120" width="188" height="52" rx="9"/>
+    <rect x="550" y="120" width="120" height="52" rx="9"/>
+    <rect x="686" y="120" width="250" height="52" rx="9"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="118" y="141" font-size="13" font-weight="600" fill="#0F172A">用户派任务</text>
+    <text x="118" y="159" font-size="10.5" fill="#475569">自然语言 + 验收标准</text>
+    <text x="265" y="141" font-size="13" font-weight="600" fill="#0F172A">任务工作台</text>
+    <text x="265" y="159" font-size="10.5" fill="#475569">执行轨迹流式可见</text>
+    <text x="440" y="141" font-size="13" font-weight="600" fill="#0F172A">结果评审</text>
+    <text x="440" y="159" font-size="10.5" fill="#475569">采纳 / 小改 / 打回 + 修改痕迹</text>
+    <text x="610" y="141" font-size="13" font-weight="600" fill="#0F172A">质量报告卡</text>
+    <text x="610" y="159" font-size="10.5" fill="#475569">Q 分 · 摩擦 · 诊断</text>
+    <text x="811" y="141" font-size="13" font-weight="600" fill="#0F172A">进化中心</text>
+    <text x="811" y="159" font-size="10.5" fill="#475569">提案 · 审批 · 版本历史 · 周报</text>
+  </g>
+  <!-- lane1 internal arrows -->
+  <g stroke="#64748B" stroke-width="1.5" marker-end="url(#arr-slate)" fill="none">
+    <path d="M184 146 H196"/>
+    <path d="M330 146 H342"/>
+    <path d="M534 146 H546"/>
+    <path d="M670 146 H682"/>
+  </g>
+  <text x="950" y="134" font-size="12" font-weight="700" fill="#1D4ED8">你的日常只剩两件事：</text>
+  <text x="950" y="152" font-size="11.5" fill="#334155">① 派任务 + 采纳 / 小改 / 打回</text>
+  <text x="950" y="169" font-size="11.5" fill="#334155">② 每周 5–10 分钟审 S2 提案、看进化周报</text>
+
+  <!-- ============ LANE 2 : 执行层 ============ -->
+  <rect x="32" y="220" width="480" height="320" rx="14" fill="#ECF8F1" stroke="#B5DFC8" stroke-width="1.4"/>
+  <text x="48" y="245" font-size="15" font-weight="700" fill="#15803D">② 执行层 · Harness Runtime（版本 vN）</text>
+
+  <rect x="52" y="266" width="440" height="46" rx="9" fill="#FFFFFF" stroke="#7FC7A3" stroke-width="1.4"/>
+  <text x="272" y="294" text-anchor="middle" font-size="14" font-weight="700" fill="#0F172A">Lead Agent（单一 harness 主循环）</text>
+
+  <g stroke="#7FC7A3" stroke-width="1.2" fill="none">
+    <path d="M121 312 V334"/>
+    <path d="M272 312 V334"/>
+    <path d="M421 312 V334"/>
+  </g>
+
+  <g fill="#FFFFFF" stroke="#7FC7A3" stroke-width="1.3">
+    <rect x="52" y="334" width="138" height="68" rx="9"/>
+    <rect x="201" y="334" width="138" height="68" rx="9"/>
+    <rect x="350" y="334" width="142" height="68" rx="9"/>
+    <rect x="52" y="416" width="214" height="68" rx="9"/>
+    <rect x="278" y="416" width="214" height="68" rx="9"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="121" y="362" font-size="13" font-weight="600" fill="#0F172A">原生 Subagent 调度</text>
+    <text x="121" y="382" font-size="10.5" fill="#475569">派发 · 交接 · 汇总</text>
+    <text x="270" y="362" font-size="13" font-weight="600" fill="#0F172A">工具层</text>
+    <text x="270" y="382" font-size="10.5" fill="#475569">Catalog · Schema · 错误提示</text>
+    <text x="421" y="362" font-size="13" font-weight="600" fill="#0F172A">上下文 / 记忆 / 技能</text>
+    <text x="421" y="382" font-size="10.5" fill="#475569">组装 · 压缩 · 按需加载</text>
+    <text x="159" y="444" font-size="13" font-weight="600" fill="#0F172A">策略层</text>
+    <text x="159" y="464" font-size="10.5" fill="#475569">验证闭环 · 预算 · 重试 · 防循环</text>
+    <text x="385" y="444" font-size="13" font-weight="600" fill="#0F172A">模型 / 缓存</text>
+    <text x="385" y="464" font-size="10.5" fill="#475569">路由 · effort · 前缀布局</text>
+    <text x="272" y="512" font-size="10.5" fill="#475569">会话启动时固定版本（来自 ⑦）· 全部行为产出带 event_id 的事件流</text>
+  </g>
+
+  <!-- lane1 -> lane2 : TaskSpec -->
+  <path d="M265 172 V206 H430 V262" fill="none" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-slate)"/>
+  <text x="438" y="216" font-size="10.5" fill="#475569">TaskSpec</text>
+
+  <!-- 进化中心 -> lane4 (审批反馈) dashed -->
+  <path d="M811 172 V215" fill="none" stroke="#6D28D9" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr-purple)"/>
+  <text x="820" y="192" font-size="10.5" fill="#6D28D9">审批 S2 · 反馈</text>
+
+  <!-- ============ LANE 3 : 观测层 ============ -->
+  <rect x="32" y="560" width="480" height="240" rx="14" fill="#FFF6E5" stroke="#F0D49B" stroke-width="1.4"/>
+  <text x="48" y="584" font-size="15" font-weight="700" fill="#B45309">③ 观测层 · Observability</text>
+
+  <rect x="52" y="596" width="440" height="42" rx="9" fill="#FFFFFF" stroke="#E3B45E" stroke-width="1.3"/>
+  <text x="272" y="622" text-anchor="middle" font-size="11.5" fill="#0F172A">事件总线 event_id · LLM / 工具 / 子代理 / 压缩 / 缓存 / 成本</text>
+
+  <rect x="52" y="654" width="440" height="42" rx="9" fill="#FFFFFF" stroke="#E3B45E" stroke-width="1.3"/>
+  <text x="272" y="680" text-anchor="middle" font-size="11" fill="#0F172A">TaskRecord 不可变记录 · spec / trajectory / outcome / Q 向量</text>
+
+  <rect x="52" y="720" width="212" height="62" rx="9" fill="#FFFFFF" stroke="#E3B45E" stroke-width="1.3"/>
+  <text x="158" y="746" text-anchor="middle" font-size="12" font-weight="600" fill="#0F172A">Friction 检测器（S0 确定性）</text>
+  <text x="158" y="764" text-anchor="middle" font-size="10.5" fill="#475569">doom-loop · 缓存断裂 · 无验证…</text>
+
+  <rect x="280" y="720" width="212" height="62" rx="9" fill="#FFFFFF" stroke="#E3B45E" stroke-width="1.3"/>
+  <text x="386" y="746" text-anchor="middle" font-size="12" font-weight="600" fill="#0F172A">结果评估</text>
+  <text x="386" y="764" text-anchor="middle" font-size="10.5" fill="#475569">自动检查 + Rubric 盲评 + 用户裁决</text>
+
+  <g stroke="#B45309" stroke-width="1.5" fill="none">
+    <path d="M272 638 V652" marker-end="url(#arr-orange)"/>
+    <path d="M272 696 V706 H158 V717" marker-end="url(#arr-orange)"/>
+    <path d="M272 696 V706 H386 V717" marker-end="url(#arr-orange)"/>
+  </g>
+
+  <!-- lane2 -> lane3 : 事件流 -->
+  <path d="M252 540 V592" fill="none" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-slate)"/>
+  <text x="260" y="556" font-size="10.5" fill="#475569">事件流</text>
+
+  <!-- lane1 结果评审 -> lane3 结果评估 (用户裁决) -->
+  <path d="M490 172 V188 H536 V744 H497" fill="none" stroke="#B45309" stroke-width="1.6" marker-end="url(#arr-orange)"/>
+  <text x="543" y="420" font-size="9.5" fill="#B45309" transform="rotate(90 543 420)" text-anchor="middle">用户裁决 → 结果评估</text>
+
+  <!-- TaskRecord -> EvoSignal -->
+  <path d="M492 675 H524 V285 H568" fill="none" stroke="#6D28D9" stroke-width="1.6" marker-end="url(#arr-purple)"/>
+
+  <!-- ============ LANE 4 : 进化层 ============ -->
+  <rect x="548" y="220" width="560" height="580" rx="14" fill="#F3EFFF" stroke="#D2C4F5" stroke-width="1.4"/>
+  <text x="564" y="245" font-size="15" font-weight="700" fill="#6D28D9">④ 进化层 · Evolution Loop（自省出假设，验证做裁决）</text>
+
+  <!-- chain -->
+  <g fill="#FFFFFF" stroke="#A88EEA" stroke-width="1.4">
+    <rect x="572" y="262" width="300" height="46" rx="9"/>
+    <rect x="572" y="326" width="300" height="48" rx="9"/>
+    <rect x="572" y="400" width="300" height="48" rx="9"/>
+    <rect x="572" y="474" width="300" height="48" rx="9"/>
+    <rect x="572" y="548" width="300" height="48" rx="9"/>
+    <rect x="572" y="628" width="300" height="72" rx="9"/>
+  </g>
+  <g text-anchor="middle" fill="#0F172A">
+    <text x="722" y="282" font-size="13" font-weight="700">EvoSignal · 摩擦信号</text>
+    <text x="722" y="299" font-size="10.5" fill="#475569">确定性检测器（S0 · 人类所有）</text>
+
+    <text x="722" y="346" font-size="13" font-weight="700">EvoDiagnose · 复盘官归因</text>
+    <text x="722" y="363" font-size="10.5" fill="#475569">独立会话 · 证据引用 · 非 harness 备选解释</text>
+
+    <text x="722" y="420" font-size="13" font-weight="700">EvoPatch · 补丁生成</text>
+    <text x="722" y="437" font-size="10.5" fill="#475569">有界 DSL 算子 · 去重 · token / 缓存预算</text>
+
+    <text x="722" y="494" font-size="13" font-weight="700">EvoEval · 离线回放评测</text>
+    <text x="722" y="511" font-size="10.5" fill="#475569">配对 k 次 · 冻结模型 / effort · 计量</text>
+
+    <text x="722" y="568" font-size="13" font-weight="700">EvoGate · 准入门禁</text>
+    <text x="722" y="585" font-size="10.5" fill="#475569">L1 / L2 过滤 · 金丝雀 · 晋级 / 回滚</text>
+
+    <text x="722" y="652" font-size="13" font-weight="700">EvoArchive · 进化档案 / 教训库</text>
+    <text x="722" y="670" font-size="10.5" fill="#475569">版本树 · 已试过的改动 · LESSONS.md</text>
+    <text x="722" y="686" font-size="10.5" fill="#475569">生成新提案前先检索：避免重复试错</text>
+  </g>
+  <g stroke="#6D28D9" stroke-width="1.6" fill="none">
+    <path d="M722 308 V322" marker-end="url(#arr-purple)"/>
+    <path d="M722 374 V396" marker-end="url(#arr-purple)"/>
+    <path d="M722 448 V470" marker-end="url(#arr-purple)"/>
+    <path d="M722 522 V544" marker-end="url(#arr-purple)"/>
+    <path d="M722 596 V624" marker-end="url(#arr-purple)"/>
+  </g>
+
+  <!-- side boxes -->
+  <g fill="#FFFFFF" stroke="#A88EEA" stroke-width="1.3">
+    <rect x="930" y="306" width="154" height="84" rx="9"/>
+    <rect x="930" y="406" width="154" height="84" rx="9"/>
+    <rect x="930" y="548" width="154" height="58" rx="9"/>
+    <rect x="930" y="628" width="154" height="72" rx="9"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="1007" y="337" font-size="12" font-weight="700" fill="#0F172A">非 harness 解释 H5–H7</text>
+    <text x="1007" y="355" font-size="10" fill="#475569">模型噪声 · 需求含糊 · 产品 bug</text>
+    <text x="1007" y="373" font-size="10" fill="#475569">→ 产品卡片 · 任务澄清 · 忽略</text>
+
+    <text x="1007" y="432" font-size="12" font-weight="700" fill="#0F172A">观察池 · 复现阈值</text>
+    <text x="1007" y="450" font-size="10" fill="#475569">单次 / 低置信 → 只入池</text>
+    <text x="1007" y="466" font-size="10" fill="#475569">≥3 任务复现 或 确定性复现</text>
+    <text x="1007" y="482" font-size="10" fill="#475569">→ 升为候选、立项</text>
+
+    <text x="1007" y="570" font-size="11.5" font-weight="700" fill="#0F172A">护栏：任一触发即回滚</text>
+    <text x="1007" y="589" font-size="10.5" fill="#475569">false_success↑ · 成本↑ · 红线</text>
+
+    <text x="1007" y="648" font-size="12" font-weight="700" fill="#0F172A">风险分级</text>
+    <text x="1007" y="664" font-size="10.5" fill="#475569">S1 低风险数据 → 自动灰度</text>
+    <text x="1007" y="679" font-size="10.5" fill="#475569">S2 高风险 → 人审 + 灰度</text>
+    <text x="1007" y="694" font-size="10.5" fill="#475569">S0 / S3 → 冻结或禁区</text>
+  </g>
+  <!-- Diagnose -> NH / OBS ; OBS -> Patch -->
+  <path d="M872 350 H927" fill="none" stroke="#6D28D9" stroke-width="1.5" marker-end="url(#arr-purple)"/>
+  <path d="M872 366 H905 V400 H1007 V403" fill="none" stroke="#6D28D9" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-purple)"/>
+  <path d="M930 436 H876" fill="none" stroke="#6D28D9" stroke-width="1.5" marker-end="url(#arr-purple)"/>
+
+  <!-- Eval corridor : EvoEval -> lane5 -->
+  <path d="M872 498 H1126 V352 H1157" fill="none" stroke="#6D28D9" stroke-width="1.6" marker-end="url(#arr-purple)"/>
+  <text x="1137" y="470" font-size="10" fill="#0E7490" transform="rotate(-90 1137 470)" text-anchor="middle">评测请求 / 报告</text>
+
+  <!-- Gate -> Store corridor -->
+  <path d="M872 572 H1126 V620 H1157" fill="none" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-slate)"/>
+  <text x="1137" y="600" font-size="10" fill="#334155" transform="rotate(-90 1137 600)" text-anchor="middle">晋级 vN+1 / 回滚</text>
+
+  <!-- ============ LANE 5 : 评测与沙箱 ============ -->
+  <rect x="1144" y="220" width="264" height="320" rx="14" fill="#E9F6FA" stroke="#B4DDE8" stroke-width="1.4"/>
+  <text x="1160" y="245" font-size="15" font-weight="700" fill="#0E7490">⑤ 评测与沙箱</text>
+
+  <g fill="#FFFFFF" stroke="#7CC0D2" stroke-width="1.3">
+    <rect x="1160" y="262" width="232" height="50" rx="9"/>
+    <rect x="1160" y="324" width="232" height="56" rx="9"/>
+    <rect x="1160" y="392" width="232" height="56" rx="9"/>
+    <rect x="1160" y="460" width="232" height="56" rx="9"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="1276" y="282" font-size="12.5" font-weight="700" fill="#0F172A">Replay Sandbox</text>
+    <text x="1276" y="299" font-size="10.5" fill="#475569">仓库快照 · 隔离工作区 · 冻结模型</text>
+
+    <text x="1276" y="346" font-size="12" font-weight="700" fill="#0F172A">L1 单元/快照 · L2 金标回放 k 次</text>
+    <text x="1276" y="365" font-size="10.5" fill="#475569">ΔQ 显著 + 无回归才通过；平局拒绝</text>
+
+    <text x="1276" y="414" font-size="12" font-weight="700" fill="#0F172A">L3 基准大考</text>
+    <text x="1276" y="433" font-size="10.5" fill="#475569">HarnessBench / AF-Bench · 双盲 + 仲裁</text>
+
+    <text x="1276" y="482" font-size="12" font-weight="700" fill="#0F172A">独立评委 · 隐藏留出集</text>
+    <text x="1276" y="501" font-size="10.5" fill="#475569">红线探针 · 留出集轮换 · 反作弊</text>
+  </g>
+  <g stroke="#7CC0D2" stroke-width="1.3" fill="none">
+    <path d="M1276 312 V320" marker-end="url(#arr-slate)"/>
+    <path d="M1276 380 V388" marker-end="url(#arr-slate)"/>
+    <path d="M1276 448 V456" marker-end="url(#arr-slate)"/>
+  </g>
+
+  <!-- ============ LANE 7 : Harness Store ============ -->
+  <rect x="1144" y="560" width="264" height="240" rx="14" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.4"/>
+  <text x="1160" y="585" font-size="14" font-weight="700" fill="#334155">⑦ Harness Store 基因组仓库</text>
+
+  <g fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3">
+    <rect x="1160" y="598" width="232" height="46" rx="9"/>
+    <rect x="1160" y="658" width="232" height="62" rx="9"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="1276" y="626" font-size="10.5" fill="#0F172A">prompts · skills · tool-desc · policies</text>
+    <text x="1276" y="682" font-size="12" font-weight="700" fill="#0F172A">releases / v0001 … vN</text>
+    <text x="1276" y="701" font-size="10.5" fill="#475569">不可变快照 · 变更日志 · 回滚点</text>
+    <text x="1276" y="744" font-size="10.5" fill="#475569">每次晋级写入新版本；</text>
+    <text x="1276" y="760" font-size="10.5" fill="#475569">会话启动时固定版本并加载进 ②</text>
+  </g>
+
+  <!-- ============ LANE 6 : Constitution ============ -->
+  <rect x="32" y="824" width="1376" height="128" rx="14" fill="#FDEEEE" stroke="#EFBABA" stroke-width="1.4"/>
+  <text x="48" y="850" font-size="15" font-weight="700" fill="#B91C1C">⑥ 治理层 · Constitution（人类所有 · 进化流程不可修改）</text>
+
+  <g fill="#FFFFFF" stroke="#E29B9B" stroke-width="1.3">
+    <rect x="52" y="868" width="240" height="48" rx="9"/>
+    <rect x="304" y="868" width="280" height="48" rx="9"/>
+    <rect x="596" y="868" width="190" height="48" rx="9"/>
+    <rect x="798" y="868" width="210" height="48" rx="9"/>
+    <rect x="1020" y="868" width="220" height="48" rx="9"/>
+  </g>
+  <g text-anchor="middle" fill="#0F172A">
+    <text x="172" y="888" font-size="12" font-weight="700">可变异面白名单 + 风险分级</text>
+    <text x="172" y="905" font-size="10.5" fill="#475569">S1 自动 · S2 人审 · S0 / S3 冻结</text>
+
+    <text x="444" y="888" font-size="12" font-weight="700">S0 红线冻结</text>
+    <text x="444" y="905" font-size="10.5" fill="#475569">评测 · 评委 · 验收标准 · 留出集 · 宪法</text>
+
+    <text x="691" y="888" font-size="12" font-weight="700">预算上限</text>
+    <text x="691" y="905" font-size="10.5" fill="#475569">提案数 · diff · token 增长</text>
+
+    <text x="903" y="888" font-size="12" font-weight="700">Kill Switch · 审计日志</text>
+    <text x="903" y="905" font-size="10.5" fill="#475569">冻结全部进化 + 回滚上一版本</text>
+
+    <text x="1130" y="888" font-size="12" font-weight="700">反奖励黑客</text>
+    <text x="1130" y="905" font-size="10.5" fill="#475569">隐藏留出集 · 红线探针 · 独立评委</text>
+  </g>
+  <text x="1256" y="888" font-size="10.5" fill="#B91C1C">进化模块 Evo* 为 S3：</text>
+  <text x="1256" y="904" font-size="10.5" fill="#B91C1C">仅人类可改（自指保护）</text>
+
+  <text x="52" y="938" font-size="11" fill="#7F1D1D">每次变异可溯源：诊断 → 提案 → 评测 → 批准 → 版本 · 人类保留最终方向裁决权</text>
+
+  <!-- Constitution constrains lane3 / lane4 / lane7 -->
+  <g stroke="#B91C1C" stroke-width="1.5" fill="none" stroke-dasharray="5 4">
+    <path d="M300 822 V804" marker-end="url(#arr-red)"/>
+    <path d="M840 822 V804" marker-end="url(#arr-red)"/>
+    <path d="M1276 822 V804" marker-end="url(#arr-red)"/>
+  </g>
+  <text x="850" y="818" font-size="10" fill="#B91C1C">约束</text>
+</svg>
