@@ -121,11 +121,12 @@ func joinRow(returned *ui.Memo[bool], o LanesOpts) {
 	}
 	ui.Row().Style(HRow, s.Gap(QuietGap), s.MinWidth(0), s.PaddingTop(2)).Children(func() {
 		DynamicStatusDot(tone, DotSize)
-		ui.Text("汇合").Unselectable().Style(MetaText, s.NoWrap(true))
-		if o.Join != nil {
-			ui.Text("·").Unselectable().Style(MetaText)
-			ui.Text(o.Join).Unselectable().Style(MetaText, s.SingleLine(true), s.MinWidth(0))
-		}
+		ui.Text(func() string {
+			if o.Join != nil {
+				return "汇合 · " + o.Join()
+			}
+			return "汇合"
+		}).Unselectable().Style(MetaText, s.SingleLine(true), s.MinWidth(0))
 	})
 }
 

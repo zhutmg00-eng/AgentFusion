@@ -122,7 +122,7 @@ func (p panelLayout) toolbar(m *Model) {
 			} else {
 				p.hideInspector.Set(!p.hideInspector.Peek())
 			}
-		}).Selected(visible).Style(s.When(visible, components.ListRowSelected)).Tooltip(func() string {
+		}).Selected(visible).Style(s.Checked(s.Background(s.Transparent)), s.When(visible, s.Hover(s.Background(components.SubtleColor)))).Tooltip(func() string {
 			if visible() {
 				return "收起检查器"
 			}

@@ -208,10 +208,10 @@ func ConclusionHeader(title, phase string, tone Tone) {
 	if tone == ToneRunning {
 		StatusDot(ToneRunning, DotSize)
 	}
-	ui.Text(title).Unselectable().Style(MetaText)
 	if phase != "" {
-		ui.Text("· " + phase).Unselectable().Style(MetaText)
+		title += " · " + phase
 	}
+	ui.Text(title).Unselectable().Style(MetaText)
 }
 
 // watchExpand 在 open 由假变真时调用 fn（挂载时已展开不算），用于让跟随列表暂停跟随。

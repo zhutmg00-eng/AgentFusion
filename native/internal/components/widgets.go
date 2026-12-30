@@ -298,10 +298,11 @@ var (
 	// ListRowSelected 叠在 ListRow 上表示选中（配合 s.When）。同时覆盖 .Selected(...) 自带的
 	// 强调色选择外观（s.Checked）。ui-restraint：选中是灰色圆角底（NavSelectedColor），不再配竖条。
 	ListRowSelected = RowSelected
-	// SelectedAccent 是可选卡片（任务方式、审批模式）的选中外观：强调色描边 + 强调色浅底。
+	// SelectedAccent 是可选卡片（任务方式、审批模式）的选中外观。ui-restraint：中灰描边 + 极浅底，
+	// 不再用深色描边压住整张卡；选中靠卡内的勾与字重区分。
 	SelectedAccent = s.Of(
-		s.BorderColor(AccentColor), s.Background(AccentSoftColor), s.Hover(s.Background(AccentSoftColor)),
-		s.Checked(s.Background(AccentSoftColor), s.BorderColor(AccentColor), s.TextColor(TextColor)),
+		s.BorderColor(Text3Color), s.Background(WashColor), s.Hover(s.Background(WashColor)),
+		s.Checked(s.Background(WashColor), s.BorderColor(Text3Color), s.TextColor(TextColor)),
 	)
 )
 

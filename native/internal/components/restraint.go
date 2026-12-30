@@ -151,7 +151,7 @@ func RoundButton(label string, icon IconName, accent bool, onClick func()) ui.El
 		s.Width(SendButtonSize), s.Height(SendButtonSize), s.Radius(RadiusPill), s.Padding(0),
 		s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.BorderWidth(0), s.Cursor(s.CursorPointer),
 		ui.Animate(TrInteractive),
-		s.Disabled(s.Background(SubtleColor), s.Cursor(s.CursorNotAllowed)),
+		s.Disabled(s.Opacity(0.28), s.Cursor(s.CursorNotAllowed)),
 		s.Pressed(s.Scale(PressScale)),
 	)
 	tint := Text2Color
