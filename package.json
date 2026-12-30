@@ -12,6 +12,7 @@
     "start": "node src/main.js",
     "dev": "node src/main.js",
     "desktop": "node scripts/start_dev.mjs",
+    "build:native": "node scripts/build_native.mjs",
     "test": "node --test \"tests/**/*.test.mjs\"",
     "test:live": "node --test --test-concurrency=1 tests/live_magpie_flash_workbench.mjs tests/live_magpie_large_workbench.mjs",
     "test:live:research": "node --test tests/live_magpie_deep_research.mjs",

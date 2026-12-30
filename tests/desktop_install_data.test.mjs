@@ -31,6 +31,10 @@ test("desktop honors the existing guard and env override; portable keeps its pri
   assert.equal(reads, 0);
   assert.equal(resolveDesktopDataRoot(opts), configured);
   assert.equal(resolveDesktopDataRoot({ ...opts, packaged: false }), "D:\\AgentFusion");
+  const dev = { ...opts, packaged: false, configDir: "D:\\Source" };
+  assert.equal(resolveDesktopDataRoot(dev), configured);
+  assert.equal(resolveDesktopDataRoot({ ...dev, override: "F:\\Override" }), "F:\\Override");
+  assert.throws(() => resolveDesktopDataRoot({ ...dev, configDir: "E:\\Research data\\src" }), /必须分开/);
   configured = "C:\\No";
   assert.throws(() => resolveDesktopDataRoot(opts), /protected/);
   configured = "E:\\Program Files\\agentfusion\\data";

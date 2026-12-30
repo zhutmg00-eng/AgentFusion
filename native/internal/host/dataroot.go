@@ -77,8 +77,11 @@ type DataRootOptions struct {
 	// Override is the FUSION_DATA_ROOT value (usually os.Getenv(EnvDataRoot)).
 	Override string
 	// Packaged reports whether this runs from an installed package (as opposed
-	// to a portable/dev run). Only packaged runs read the sidecar file.
+	// to a portable/dev run).
 	Packaged bool
+	// ConfigDir allows a source build to find the sidecar beside the project
+	// rather than looking in the temporary directory used by go run.
+	ConfigDir string
 	// Platform is a GOOS value or "win32"; empty means runtime.GOOS.
 	Platform string
 	// ExecPath is the absolute path of the running AgentFusion executable.
@@ -93,7 +96,7 @@ type DataRootOptions struct {
 // ResolveDataRoot reproduces desktop/data-root.cjs resolveDesktopDataRoot():
 //
 //	FUSION_DATA_ROOT (trimmed, non-empty)
-//	  -> <installDir>/agentfusion-data-root.txt when packaged on Windows
+//	  -> <installDir>/agentfusion-data-root.txt on Windows when configured
 //	  -> DefaultDataRoot
 //
 // An empty or whitespace-only FUSION_DATA_ROOT falls through exactly like the
@@ -110,8 +113,11 @@ func ResolveDataRoot(opts DataRootOptions) (string, error) {
 	if platform == "" {
 		platform = runtime.GOOS
 	}
-	if selected == "" && opts.Packaged && isWindowsPlatform(platform) {
-		installDir := winDirname(opts.ExecPath)
+	if selected == "" && (opts.Packaged || opts.ConfigDir != "") && isWindowsPlatform(platform) {
+		installDir := opts.ConfigDir
+		if opts.Packaged {
+			installDir = winDirname(opts.ExecPath)
+		}
 		configPath := winJoin(installDir, DataRootConfigName)
 		info, err := fsys.Stat(configPath)
 		switch {

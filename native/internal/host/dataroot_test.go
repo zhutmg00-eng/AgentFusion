@@ -130,6 +130,10 @@ func TestResolveDataRootMatchesNodeVectors(t *testing.T) {
 	if got, err := ResolveDataRoot(portable); err != nil || got != `D:\AgentFusion` {
 		t.Fatalf("portable: %q %v", got, err)
 	}
+	portable.ConfigDir = `D:\Source`
+	if got, err := ResolveDataRoot(portable); err != nil || got != `E:\Research data` || fsys.path != `D:\Source\agentfusion-data-root.txt` {
+		t.Fatalf("source sidecar: %q from %q err %v", got, fsys.path, err)
+	}
 
 	fsys.content = []byte(`C:\No`)
 	if _, err := ResolveDataRoot(opts); !errors.Is(err, ErrDataRootProtected) {

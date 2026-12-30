@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveDesktopDataRoot } from "../desktop/data-root.cjs";
 import {
   isCDrivePath,
   assertNotC,
@@ -29,11 +30,12 @@ export {
 const SRC_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(SRC_DIR, "..");
 
-/** Absolute default data root. Overridable with FUSION_DATA_ROOT (strictly off C:). */
-export const DATA_ROOT = assertNotC(
-  process.env.FUSION_DATA_ROOT || "D:\\AgentFusion",
-  "FUSION_DATA_ROOT",
-);
+/** Source runs share the native app's local sidecar. Explicit overrides win. */
+export const DATA_ROOT = resolveDesktopDataRoot({
+  configDir: ROOT,
+  fallback: "D:\\AgentFusion",
+  verify: assertNotC,
+});
 
 const TEMP_DIR = path.join(DATA_ROOT, "temp");
 

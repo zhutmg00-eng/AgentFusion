@@ -5,6 +5,8 @@
 /out/
 /native/*.exe
 /AgentFusion.exe
+/AgentFusion.exe.*.tmp
+/agentfusion-data-root.txt
 /.taste-skill/
 /.mimosa/
 
@@ -21,6 +23,17 @@
 /sessions/
 /agents/
 /cache/
+/.agentfusion.lock
+/.fusion/
+/.config/
+/.state/
+/appdata/
+/automation/
+/electron/
+/harness/
+/mcp/
+/plugins/
+/workspaces/
 .peer/
 /.pi-agent/
 .fusion-/data/
@@ -50,3 +63,5 @@ Thumbs.db
 # 临时目录
 /temp/
 /tmp/
+/.tmp/
+/.test-data/

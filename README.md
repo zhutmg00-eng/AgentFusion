@@ -22,7 +22,11 @@ AgentFusion 是面向本地项目的智能体桌面工作台，采用 **Go + MyG
 
 ### 1. 运行 Go + MyGo 原生桌面（推荐，Windows x64）
 
-环境要求：**Go ≥ 1.27.3**、**Node.js ≥ 22.19**，以及一个非 C 盘的数据目录（默认 `D:\AgentFusion`）。
+环境要求为 **Go ≥ 1.27.3**、**Node.js ≥ 22.19**，以及一个非 C 盘的数据目录。
+
+源码目录只保留一份可双击的 `AgentFusion.exe`。运行数据与编译输出建议放在同级目录。例如源码放在 `D:\AgentFusion`，数据放在 `D:\AgentFusionData`，构建缓存和产物放在 `D:\AgentFusionBuild`。
+
+Windows 上可以在项目根目录的 `agentfusion-data-root.txt` 中写入一行数据目录绝对路径。该文件只在本机使用，优先级低于 `--data-root` 和 `FUSION_DATA_ROOT`。没有配置时保留历史默认值 `D:\AgentFusion`。更改路径前请先备份并迁移已有数据，修改配置本身不会移动文件。可在「设置 → 关于」核对当前目录。
 
 ```powershell
 # 安装 Node 侧依赖
@@ -34,14 +38,14 @@ $env:AGENTFUSION_INSTALL_DIR = (Resolve-Path ..).Path
 go run ./cmd/agentfusion --data-root D:\AgentFusion-dev
 ```
 
-使用 MyGo 构建带 Daydream 图标的 Windows 程序，放在项目根目录以便找到本机服务。
+修改 Go 界面后，请退出旧实例并在**项目根目录**构建。脚本将产物写入同级的 `<项目目录名>Build\release`，再替换根目录的程序。可用 `FUSION_BUILD_ROOT` 指定其他构建目录。保留根目录中的 `src` 和 `node_modules` 供本机服务使用。
 
 ```powershell
-cd native
-go tool mygo build -skip-installer
-Copy-Item -LiteralPath ..\out\native\windows-amd64\AgentFusion.exe -Destination ..\AgentFusion.exe
-..\AgentFusion.exe --data-root D:\AgentFusion-dev
+npm run build:native
+.\AgentFusion.exe
 ```
+
+`npm run desktop` 和 `npm run build` 仍供旧 Electron 工具链使用。原生桌面构建请使用上面的 `build:native`。
 
 ### 2. 运行本机服务 / 浏览器工作台（对照与无界面模式）
 
@@ -60,11 +64,11 @@ npm start -- --data-root D:\AgentFusion-dev
 
 | 区域 | 能力 |
 | --- | --- |
-| 新建任务 | 1–16000 字符大输入框、5 种任务方式预设、项目绑定、可选标题、思考强度（默认/低/中/高）、最多 3 份参考资料（每份 ≤100 KB，支持 `txt/md/csv/json/yaml/yml/log`） |
+| 新建任务 | 超过 4,000 字的长文本自动转为 Markdown（最多 2 MB）、5 种任务方式预设、项目绑定、可选标题、思考强度（默认/低/中/高）、最多 3 份参考资料（每份 ≤100 KB，支持 `txt/md/csv/json/yaml/yml/log`） |
 | 任务会话 | 流式 Markdown 正文与长回复分块虚拟列表、思考/工具/子代理折叠卡片、内联审批（含多条计数、前台接管单次限制与永久授权二次确认）、停止当前回合、验收、重命名、删除确认 |
 | 审阅队列 | 逐项查看待验收任务的交付结论、交付物和执行回顾，可退回修改或标记已验收 |
 | 右侧检查器 | 分组列出输入资料与交付物，支持文本预览和 Markdown 渲染，可查看上下文水位、主/子代理 token 用量与压缩状态 |
-| 设置（v1） | **模型连接**（17 种服务商/自定义网关、只写 DPAPI 密钥、刷新目录、手动模型验证）、**审批模式**（`smart / ask / yolo`）、**关于**（版本/内核/目录/模块状态/手动检查更新）；其余五区按里程碑逐步接入 |
+| 设置 | 模型连接、审批模式、子代理、技能、记忆、扩展、桌面自动化、关于 |
 
 ## 连接模型
 

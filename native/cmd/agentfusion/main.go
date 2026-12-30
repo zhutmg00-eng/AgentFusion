@@ -95,10 +95,11 @@ func main() {
 			return nil, err
 		}
 		dataRoot, err := host.ResolveDataRoot(host.DataRootOptions{
-			Override: firstNonEmpty(parsed.dataRoot, os.Getenv("FUSION_DATA_ROOT")),
-			Packaged: parsed.packaged || mygo.App.IsPackaged(),
-			Platform: runtime.GOOS,
-			ExecPath: executablePath(),
+			Override:  firstNonEmpty(parsed.dataRoot, os.Getenv("FUSION_DATA_ROOT")),
+			Packaged:  parsed.packaged || mygo.App.IsPackaged(),
+			ConfigDir: installDir,
+			Platform:  runtime.GOOS,
+			ExecPath:  executablePath(),
 		})
 		if err != nil {
 			return nil, err

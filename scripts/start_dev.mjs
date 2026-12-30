@@ -17,6 +17,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertNotC, buildIsolatedChildEnvFromDirs } from '../src/cdrive_guard.js';
+import { resolveDesktopDataRoot } from '../desktop/data-root.cjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -85,10 +86,12 @@ async function main() {
     process.exit(1);
   }
 
-  const dataRoot = assertD(
-    argValue('--data-root') || process.env.FUSION_DATA_ROOT || (IS_WIN ? 'D:\\AgentFusion' : path.join(os.homedir(), 'AgentFusion')),
-    'data-root',
-  );
+  const dataRoot = resolveDesktopDataRoot({
+    override: argValue('--data-root') || process.env.FUSION_DATA_ROOT,
+    configDir: ROOT,
+    fallback: IS_WIN ? 'D:\\AgentFusion' : path.join(os.homedir(), 'AgentFusion'),
+    verify: assertD,
+  });
   const tempDir = path.join(dataRoot, 'temp');
   fs.mkdirSync(tempDir, { recursive: true });
 

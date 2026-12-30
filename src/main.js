@@ -20,7 +20,7 @@ const USAGE = `AgentFusion server
 选项:
   -p, --port <n>        监听端口 (默认 8720；被占用时自动 +1 重试，最多 10 次)
       --host <addr>     回环地址（127.0.0.1、localhost 或 ::1）
-      --data-root <dir> 数据根目录 (默认 D:\\AgentFusion，环境变量 FUSION_DATA_ROOT)
+      --data-root <dir> 数据根目录 (优先于 FUSION_DATA_ROOT 和 agentfusion-data-root.txt)
   -v, --verbose         输出调试日志 (等价于 FUSION_VERBOSE=1)
   -h, --help            显示本帮助
 `;
@@ -128,10 +128,8 @@ async function main() {
   if (opts.dataRoot) process.env.FUSION_DATA_ROOT = opts.dataRoot;
   if (opts.port !== undefined) process.env.FUSION_PORT = String(opts.port);
   if (opts.host) process.env.FUSION_HOST = opts.host;
-  if (!process.env.FUSION_DATA_ROOT) {
-    process.env.FUSION_DATA_ROOT = process.platform === "win32"
-      ? path.join("D:\\AgentFusion")
-      : path.join(os.homedir(), ".agent-fusion");
+  if (!process.env.FUSION_DATA_ROOT && process.platform !== "win32") {
+    process.env.FUSION_DATA_ROOT = path.join(os.homedir(), ".agent-fusion");
   }
 
   const config = await import("./config.js");

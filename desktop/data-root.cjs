@@ -26,6 +26,7 @@ function decodeInstalledDataRoot(bytes) {
 function resolveDesktopDataRoot({
   override = process.env.FUSION_DATA_ROOT,
   packaged = false,
+  configDir,
   platform = process.platform,
   execPath = process.execPath,
   fallback,
@@ -33,15 +34,15 @@ function resolveDesktopDataRoot({
   verify,
 } = {}) {
   let selected = String(override || '').trim();
-  if (!selected && packaged && platform === 'win32') {
-    const file = path.win32.join(path.win32.dirname(execPath), CONFIG_NAME);
+  if (!selected && (packaged || configDir) && platform === 'win32') {
+    const installedDir = packaged ? path.win32.dirname(execPath) : configDir;
+    const file = path.win32.join(installedDir, CONFIG_NAME);
     let stat;
     try { stat = fileSystem.statSync(file); }
     catch (error) { if (error?.code !== 'ENOENT') throw error; }
     if (stat) {
       if (!stat.isFile() || stat.size < 1 || stat.size > MAX_BYTES) throw new Error('安装数据目录配置无效。请重新运行安装程序。');
       selected = decodeInstalledDataRoot(fileSystem.readFileSync(file));
-      const installedDir = path.win32.dirname(execPath);
       const contains = (parent, child) => {
         const rel = path.win32.relative(parent, child);
         return !rel || (!path.win32.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..\\'));
