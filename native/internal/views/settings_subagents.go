@@ -82,7 +82,7 @@ func settingsSubagentsSection(m *Model, a Actions) {
 	})
 
 	ui.Show(func() bool { return len(profilesMemo.Get()) == 0 }, func() {
-		components.Muted("没有可用的子代理档案。")
+		components.EmptyStateCompact(components.IconBranch, "没有可用的子代理档案", "内置与 .fusion/agents 下的档案会出现在这里", nil)
 	}, func() {
 		// 与模型目录同一张卡：行内左「名称 + 标签 / 说明」，右「工具范围 / 模型」（右对齐、等宽）。
 		ui.Column().Style(components.CardSurface, s.Padding(components.PadRowY, components.PadRowX), s.Gap(components.SpaceXS), s.MinWidth(0), s.Shrink(0)).Children(func() {

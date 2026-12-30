@@ -363,3 +363,21 @@ func TestLightContrast(t *testing.T) {
 		}
 	}
 }
+
+// TestFailedTextContrast：列表里「异常 / 失败」的柔和红字（ui-polish-2 第 2 轮默认）在左栏、内容层、
+// 浅底与选中行上都 ≥ 4.5:1；醒目危险按钮的红描边在内容层上可辨（≥ 2:1，主线索仍是红字与文案）。
+func TestFailedTextContrast(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		p    palette
+	}{{"light", light}, {"dark", dark}} {
+		for _, bg := range []string{tc.p.Layer, tc.p.Mica, tc.p.Wash, tc.p.NavSelected} {
+			if r := contrast(t, tc.p.FailedText, bg); r < 4.5 {
+				t.Errorf("%s FailedText %s 在 %s 上 %.2f < 4.5", tc.name, tc.p.FailedText, bg, r)
+			}
+		}
+		if r := contrast(t, tc.p.DangerEdge, tc.p.Card); r < 2 {
+			t.Errorf("%s DangerEdge %s 在卡片上 %.2f < 2", tc.name, tc.p.DangerEdge, r)
+		}
+	}
+}

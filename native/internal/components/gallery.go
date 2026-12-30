@@ -26,6 +26,8 @@ const (
 	PageMaxWidth = 1120
 	// EmptyIconBox 是空状态图标外圈的直径。
 	EmptyIconBox = 56
+	// EmptyIconBoxCompact 是紧凑空状态（侧栏、设置列表、检查器、预览弹窗）的图标外圈直径。
+	EmptyIconBoxCompact = 36
 	// EmptyTextMaxWidth 是空状态标题与说明的最大行宽（超出换行，保持居中块紧凑）。
 	EmptyTextMaxWidth = 420
 	// SettingsCardMinHeight 是设置卡片行的最小高度（Windows 设置应用的 64 DIP）。
@@ -50,11 +52,11 @@ var (
 		s.Width(s.Fill), s.AspectRatio(GalleryTileRatio), s.Radius(RadiusTile), s.Background(WashColor),
 		s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center), s.MinWidth(0),
 	)
-	// GalleryPaper 是文字预览的「纸」：内容层色，放在预览区里，顶部与两侧留白、底部溢出被裁掉，
-	// 读起来像文档首屏。
+	// GalleryPaper 是文字预览的「纸」：内容层色，四周都与预览区留出 SpaceM（四个圆角完整可见），
+	// 纸里的文字列由 GalleryPaperText 裁切并在底部渐隐，读起来像文档首屏而不是被截断的白条。
 	GalleryPaper = s.Of(
 		s.Background(LayerColor), s.Radius(RadiusSm), s.Padding(SpaceSPlus, SpaceM),
-		s.Gap(SpaceXS), s.MinWidth(0), s.Width(s.Fill), s.Grow(1), s.Overflow(s.Clip),
+		s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill), s.Grow(1), s.Basis(0), s.Overflow(s.Clip),
 	)
 	// GalleryName / GalleryMeta 是卡片名与名下的一行灰字。
 	GalleryName = s.Of(s.FontSize(FontSizeBody), s.LineHeight(LineHeightBody), s.TextColor(TextColor), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0))
@@ -143,6 +145,26 @@ func EmptyState(icon IconName, title, desc string, actions func()) ui.Element {
 	})
 }
 
+// EmptyStateCompact 是窄处用的空 / 加载 / 错误态：与 EmptyState 同一套语言（浅底圆里一枚单色线框
+// 图标 + 半粗标题 + 灰字说明 + 至多两个标准按钮，居中），整体收小一档——图标圈 36、正文 13 / 12、
+// 上下留白 20。用在侧栏、审阅页、设置分区里的列表、检查器与预览弹窗；title 不带句号。
+func EmptyStateCompact(icon IconName, title, desc string, actions func()) ui.Element {
+	return ui.Column().Style(s.Align(s.Center), s.Gap(SpaceS), s.Padding(SpaceXL, SpaceM), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+		ui.Column().Style(s.Width(EmptyIconBoxCompact), s.Height(EmptyIconBoxCompact), s.Radius(RadiusPill), s.Background(SubtleColor), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
+			Icon(icon, IconMd, Text3Color)
+		})
+		ui.Column().Style(s.Align(s.Center), s.Gap(Space2XS), s.MinWidth(0), s.MaxWidth(EmptyTextMaxWidth)).Children(func() {
+			ui.Text(title).Style(s.FontSize(FontSizeSmall), s.LineHeight(LineHeightBody), s.FontWeight(s.Semibold), s.TextColor(TextColor), s.TextAlign(s.Center))
+			if desc != "" {
+				ui.Text(desc).Style(MetaText, s.TextAlign(s.Center))
+			}
+		})
+		if actions != nil {
+			ui.Row().Style(HRow, s.Gap(SpaceS), s.MarginTop(Space2XS)).Children(actions)
+		}
+	})
+}
+
 // LoadingTiles 是图库的加载态：n 张静止的浅底占位卡（不闪烁、不循环动画，窗口隐藏时零帧），
 // 上方一行灰字说明正在读取。
 func LoadingTiles(label string, n int) ui.Element {
@@ -158,4 +180,21 @@ func LoadingTiles(label string, n int) ui.Element {
 			}
 		})
 	}).Label(label)
+}
+
+// galleryPaperFade 是纸片文字列的遮罩：上 72% 完全可见，向下线性淡出到透明（遮罩只读 alpha）。
+// 渐变是包级单例（MyGo 按值比较样式）。
+var galleryPaperFade = ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+	{Color: MaskOpaqueColor, At: 0}, {Color: MaskOpaqueColor, At: 0.72}, {Color: s.Transparent, At: 1},
+}}
+
+// GalleryPaperText 是纸片里的文字列：占满纸片剩余高度，溢出裁掉、底部渐隐。长行由调用方用
+// SingleLine 在右侧省略（代码 / 表格），不出现硬截断的半个字。
+func GalleryPaperText(children func()) ui.Element {
+	el := ui.Column().Style(
+		s.Gap(SpaceXS), s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill), s.Grow(1), s.Basis(0), s.Overflow(s.Clip),
+	)
+	el.Mask(ui.Mask{Image: galleryPaperFade})
+	el.Children(children)
+	return el
 }

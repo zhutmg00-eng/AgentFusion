@@ -32,10 +32,10 @@ func previewAsync(a Actions, sessionID string, file FileItem) *ui.Async[Preview]
 // 之后交给共享的 previewBody。
 func loadFilePreview(a Actions, sessionID string, file FileItem, source *ui.Signal[int]) {
 	if sessionID == "" || file.ID == "" || file.Status != FileReady {
-		components.Muted("暂无预览")
+		components.EmptyStateCompact(components.IconDoc, "暂无预览", "", nil)
 		return
 	}
-	ui.Loading(func() { components.Muted("正在读取文件…") }, func() {
+	ui.Loading(func() { components.EmptyStateCompact(components.IconDoc, "正在读取文件…", "", nil) }, func() {
 		result := previewAsync(a, sessionID, file)
 		ui.Dynamic(func() { previewBody(result.Get(), source) })
 	})
@@ -50,7 +50,7 @@ func previewBody(p Preview, source *ui.Signal[int]) {
 	if p.Notice != "" {
 		components.Muted(p.Notice)
 	} else if p.Text == "" {
-		components.Muted("暂无预览")
+		components.EmptyStateCompact(components.IconDoc, "暂无预览", "", nil)
 	}
 	if p.Text != "" {
 		ui.Dynamic(func() {
@@ -99,7 +99,7 @@ func artifactPreviewDialog(m *Model, a Actions) {
 		ui.Dynamic(func() {
 			p := m.ArtifactPreview.Get()
 			if p == nil {
-				components.Muted("未选择成果")
+				components.EmptyStateCompact(components.IconDoc, "未选择成果", "", nil)
 				return
 			}
 			ui.Row().Style(components.HRow).Children(func() {
@@ -158,9 +158,9 @@ func artifactPreviewDialog(m *Model, a Actions) {
 				ui.Column().Style(s.MinWidth(0), s.Gap(components.SpaceS)).Children(func() {
 					switch {
 					case p.Loading:
-						components.Muted("正在读取产物…")
+						components.EmptyStateCompact(components.IconDoc, "正在读取产物…", "", nil)
 					case p.Error != "":
-						components.Muted(p.Error)
+						components.EmptyStateCompact(components.IconWarn, "没能读取产物", p.Error, nil)
 					default:
 						previewBody(Preview{Text: p.Text, Notice: p.Notice}, source)
 					}
@@ -211,10 +211,10 @@ func previewDialog(m *Model, a Actions) func(string) {
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.MinWidth(0), s.Gap(components.SpaceS)).Children(func() {
 				if result == nil {
-					components.Muted("暂无预览")
+					components.EmptyStateCompact(components.IconDoc, "暂无预览", "", nil)
 					return
 				}
-				ui.Loading(func() { components.Muted("正在读取文件…") }, func() {
+				ui.Loading(func() { components.EmptyStateCompact(components.IconDoc, "正在读取文件…", "", nil) }, func() {
 					// 版本已显示在标题旁（上面的 Dynamic），正文不再重复一行。
 					ui.Dynamic(func() {
 						p := result.Get()

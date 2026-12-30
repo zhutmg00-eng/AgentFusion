@@ -152,9 +152,8 @@ func reviewPage(m *Model, a Actions, rs *reviewState) {
 		})
 
 		ui.Show(func() bool { return detail() == nil }, func() {
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(components.SpaceS)).Children(func() {
-				components.BodyStrong("没有待验收的任务")
-				components.Muted("任务产出交付物后会进入这里。")
+			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				components.EmptyState(components.IconReview, "没有待验收的任务", "任务产出交付物后会进入这里", nil)
 			})
 		}, func() {
 			reviewBody(m, a, rs, c)

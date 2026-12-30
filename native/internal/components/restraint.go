@@ -192,6 +192,11 @@ var (
 	// InputEdgeColor 是鼠标聚焦输入盒时的描边（浅 #C3D3E4 / 深 #3D5168）：只比发丝线深一点、
 	// 带一点主色。可辨认的焦点边界由键盘环（主色 2 DIP，≥ 3:1）承担，鼠标聚焦不画深色框。
 	InputEdgeColor = pair(func(p palette) string { return p.InputEdge })
+	// FailedTextColor 是列表与状态件里「异常 / 失败」的柔和红字（浅 #A14949 / 深 #D68E8E）：
+	// 与失败点 #BC6B6B 同色相，加深到在 Layer / Mica / Wash / 选中行上都 ≥ 4.5:1。其余状态仍是灰字。
+	FailedTextColor = pair(func(p palette) string { return p.FailedText })
+	// DangerEdgeColor 是醒目危险按钮（ButtonDangerStrong）的 1 DIP 红描边（浅 #C98A8A / 深 #8A5459）。
+	DangerEdgeColor = pair(func(p palette) string { return p.DangerEdge })
 	// InputSurface 是输入盒（04-light-polish §02）：内容层色 + 1 DIP 控件线 + 圆角 16。
 	// 聚焦时描边加深一档，并同步叠上柔光（近层 8 DIP 模糊 1 DIP 外扩；远层 28 DIP 模糊
 	// 2 DIP 外扩随降级第 2 档关闭）；光挂在 FocusWithin 上，鼠标离开但焦点仍在时保持。
@@ -333,7 +338,7 @@ func DynamicStatusDot(tone func() Tone, size float32) ui.Element {
 func QuietStatus(label string, tone Tone) ui.Element {
 	return ui.Row().Style(HRow, s.Gap(QuietGap), s.Shrink(0)).Children(func() {
 		StatusDot(tone, DotSize)
-		ui.Text(label).Style(MetaText, s.NoWrap(true))
+		ui.Text(label).Style(MetaText, s.NoWrap(true), s.When(tone == ToneFailed, s.TextColor(FailedTextColor)))
 	})
 }
 
@@ -341,7 +346,8 @@ func QuietStatus(label string, tone Tone) ui.Element {
 func DynamicQuietStatus(label func() string, tone func() Tone) ui.Element {
 	return ui.Row().Style(HRow, s.Gap(QuietGap), s.Shrink(0)).Children(func() {
 		DynamicStatusDot(tone, DotSize)
-		ui.Text(label).Style(MetaText, s.NoWrap(true))
+		ui.Text(label).Style(MetaText, s.NoWrap(true), MotionStatus,
+			s.When(func() bool { return tone() == ToneFailed }, s.TextColor(FailedTextColor)))
 	})
 }
 

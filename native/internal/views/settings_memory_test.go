@@ -172,7 +172,8 @@ func TestSettingsMemorySectionEmpty(t *testing.T) {
 		t.Fatalf("切换到记忆区: %v", err)
 	}
 	tt.Advance(50 * time.Millisecond)
-	if !tt.HasText("暂无记忆条目。") {
-		t.Fatalf("空态缺少「暂无记忆条目。」: %q", tt.Texts())
+	// 断言去掉句号：空状态改为 EmptyStateCompact，标题按 UI_RESTRAINT §7.6 不带句号，文案本身不变。
+	if !tt.HasText("暂无记忆条目") {
+		t.Fatalf("空态缺少「暂无记忆条目」: %q", tt.Texts())
 	}
 }

@@ -69,7 +69,8 @@ func TestSettingsSubagentsSectionEmpty(t *testing.T) {
 	}
 	tt.Advance(50 * time.Millisecond)
 
-	if !tt.HasText("没有可用的子代理档案。") || !tt.HasText("读取 /api/agents 失败") || !tt.HasText("共 0 个") {
+	// 断言去掉句号：空状态改为 EmptyStateCompact，标题按 UI_RESTRAINT §7.6 不带句号，文案本身不变。
+	if !tt.HasText("没有可用的子代理档案") || !tt.HasText("读取 /api/agents 失败") || !tt.HasText("共 0 个") {
 		t.Fatalf("空状态与错误应同时可见: %q", tt.Texts())
 	}
 }

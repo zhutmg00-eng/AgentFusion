@@ -142,13 +142,14 @@ func settingsMemorySection(m *Model, a Actions) {
 
 	// ---- 条目列表 ----
 	ui.Show(func() bool { return len(entriesMemo.Get()) == 0 }, func() {
-		components.Muted("暂无记忆条目。")
+		components.EmptyStateCompact(components.IconMemory, "暂无记忆条目", "跨会话记住的偏好与事实会出现在这里", nil)
 	}, func() {
 		ui.Column().Style(s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
 			ui.For(entriesMemo, func(e MemoryEntry) string { return e.ID }, func(e MemoryEntry) {
 				ui.Column().Style(components.CardSurface, s.Padding(components.SpaceM, components.PadCardX), s.Gap(components.SpaceS), s.MinWidth(0), s.Shrink(0)).Children(func() {
 					ui.Show(func() bool { return !editing(e.ID) }, func() {
-						ui.Row().Style(components.HRow, s.Align(s.Start), s.MinWidth(0)).Children(func() {
+						// 竖直居中：文字、标签与 32 DIP 按钮同一条中线（顶对齐时标签比按钮高出半格）。
+						ui.Row().Style(components.HRow, s.Align(s.Center), s.MinWidth(0)).Children(func() {
 							ui.Text(e.Content).Selectable().Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody), s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0))
 							if e.Pinned {
 								components.Badge("置顶", components.ToneDone)

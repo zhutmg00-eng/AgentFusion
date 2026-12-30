@@ -198,7 +198,8 @@ func TestSettingsDialogWriteOnlyKeyApprovalAboutAndEscFocus(t *testing.T) {
 	if tt.HasText("下一阶段") {
 		t.Fatalf("技能区已是真实分区，不应显示「下一阶段」: %q", tt.Texts())
 	}
-	if !tt.HasText("暂无已加载技能。") {
+	// 断言去掉句号：空状态改为 EmptyStateCompact，标题按 UI_RESTRAINT §7.6 不带句号，文案本身不变。
+	if !tt.HasText("暂无已加载技能") {
 		t.Fatalf("技能区应显示空态: %q", tt.Texts())
 	}
 	if err := tt.Click("记忆"); err != nil {
@@ -208,7 +209,8 @@ func TestSettingsDialogWriteOnlyKeyApprovalAboutAndEscFocus(t *testing.T) {
 	if tt.HasText("下一阶段") {
 		t.Fatalf("记忆区已是真实分区，不应显示「下一阶段」: %q", tt.Texts())
 	}
-	if !tt.HasText("暂无记忆条目。") {
+	// 断言去掉句号：空状态改为 EmptyStateCompact，标题按 UI_RESTRAINT §7.6 不带句号，文案本身不变。
+	if !tt.HasText("暂无记忆条目") {
 		t.Fatalf("记忆区应显示空态: %q", tt.Texts())
 	}
 

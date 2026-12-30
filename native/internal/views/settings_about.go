@@ -110,7 +110,7 @@ func settingsAboutSection(m *Model, a Actions) {
 			components.SectionLabel("模块错误")
 			ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0)).Children(func() {
 				ui.For(errorsMemo, func(e string) string { return e }, func(e string) {
-					ui.Text(e).Selectable().Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.RedColor))
+					ui.Text(e).Selectable().Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.FailedTextColor))
 				})
 			})
 		})

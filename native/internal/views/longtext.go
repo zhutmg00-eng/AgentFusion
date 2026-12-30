@@ -96,7 +96,7 @@ func markdownChip(m *Model, draft *ui.Memo[messageDraft]) {
 			})
 		})
 		ui.Show(func() bool { return len(draft.Get().markdown) > maxMarkdownBytes }, func() {
-			ui.Text("长文本超过 2 MB，请分次发送。").Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.RedColor))
+			ui.Text("长文本超过 2 MB，请分次发送。").Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.FailedTextColor))
 		})
 	})
 }

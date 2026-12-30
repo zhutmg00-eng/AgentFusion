@@ -144,7 +144,7 @@ func settingsSidebar(m *Model, a Actions) {
 // settingsPageTitle 是分区大标题 + 一句说明。
 func settingsPageTitle(title, desc string) {
 	ui.Column().Style(s.Gap(components.SpaceXS), s.PaddingBottom(components.SpaceS)).Children(func() {
-		components.Title(title)
+		components.Subtitle(title)
 		if desc != "" {
 			ui.Text(desc).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody), s.TextColor(components.Text2Color))
 		}

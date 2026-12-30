@@ -102,6 +102,9 @@ const (
 	ButtonSubtle
 	// ButtonDanger：红字文字按钮（悬停浅红底，无描边）；用于「确认永久允许」「清除密钥」「删除」这类不可轻点的操作。
 	ButtonDanger
+	// ButtonDangerStrong：醒目危险按钮——红字 + 1 DIP 红描边（DangerEdgeColor），悬停浅红底。
+	// 全应用只给「紧急停止全部自动化」这类需要在紧急时一眼找到的操作（ui-polish-2 第 2 轮默认，可逆）。
+	ButtonDangerStrong
 )
 
 var (
@@ -134,6 +137,11 @@ var (
 		s.Hover(s.Background(RedSoftColor)),
 		s.Pressed(s.Background(RedSoftColor), s.Scale(PressScale)),
 	)
+	buttonDangerStrong = s.Of(buttonBase,
+		s.Background(ControlFillColor), s.BorderWidth(1), s.BorderColor(DangerEdgeColor),
+		s.Hover(s.Background(RedSoftColor), s.BorderColor(RedColor)),
+		s.Pressed(s.Background(RedSoftColor), s.BorderColor(RedColor), s.Scale(PressScale)),
+	)
 	iconButtonStyle = s.Of(buttonBase,
 		s.Width(ControlHeight), s.PaddingX(0), s.Background(s.Transparent), s.BorderWidth(0),
 		s.Hover(s.Background(SubtleColor)),
@@ -149,6 +157,8 @@ func buttonLook(kind ButtonKind) (s.Attr, s.Color) {
 		return buttonSubtle, TextColor
 	case ButtonDanger:
 		return buttonDanger, RedColor
+	case ButtonDangerStrong:
+		return buttonDangerStrong, RedColor
 	default:
 		return buttonStandard, TextColor
 	}
@@ -186,6 +196,11 @@ func SubtleButton(label string, onClick func()) ui.Element {
 // DangerButton 是危险操作按钮（红字、悬停浅红底，不是红实底也没有红框；调用方不要让它默认聚焦）。
 func DangerButton(label string, onClick func()) ui.Element {
 	return ButtonOf(ButtonDanger, label, "", onClick)
+}
+
+// DangerStrongButton 是醒目危险按钮（红字红描边）：只给紧急停止这类要在紧急时一眼找到的操作。
+func DangerStrongButton(label string, onClick func()) ui.Element {
+	return ButtonOf(ButtonDangerStrong, label, "", onClick)
 }
 
 // IconButton 是 32×32 的方形图标按钮；label 是可访问名（读屏读它，图标只是装饰）。

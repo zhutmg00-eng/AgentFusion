@@ -241,14 +241,13 @@ func chatTimeline(m *Model, a Actions) {
 					})
 				})
 			}, func() {
-				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(components.SpaceXSPlus)).Children(func() {
-					components.BodyStrong("这个对话还没有消息").Style(s.TextColor(components.Text2Color))
-					components.Muted("在下面写下要求，Enter 发送，Shift+Enter 换行。")
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					components.EmptyState(components.IconChat, "这个对话还没有消息", "在下面写下要求，Enter 发送，Shift+Enter 换行", nil)
 				})
 			})
 		}, func() {
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(components.SpaceXSPlus)).Children(func() {
-				components.Muted("正在加载对话内容…")
+			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				components.EmptyStateCompact(components.IconChat, "正在加载对话内容…", "", nil)
 			})
 		})
 	})

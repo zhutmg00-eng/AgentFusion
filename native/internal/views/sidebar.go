@@ -163,7 +163,7 @@ func (n navCtx) pane() {
 
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(components.SpaceM)).Children(func() {
 			ui.Show(func() bool { return len(n.shown.Get()) == 0 }, func() {
-				components.Muted("还没有最近会话。").Style(s.Padding(components.SpaceXS, components.NavRowPadX))
+				components.EmptyStateCompact(components.IconChat, "还没有最近会话", "新对话会出现在这里", nil)
 			})
 			for _, g := range TaskGroups {
 				ui.Show(func() bool { return len(n.groups[g].Get()) > 0 }, func() {
@@ -273,7 +273,9 @@ func (n navCtx) taskRow(item SessionSummary, g TaskGroup) {
 				return components.Text2Color
 			}))
 		if trailing != "" {
-			ui.Text(trailing).Style(components.MetaText, s.NoWrap(true), s.Shrink(0))
+			// 「需要处理」（异常 / 失败）用柔和红字，其余行尾状态与时间仍是灰字。
+			ui.Text(trailing).Style(components.MetaText, s.NoWrap(true), s.Shrink(0),
+				s.When(item.State == StateNeedsAttention && item.Approvals == 0, s.TextColor(components.FailedTextColor)))
 		}
 	})
 }

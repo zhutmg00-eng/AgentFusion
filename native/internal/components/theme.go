@@ -148,6 +148,9 @@ type palette struct {
 	// 发丝线（ui-polish-2）：对话里代码块、表格、输入盒、浮层提示的低对比细描边；
 	// InputEdge 是鼠标聚焦输入盒时的描边（带一点主色，远低于键盘环的对比）。
 	Hairline, InputEdge string
+	// FailedText 是列表里「异常 / 失败」的状态文字（#BC6B6B 同色相加深到 4.5:1，ui-polish-2 第 2 轮默认）；
+	// DangerEdge 是醒目危险按钮（紧急停止）的红描边。
+	FailedText, DangerEdge string
 }
 
 var light = palette{
@@ -172,6 +175,7 @@ var light = palette{
 	SendTop: "#387FBE", SendBottom: "#2D6CA8", SendIcon: "#FFFFFF",
 	Gloss:    "#FFFFFF59",
 	Hairline: "#E6E6E9", InputEdge: "#C3D3E4",
+	FailedText: "#A14949", DangerEdge: "#C98A8A",
 }
 
 var dark = palette{
@@ -196,6 +200,7 @@ var dark = palette{
 	SendTop: "#84BFF1", SendBottom: "#5CA3E3", SendIcon: "#0E1A26",
 	Gloss:    "#FFFFFF40",
 	Hairline: "#333337", InputEdge: "#3D5168",
+	FailedText: "#D68E8E", DangerEdge: "#8A5459",
 }
 
 // theme 把一套明色或暗色的色值装成 ui.Theme，供 ui.Context.SetThemes 整包覆盖。

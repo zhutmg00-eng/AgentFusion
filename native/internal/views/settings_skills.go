@@ -77,7 +77,7 @@ func settingsSkillsSection(m *Model, a Actions) {
 	})
 
 	ui.Show(func() bool { return len(skillsMemo.Get()) == 0 }, func() {
-		components.Muted("暂无已加载技能。")
+		components.EmptyStateCompact(components.IconSkill, "暂无已加载技能", "点「重新扫描」读取内置与工作区技能", nil)
 	}, func() {
 		ui.Column().Style(components.CardSurface, s.Padding(components.PadRowY, 0), s.MinWidth(0), s.Shrink(0), s.Overflow(s.Clip)).Children(func() {
 			ui.For(skillsMemo, func(item SkillInfo) string { return item.Name + "\x00" + item.SourcePath }, func(item SkillInfo) {
@@ -134,7 +134,7 @@ func settingsSkillsSection(m *Model, a Actions) {
 	})
 
 	ui.Show(func() bool { return len(proposalsMemo.Get()) == 0 }, func() {
-		components.Muted("暂无技能提案。")
+		components.EmptyStateCompact(components.IconSparkle, "暂无技能提案", "", nil)
 	}, func() {
 		ui.Column().Style(s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
 			ui.For(proposalsMemo, func(p SkillProposal) string { return p.ID }, func(p SkillProposal) {

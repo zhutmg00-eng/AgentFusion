@@ -110,22 +110,24 @@ func settingsAutomationSection(m *Model, a Actions) {
 		})
 	}, func() {
 		ui.Show(func() bool { return !emergencyStopped() && !m.SettingsAutomationConfirm.Get() }, func() {
-			btn := components.DangerButton("紧急停止全部自动化", func() {
+			// 醒目危险样式（红字红描边 + 停止图标，ui-polish-2 第 2 轮默认）：紧急时一眼找到，但不是红色实底。
+			btn := components.ButtonOf(components.ButtonDangerStrong, "紧急停止全部自动化", components.IconStop, func() {
 				m.SettingsAutomationConfirm.Set(true)
 			})
-			btn.Disabled(busy)
+			btn.Disabled(busy).Style(s.AlignSelf(s.Start))
 		})
 		ui.Show(func() bool { return !emergencyStopped() && m.SettingsAutomationConfirm.Get() }, func() {
 			ui.Row().Style(components.HRow, s.MinWidth(0), components.MotionAppear).Children(func() {
 				components.BodyText("确认要停止全部自动化会话吗？")
-				confirmBtn := components.AccentButton("确认停止", func() {
+				// 二次确认：「取消」在前，「确认停止」是危险按钮（不是蓝色主按钮）。
+				components.SubtleButton("取消", func() { m.SettingsAutomationConfirm.Set(false) })
+				confirmBtn := components.DangerStrongButton("确认停止", func() {
 					m.SettingsAutomationConfirm.Set(false)
 					if a.OnAutomationKill != nil {
 						a.OnAutomationKill()
 					}
 				})
 				confirmBtn.Disabled(busy)
-				components.SubtleButton("取消", func() { m.SettingsAutomationConfirm.Set(false) })
 			})
 		})
 		ui.Show(emergencyStopped, func() {

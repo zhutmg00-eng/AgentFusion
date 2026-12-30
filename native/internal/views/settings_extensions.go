@@ -154,7 +154,7 @@ func settingsExtensionsSection(m *Model, a Actions) {
 						if srv.LastError != "" {
 							ui.Text(srv.LastError).Style(
 								s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption),
-								s.TextColor(components.RedColor), s.SingleLine(true), s.MinWidth(0),
+								s.TextColor(components.FailedTextColor), s.SingleLine(true), s.MinWidth(0),
 							).Tooltip(srv.LastError)
 						} else {
 							components.Caption(fmt.Sprintf("%s · %d 个工具", srv.Transport, srv.ToolCount))
@@ -258,17 +258,16 @@ func settingsExtensionsSection(m *Model, a Actions) {
 								components.Tag("v" + p.Version)
 							}
 						})
-						ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
-							if p.Description != "" {
-								ui.Text(p.Description).Style(
-									s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption),
-									s.TextColor(components.Text2Color), s.SingleLine(true), s.MinWidth(0), s.Grow(1),
-								).Tooltip(p.Description)
-							} else {
-								ui.Spacer()
-							}
-							components.Caption(fmt.Sprintf("%d 个工具 · %d 个钩子", p.ToolCount, p.HookCount))
-						})
+						// 第二行：说明与工具 / 钩子数一行灰字，左对齐（与 MCP 行一致）；说明过长时单行省略。
+						counts := fmt.Sprintf("%d 个工具 · %d 个钩子", p.ToolCount, p.HookCount)
+						line := counts
+						if p.Description != "" {
+							line = p.Description + " · " + counts
+						}
+						ui.Text(line).Style(
+							s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption),
+							s.TextColor(components.Text2Color), s.SingleLine(true), s.MinWidth(0),
+						).Tooltip(line)
 					})
 					removeBtn := components.DangerButton("卸载", func() {
 						if a.OnRemovePlugin != nil {

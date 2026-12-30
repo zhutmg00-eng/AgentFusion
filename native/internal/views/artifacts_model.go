@@ -419,9 +419,12 @@ func artifactExcerpt(item ArtifactItem) artifactPreviewText {
 			sep = "\t"
 		}
 		row := func(l string) string {
-			cells := strings.Split(l, sep)
-			for i := range cells {
-				cells[i] = strings.Trim(strings.TrimSpace(cells[i]), `"`)
+			// 空单元格不进预览，避免「通过 ·」这种悬空的分隔点。
+			var cells []string
+			for _, c := range strings.Split(l, sep) {
+				if c = strings.Trim(strings.TrimSpace(c), `"`); c != "" {
+					cells = append(cells, c)
+				}
 			}
 			return strings.Join(cells, " · ")
 		}

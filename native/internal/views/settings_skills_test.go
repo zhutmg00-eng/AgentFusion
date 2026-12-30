@@ -114,7 +114,8 @@ func TestSettingsSkillsSectionEmptyAndBusy(t *testing.T) {
 	}
 	tt.Advance(50 * time.Millisecond)
 
-	for _, want := range []string{"暂无已加载技能。", "暂无技能提案。", "正在加载…", "共 0 个"} {
+	// 断言去掉句号：空状态改为 EmptyStateCompact，标题按 UI_RESTRAINT §7.6 不带句号，文案本身不变。
+	for _, want := range []string{"暂无已加载技能", "暂无技能提案", "正在加载…", "共 0 个"} {
 		if !tt.HasText(want) {
 			t.Errorf("空态缺少 %q: %q", want, tt.Texts())
 		}
