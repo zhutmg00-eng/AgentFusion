@@ -7,15 +7,18 @@
  *       反向决定工具集（invoke 后下一请求 specs 出现该工具）。
  *  H-12 记忆注入文案：两句固定文案都在，且不挤占记忆条目的 2000 字符预算。
  */
+import { onCleanup } from "./_helpers/env.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const {
+  closeKernelStores,
   pruneToolCatalog,
   toolsToLoadBlock,
   LONG_THREAD_TOKENS,
   LARGE_SERVER_TOOLS,
 } = await import("../src/harness/kernel_backend.js");
+onCleanup(closeKernelStores);
 const { skillsIndexBlock, SKILLS_INDEX_DESC_CHARS } = await import("../src/harness/presets.js");
 const { HarnessRunner, withMemoryNote, MEMORY_BLOCK_NOTE, SKILL_INVOKE_TOOL_NAME } = await import("../src/harness/runner.js");
 const { DEFAULT_BUDGET_CHARS } = await import("../src/memory.js");
