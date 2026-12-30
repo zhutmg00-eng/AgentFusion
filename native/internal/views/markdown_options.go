@@ -3,8 +3,6 @@
 package views
 
 import (
-	"time"
-
 	"github.com/egoist/mygo/ui/markdown"
 
 	"agentfusion/native/internal/components"
@@ -44,8 +42,8 @@ var mdOptions = markdown.Options{
 	// 按字揭示：中文按字推进，淡入 150 ms；减少动效时 MyGo 自动关掉淡入。
 	Reveal: &markdown.Reveal{
 		Unit:    markdown.ByCharacter,
-		Fade:    150 * time.Millisecond,
-		CatchUp: 90 * time.Millisecond,
+		Fade:    components.DurationTextFade,
+		CatchUp: components.DurationTextCatchUp,
 	},
 }
 

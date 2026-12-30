@@ -25,6 +25,9 @@ const (
 	DurationSlow = 250 * time.Millisecond // 展开折叠、抽屉
 	// DurationExit 是离场时长：离场比入场短，避免「拖尾」。
 	DurationExit = 140 * time.Millisecond
+	// DurationTextFade / DurationTextCatchUp 是流式正文逐字淡入与追赶的时长（Markdown 自带，§6.4）。
+	DurationTextFade    = 150 * time.Millisecond
+	DurationTextCatchUp = 90 * time.Millisecond
 )
 
 // 光效与质感（docs/product-update/04-light-polish.md §03）的动作时长：全部按文档区间下限

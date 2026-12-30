@@ -99,6 +99,8 @@ const (
 const (
 	// dialogEnterScale 是弹窗出现时的起始缩放（Win11 ContentDialog 约 1.05→1 的反向、更克制的 0.96→1）。
 	dialogEnterScale = 0.96
+	// radioDotEnterScale 是单选圆点出现 / 消失时的缩放端点（减少动效时只淡入淡出）。
+	radioDotEnterScale = 0.2
 )
 
 var (

@@ -43,7 +43,7 @@ func radioMark(selected func() bool) {
 	).Children(func() {
 		ui.Show(selected, func() {
 			ui.Box().Style(s.Width(components.SpaceS), s.Height(components.SpaceS), s.Radius(components.RadiusPill), s.Background(components.OnAccentColor),
-				ui.Animate(components.TrOption), s.Enter(s.Scale(0.2), s.Opacity(0)), s.Exit(s.Scale(0.2), s.Opacity(0)))
+				ui.Animate(components.TrOption), s.Enter(s.Scale(radioDotEnterScale), s.Opacity(0)), s.Exit(s.Scale(radioDotEnterScale), s.Opacity(0)))
 		})
 	})
 }

@@ -141,7 +141,8 @@ func readOnlySelect(m *Model, a Actions) ui.Element {
 }
 
 // 权限、项目与紧凑强度共用原生 Select 的键盘操作和焦点行为。
-var composerMenu = s.Of(s.MinWidth(0), s.Height(components.ControlHeight), s.PaddingX(components.SpaceS), s.Gap(components.SpaceS), s.Radius(components.RadiusControl), s.BorderWidth(0), s.Background(s.Transparent), s.TextColor(components.Text2Color), s.FontSize(components.FontSizeBody), s.Hover(s.Background(components.SubtleColor)))
+var composerMenu = s.Of(s.MinWidth(0), s.Height(components.ControlHeight), s.PaddingX(components.SpaceS), s.Gap(components.SpaceS), s.Radius(components.RadiusControl), s.BorderWidth(0), s.Background(s.Transparent), s.TextColor(components.Text2Color), s.FontSize(components.FontSizeBody),
+	ui.Animate(components.TrInteractive), s.Hover(s.Background(components.SubtleColor)), s.Pressed(s.Background(components.SubtlePressedColor)))
 
 func composerSurface(input **ui.TextAreaElement, content func()) {
 	wrap := ui.Column().Style(components.RingSurface, s.MinWidth(0), s.Shrink(0)).Children(func() {
