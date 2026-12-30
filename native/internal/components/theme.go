@@ -126,6 +126,9 @@ type palette struct {
 	Ambient, GlowNear, GlowFar       string
 	SendTop, SendBottom, SendIcon    string
 	Gloss                            string
+	// 发丝线（ui-polish-2）：对话里代码块、表格、输入盒、浮层提示的低对比细描边；
+	// InputEdge 是鼠标聚焦输入盒时的描边（带一点主色，远低于键盘环的对比）。
+	Hairline, InputEdge string
 }
 
 var light = palette{
@@ -149,13 +152,14 @@ var light = palette{
 	Ambient: "#82B8E80D", GlowNear: "#3478B81A", GlowFar: "#3478B80D",
 	SendTop: "#387FBE", SendBottom: "#2D6CA8", SendIcon: "#FFFFFF",
 	Gloss: "#FFFFFF59",
+	Hairline: "#E6E6E9", InputEdge: "#C3D3E4",
 }
 
 var dark = palette{
 	Mica: "#1C1C1F", Layer: "#242427", LayerAlt: "#242427", Card: "#2A2A2E", CardHover: "#303034", CardPressed: "#27272A",
 	ControlStroke: "#3A3A3F", ControlStrokeStrong: "#4A4A50", CardStroke: "#FFFFFF14",
 	Divider: "#323236", Subtle: "#FFFFFF0D", SubtlePressed: "#FFFFFF08", ControlFill: "#FFFFFF0F", Smoke: "#0000004D",
-	CodeBg: "#1A1A1D", CodeText: "#DDDDE2", InlineCodeBg: "#FFFFFF14",
+	CodeBg: "#2A2A2E", CodeText: "#DDDDE2", InlineCodeBg: "#FFFFFF14",
 	Text: "#EDEDF0", Text2: "#B4B4BA", Text3: "#9A9AA0",
 	AccentHover: "#7DB8EE", AccentPressed: "#5CA3E3", AccentOn: "#0E1A26", AccentText: "#7DB8EE",
 	Amber: "#D9BE98", AmberSoft: "#3A3733", AmberStroke: "#5A5145",
@@ -172,6 +176,7 @@ var dark = palette{
 	Ambient: "#568FCA0F", GlowNear: "#6AAEEA21", GlowFar: "#6AAEEA12",
 	SendTop: "#84BFF1", SendBottom: "#5CA3E3", SendIcon: "#0E1A26",
 	Gloss: "#FFFFFF40",
+	Hairline: "#333337", InputEdge: "#3D5168",
 }
 
 // theme 把一套明色或暗色的色值装成 ui.Theme，供 ui.Context.SetThemes 整包覆盖。
@@ -247,6 +252,7 @@ func ApplyFluent(c *ui.Context, follow bool) *Themer {
 	if c == nil {
 		return t
 	}
+	c.SetTooltipStyle(TooltipLook)
 	ui.Effect(func() {
 		mode := t.mode.Get()
 		l, d := FluentThemes()

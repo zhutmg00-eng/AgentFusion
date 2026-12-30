@@ -186,15 +186,19 @@ var (
 
 	// WashSurface 是浅底分组块：WashColor + 圆角 12，没有描边与阴影。
 	WashSurface = s.Of(s.Background(WashColor), s.BorderWidth(0), s.Radius(RadiusCard))
-	// InputEdgeColor 避免鼠标聚焦时细边抢过键盘环。
-	InputEdgeColor = s.LightDark(s.Hex("#788DA9"), s.Hex("#588CBB"))
+	// HairlineColor 是对话与浮层里的低对比细描边（浅 #E6E6E9 / 深 #333337）：代码块、
+	// 表格、输入盒静止态、浮层提示。只做「看得出边界」，不做框。
+	HairlineColor = pair(func(p palette) string { return p.Hairline })
+	// InputEdgeColor 是鼠标聚焦输入盒时的描边（浅 #C3D3E4 / 深 #3D5168）：只比发丝线深一点、
+	// 带一点主色。可辨认的焦点边界由键盘环（主色 2 DIP，≥ 3:1）承担，鼠标聚焦不画深色框。
+	InputEdgeColor = pair(func(p palette) string { return p.InputEdge })
 	// InputSurface 是输入盒（04-light-polish §02）：内容层色 + 1 DIP 控件线 + 圆角 16。
 	// 聚焦时描边加深一档，并同步叠上柔光（近层 8 DIP 模糊 1 DIP 外扩；远层 28 DIP 模糊
 	// 2 DIP 外扩随降级第 2 档关闭）；光挂在 FocusWithin 上，鼠标离开但焦点仍在时保持。
 	// 键盘焦点环由 InputFocusRing(ta) 接线；失焦同样 180 ms 过渡回中性，不来回闪动。
 	// 高对比下柔光全关，只留加深的描边（系统可辨认边界）。
 	InputSurface = s.Of(
-		s.Background(LayerColor), s.BorderWidth(1), s.BorderColor(StrokeColor), s.Radius(RadiusInput),
+		s.Background(LayerColor), s.BorderWidth(1), s.BorderColor(HairlineColor), s.Radius(RadiusInput),
 		ui.Animate(TrFocusHalo),
 		s.FocusWithin(s.BorderColor(InputEdgeColor)), s.When(LightEffects.HighContrastOn, s.FocusWithin(s.BorderColor(AccentColor))),
 		s.When(LightEffects.DecorLightOn, s.FocusWithin(inputGlowNear)),
@@ -204,6 +208,12 @@ var (
 	RowSelected = s.Of(
 		s.Background(NavSelectedColor), s.Hover(s.Background(NavSelectedColor)),
 		s.Checked(s.Background(NavSelectedColor), s.TextColor(TextColor)),
+	)
+	// TooltipLook 是全窗口提示气泡的外观：卡片底 + 正文色 + 发丝线 + 浮层阴影，取代
+	// 引擎默认的近黑反色块（悬停图标按钮时满屏冒黑框）。由 ApplyFluent 装到窗口上。
+	TooltipLook = s.Of(
+		s.Radius(RadiusSm), s.Background(CardColor), s.TextColor(TextColor),
+		s.BorderWidth(1), s.BorderColor(HairlineColor), ShadowFlyout,
 	)
 	// MetaText 是 12 号元信息灰字。
 	MetaText = s.Of(s.FontSize(FontSizeCaption), s.LineHeight(LineHeightCaption), s.TextColor(MetaColor), s.FontWeight(s.Regular))

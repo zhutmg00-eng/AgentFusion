@@ -310,11 +310,21 @@ func abs64(v float64) float64 {
 func TestLightContrast(t *testing.T) {
 	for _, pair := range [][2]string{
 		{"#FFFFFF", "#387FBE"}, {"#FFFFFF", "#2D6CA8"},
-		{"#788DA9", light.Layer}, {"#588CBB", dark.Layer},
 		{accentLight, light.Layer}, {accentDark, dark.Layer},
 	} {
 		if r := contrast(t, pair[0], pair[1]); r < 3 {
 			t.Errorf("箭头或焦点边界 %s 在 %s 上对比度 %.2f < 3", pair[0], pair[1], r)
+		}
+	}
+	// ui-polish-2：鼠标聚焦的输入盒描边改为低对比细边（不再是常驻深色框）。可辨认的焦点
+	// 边界由键盘环（主色，上面已校验 ≥ 3:1）承担；鼠标聚焦边只需比静止发丝线可见地深一点。
+	for _, p := range []palette{light, dark} {
+		edge, rest := contrast(t, p.InputEdge, p.Layer), contrast(t, p.Hairline, p.Layer)
+		if edge >= 3 || edge <= rest {
+			t.Errorf("鼠标聚焦描边 %s 对比度 %.2f 应介于发丝线 %.2f 与 3 之间", p.InputEdge, edge, rest)
+		}
+		if rest > 1.6 {
+			t.Errorf("发丝线 %s 在内容层上对比度 %.2f 过高，会读成框", p.Hairline, rest)
 		}
 	}
 	for _, bg := range []string{"#84BFF1", "#5CA3E3"} {

@@ -315,10 +315,11 @@ func TestInputFocusGlowAndRing(t *testing.T) {
 	boxX, boxCY := int(ta.X)-SpaceM-1, int(ta.Y+ta.H/2) // 盒左缘（含 1 DIP 描边）、垂直中心
 	ctrl := px(t, tt, boxX-80, boxCY)
 	// glowAt 返回盒缘外一圈柔光的最大偏蓝量（实线环是纯强调色，不算柔光）。
+	// ui-polish-2 起鼠标聚焦描边本身是浅蓝灰（R > 150），只扫描边外侧，免得把描边算成柔光。
 	glowAt := func() int {
 		best := 0
 		for _, dy := range []int{-4, 0, 4} {
-			for x := boxX - 12; x <= boxX+2; x++ {
+			for x := boxX - 12; x <= boxX-2; x++ {
 				if c := px(t, tt, x, boxCY+dy); c.R > 150 {
 					if d := bluish(c) - bluish(ctrl); d > best {
 						best = d

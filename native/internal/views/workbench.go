@@ -167,6 +167,15 @@ var mdOptions = markdown.Options{
 		CodeFont:       components.FontMono,
 		Code:           components.CodeTextColor,
 		CodeBackground: components.InlineCodeBgColor,
+		// 代码块与表格：浅底 + 发丝线，不画深色框（ui-polish-2）。表头只比正文底深半档，
+		// 引用竖条与分隔线同一档发丝色。
+		CodeBlockBackground: components.CodeBgColor,
+		CodeBlockBorder:     components.HairlineColor,
+		CodeBlockRadius:     components.RadiusCard - 2,
+		TableBorder:         components.HairlineColor,
+		TableHeader:         components.CodeBgColor,
+		QuoteBar:            components.HairlineColor,
+		Rule:                components.DividerColor,
 	},
 	// 按字揭示：中文按字推进，淡入 150 ms；减少动效时 MyGo 自动关掉淡入。
 	Reveal: &markdown.Reveal{
