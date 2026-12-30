@@ -50,6 +50,10 @@ import { MAX_PAGED_READ_BYTES, resolveSessionFilePath, FileSpace } from "../harn
 import { ArtifactManager, DELIVER_ACTION_USER } from "../artifacts/index.js";
 import { CONTEXT_EVENT_LIMIT, roomContextReport } from "../harness/context_monitor.js";
 import { bearerToken, isValidToken, tokensMatch } from "../desktop/protocol.js";
+import { AUX_BUDGET_DEFAULTS, AUX_DAILY_COUNTS, RecapService, ReflectionService, TitleService, createAuxGenerate } from "../auxmodel/index.js";
+import { AUX_PURPOSES, isAuxPurpose } from "../kernel/model/gateway.js";
+import { AuxScheduler } from "../auxmodel/scheduler.js";
+import { AuxBudget } from "../auxmodel/budget.js";
 
 function readChatEffort(body) {
   try { return validateTaskEffort(body.thinking_level); }
@@ -724,6 +728,7 @@ export async function createApp(options = {}) {
         ? options.harnessFactory(harnessDeps)
         : new HarnessManager(harnessDeps);
       app.wiring.harness = "ok";
+      createAuxServices(app, options);
       if (typeof app.harness.restore === "function") await app.harness.restore();
     } catch (err) {
       app.harness = null;
@@ -736,6 +741,220 @@ export async function createApp(options = {}) {
   }
 
   return app;
+}
+
+/* -------------------------------------------- 03-aux-model: 辅助服务接线 */
+
+function auxModelKnown(app, modelId) {
+  const models = Array.isArray(app.engine?.models) ? app.engine.models : null;
+  if (!models) return true;
+  return models.some((m) => m.id === modelId);
+}
+
+/** 把配置应用到运行中的服务：生成适配器（空 = 本地回退）、预算、回顾时间参数。 */
+function applyAuxSettings(app, config = readAuxSettings(app)) {
+  const aux = app.aux;
+  if (!aux) return config;
+  aux.config = config;
+  const model = String(config.modelId || "");
+  // 不得静默用主模型或未选择的服务商：modelId 为空 → generate = null → 全本地回退。
+  aux.generate = model && auxModelKnown(app, model) ? createAuxGenerate({ gateway: app.engine?.modelGateway, modelId: model }) : null;
+  aux.title.generate = aux.recap.generate = aux.reflection.generate = aux.generate;
+  aux.budget.purposes = { ...config.budgets };
+  aux.budget.dailyCounts = { ...config.dailyCounts };
+  aux.budget.prices = config.prices ? { ...config.prices } : null;
+  aux.budget.moneyLimit = config.moneyLimit;
+  aux.recap.config = { ...aux.recap.config, ...config.recap };
+  hookAuxGateway(app);
+  return config;
+}
+
+/**
+ * 网关 onUsage 已带 purpose：辅助用途的用量经 AuxBudget.record 入账（与 services 自带的
+ * record 按 usage 对象去重，绝不重复计费），最近一次用量留在 app.aux.lastUsage。
+ * 引擎每次 publish() 都会换新的 ModelGateway，所以按引用比对重新挂。
+ */
+function hookAuxGateway(app) {
+  const aux = app.aux;
+  const gateway = app.engine?.modelGateway;
+  if (!aux || !gateway || aux._gateway === gateway) return;
+  aux._gateway = gateway;
+  const previous = gateway.onUsage;
+  gateway.onUsage = (record) => {
+    try { previous?.(record); } catch { /* previous sink is best-effort */ }
+    if (!isAuxPurpose(record?.purpose)) return;
+    if (record?.usage && typeof record.usage === "object") aux.settledUsage.add(record.usage);
+    aux.budget.record(record.purpose, record.usage ?? null);
+    aux.lastUsage = { purpose: record.purpose, model: record.model || null, usage: record.usage ?? null, at: Date.now() };
+  };
+}
+
+/** 复盘证据：工具调用 / 成功次数 / 步骤 / 产物（Lane A 产物表 + 会话交付文件）。 */
+function taskEvidenceOf(app, session) {
+  let toolCalls = 0;
+  let toolSuccess = 0;
+  let steps = 0;
+  for (const message of session.messages) {
+    if (message.speaker !== "assistant") continue;
+    steps += Number(message.meta?.steps) || 0;
+    for (const item of message.meta?.timeline || []) {
+      if (item.type !== "tool" && item.type !== "subagent_call") continue;
+      toolCalls += 1;
+      if (item.ok === true) toolSuccess += 1;
+    }
+  }
+  const artifacts = app.store?.listActiveArtifacts ? app.store.listActiveArtifacts({ sessionId: session.session_id }) : [];
+  const delivered = session.fileSpace.list().filter((f) => !(f.tags || []).includes("input")).map((f) => f.file_id);
+  const deliverables = new Set([...artifacts.map((a) => a.file_id), ...delivered]).size;
+  return { toolCalls, steps, deliverables, evidence: { toolSuccess, artifacts, verifications: 0 } };
+}
+
+function taskTranscriptOf(session) {
+  return session.messages.slice(-30).map((m) => "[" + m.speaker + "] " + String(m.content || "").slice(0, 300)).join("\n");
+}
+
+/**
+ * 建立三个辅助服务 + 调度器 + 预算，并把编排对象挂到 harness manager（HarnessSession 的通知入口）。
+ * store 适配器全部走 app.store（真实 SQLite）。
+ */
+function createAuxServices(app, options = {}) {
+  const store = app.store;
+  if (!store || typeof store.compareAndSaveTitle !== "function") return null;
+  const scheduler = new AuxScheduler();
+  const rawBudget = new AuxBudget();
+  // 服务侧 record 与网关 onUsage 命中同一个 usage 对象时只结算一次。
+  const settled = new Set();
+  const budget = new Proxy(rawBudget, {
+    get(target, prop) {
+      if (prop === "record") {
+        return (purpose, usage) => {
+          if (usage && typeof usage === "object") {
+            if (settled.has(usage)) return;
+            settled.add(usage);
+          }
+          target.record(purpose, usage);
+        };
+      }
+      const value = target[prop];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+    set(target, prop, value) { target[prop] = value; return true; },
+  });
+  const liveSession = (id) => getSessionObject(app, id);
+  const titleStore = {
+    getTitleState: (id) => store.getTitleState(id),
+    // CAS 成功后同步内存中的会话标题并广播 updated（不经过 _persistState，排序字段不动）。
+    compareAndSaveTitle: (id, patch) => {
+      const outcome = store.compareAndSaveTitle(id, patch);
+      if (outcome?.ok && outcome.state && outcome.state.title !== undefined) {
+        const session = liveSession(id);
+        if (session && session.title !== outcome.state.title) {
+          session.title = outcome.state.title;
+          void session._publish("updated", session.summary(), "server");
+        }
+      }
+      return outcome;
+    },
+  };
+  const recapStore = {
+    getRecapView: (id) => {
+      const rec = store.getHarnessSession(id);
+      const state = store.getRecapState(id);
+      if (!rec || !state) return null;
+      const session = liveSession(id);
+      const artifacts = store.listActiveArtifacts ? store.listActiveArtifacts({ sessionId: id }) : [];
+      const recapEnabled = app.aux?.config?.recapEnabled ?? readAuxSettings(app).recapEnabled;
+      return {
+        exists: true,
+        busy: Boolean(session?.busy),
+        waitingApproval: session?.state === "ready",
+        lastActivityAt: rec.last_message_at ? Date.parse(rec.last_message_at) : null,
+        lastMessageSeq: session ? session.messages.length : store.listHarnessMessages(id, { limit: 1 }).length,
+        recap: state.recap,
+        lastOpenedAt: state.lastOpenedAt,
+        lastAutoShownRecapId: state.lastAutoShownRecapId,
+        recapEnabled,
+        artifacts: artifacts.map((a) => ({ id: a.artifact_id, name: a.title || a.artifact_id, version: a.current_version })),
+      };
+    },
+    saveRecap: (id, recap) => store.saveRecap(id, recap),
+    noteSessionOpened: (id, at) => store.noteSessionOpened(id, at),
+    markRecapAutoShown: (id, recapId) => store.markRecapAutoShown(id, recapId),
+    loadTranscript: (id) => {
+      const messages = store.listHarnessMessages(id, { limit: 5000 });
+      return {
+        lastSeq: messages.length,
+        messages: messages.map((m) => ({
+          seq: m.seq,
+          role: m.speaker === "user" ? "user" : (m.speaker === "assistant" ? "assistant" : (m.kind === "tool" || m.speaker === "tool") ? "tool" : "system"),
+          text: m.content,
+          at: m.ts,
+          toolOk: m.meta?.toolOk ?? undefined,
+          delivery: Boolean((m.meta?.timeline || []).some((e) => e.type === "tool" && e.ok)),
+          attention: Boolean(m.meta?.error),
+          aborted: Boolean(m.meta?.aborted),
+        })),
+      };
+    },
+  };
+  const reflectionStore = {
+    getTaskReflection: (id, taskId) => store.getTaskReflection(id, taskId),
+    saveTaskReflection: (id, taskId, patch) => store.saveTaskReflection(id, taskId, patch),
+    getReflectionCandidate: (cid) => store.getReflectionCandidate(cid),
+    saveReflectionCandidate: (c) => store.saveReflectionCandidate(c),
+  };
+  const proposals = {
+    async submit({ kind, title, content, evidence, sourceTaskId, sessionId }) {
+      if (kind === "skill") {
+        if (!app.curator) throw new Error("skill curator not available");
+        return app.curator.propose({ title, body: content, evidence: [evidence].filter(Boolean), roomId: sessionId || null, botId: null });
+      }
+      if (!app.memory) throw new Error("memory layer not available");
+      const entry = app.memory.save({ scope: sessionId ? "room" : "global", roomId: sessionId || null, content, tags: ["reflection", sourceTaskId].filter(Boolean), source: "reflection" });
+      return { id: entry.id };
+    },
+  };
+  const config = readAuxSettings(app);
+  const title = new TitleService({ store: titleStore, scheduler, budget });
+  const recap = new RecapService({ store: recapStore, scheduler, budget, config: config.recap });
+  const reflection = new ReflectionService({ store: reflectionStore, proposals, scheduler, budget, enabled: () => Boolean(app.aux?.config?.reflectionEnabled) });
+  const aux = { title, recap, reflection, scheduler, budget, settledUsage: settled, lastUsage: null, generate: null, config, _gateway: null };
+  app.aux = aux;
+  if (options.now) { title.now = options.now; recap.now = options.now; reflection.now = options.now; }
+  applyAuxSettings(app, config);
+  const auxHooks = {
+    // HarnessSession._notifyAux 以 (session, turn) 两个参数调用（fire-and-forget）。
+    async onUserMessageSaved(session, turn) {
+      if (!session?.session_id) return;
+      await title.onUserMessageSaved({ sessionId: session.session_id, turn });
+      await recap.onUserMessageArrived({ sessionId: session.session_id });
+    },
+    onTurnStarted(session) { scheduler.setMainBusy(session.session_id, true); },
+    async onTurnEnded(session) {
+      scheduler.setMainBusy(session.session_id, false);
+      await recap.onTurnEnded({ sessionId: session.session_id });
+    },
+    async onTaskEnded(session, status) {
+      await reflection.onTaskEnded({
+        sessionId: session.session_id,
+        taskId: session.session_id,
+        task: { ended: true, status, ...taskEvidenceOf(app, session) },
+        transcript: taskTranscriptOf(session),
+      });
+    },
+    onSessionGone(id) {
+      recap.onSessionGone({ sessionId: id });
+      scheduler.cancel("title:" + id, { abortRunning: true });
+    },
+    onRestored(sessions) {
+      for (const session of sessions) {
+        title.settleInterrupted(session.session_id);
+        title.resumePending(session.session_id);
+      }
+    },
+  };
+  if (app.harness) app.harness.aux = auxHooks;
+  return aux;
 }
 
 function activeProjectDir(app) {
@@ -946,7 +1165,7 @@ function readStoredSettings(app) {
   const parsed = typeof raw === "string" ? safeJsonParse(raw, {}) : raw;
   if (!parsed || typeof parsed !== "object") return {};
   const result = {};
-  for (const key of ["model", "gateway_url", "provider", "theme", "archetype_model_overrides", "manual_model_verified", "max_parallel", "max_subtasks", "max_iterations", "timeout_seconds", "watchdog_timeout"]) {
+  for (const key of ["model", "gateway_url", "provider", "theme", "archetype_model_overrides", "manual_model_verified", "max_parallel", "max_subtasks", "max_iterations", "timeout_seconds", "watchdog_timeout", "aux"]) {
     if (Object.hasOwn(parsed, key)) result[key] = parsed[key];
   }
   return result;
@@ -975,6 +1194,62 @@ const SETTINGS_NUMERIC = {
   timeout_seconds: { kind: "float", min: 1, fallback: 120 },
   watchdog_timeout: { kind: "float", min: 1, fallback: 60 },
 };
+
+/** 03-aux-model 试用值（含提示词）：每用途单次上限 / 日次数 / 回顾时间参数。 */
+const AUX_DEFAULTS = Object.freeze({
+  modelId: "",
+  recapEnabled: true,
+  reflectionEnabled: false,
+  budgets: {
+    [AUX_PURPOSES.TITLE]: { ...AUX_BUDGET_DEFAULTS[AUX_PURPOSES.TITLE] },
+    [AUX_PURPOSES.SESSION_SUMMARY]: { ...AUX_BUDGET_DEFAULTS[AUX_PURPOSES.SESSION_SUMMARY] },
+    [AUX_PURPOSES.REFLECTION]: { ...AUX_BUDGET_DEFAULTS[AUX_PURPOSES.REFLECTION] },
+  },
+  dailyCounts: { ...AUX_DAILY_COUNTS },
+  prices: null,
+  moneyLimit: null,
+  recap: { idleDelayMs: 10 * 60 * 1000, displayIntervalHours: 72 },
+});
+
+/** Normalised live aux config from the stored settings (never throws; illegal values fall back to defaults). */
+export function normalizeAuxSettings(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const out = {
+    modelId: typeof src.modelId === "string" ? src.modelId.trim() : "",
+    recapEnabled: src.recapEnabled === undefined ? AUX_DEFAULTS.recapEnabled : Boolean(src.recapEnabled),
+    reflectionEnabled: src.reflectionEnabled === undefined ? AUX_DEFAULTS.reflectionEnabled : Boolean(src.reflectionEnabled),
+    budgets: {},
+    dailyCounts: {},
+    prices: null,
+    moneyLimit: null,
+    recap: { ...AUX_DEFAULTS.recap },
+  };
+  for (const purpose of Object.values(AUX_PURPOSES)) {
+    const caps = src.budgets?.[purpose];
+    const input = Number(caps?.input);
+    const output = Number(caps?.output);
+    out.budgets[purpose] = {
+      input: Number.isFinite(input) && input > 0 ? Math.trunc(input) : AUX_DEFAULTS.budgets[purpose].input,
+      output: Number.isFinite(output) && output > 0 ? Math.trunc(output) : AUX_DEFAULTS.budgets[purpose].output,
+    };
+    const count = Number(src.dailyCounts?.[purpose]);
+    out.dailyCounts[purpose] = Number.isFinite(count) && count >= 0 ? Math.trunc(count) : AUX_DEFAULTS.dailyCounts[purpose];
+  }
+  if (src.prices && typeof src.prices === "object" && Number(src.prices.inputPerMillion) >= 0 && Number(src.prices.outputPerMillion) >= 0) {
+    out.prices = { inputPerMillion: Number(src.prices.inputPerMillion), outputPerMillion: Number(src.prices.outputPerMillion) };
+  }
+  const limit = Number(src.moneyLimit);
+  out.moneyLimit = src.moneyLimit === null || src.moneyLimit === undefined ? null : (Number.isFinite(limit) && limit >= 0 ? limit : null);
+  const idle = Number(src.recap?.idleDelayMs);
+  const hours = Number(src.recap?.displayIntervalHours);
+  if (Number.isFinite(idle) && idle > 0) out.recap.idleDelayMs = Math.trunc(idle);
+  if (Number.isFinite(hours) && hours > 0) out.recap.displayIntervalHours = hours;
+  return out;
+}
+
+function readAuxSettings(app) {
+  return normalizeAuxSettings(readKV(app, "settings", null)?.aux);
+}
 
 /** E04 — contract keys with AgentFusion defaults. */
 function settingsView(app) {
@@ -1007,6 +1282,8 @@ function settingsView(app) {
   out.data_root = DATA_ROOT;
   out.kernel = kernelLabel();
   out.version = APP_VERSION;
+  // 03-aux-model：辅助模型配置 + 当日预算快照（预留 vs 实际消耗；缺价格时费用为 null）。
+  out.aux = { ...readAuxSettings(app), usage: app.aux?.budget?.snapshot?.() || null };
   return out;
 }
 
@@ -1056,6 +1333,14 @@ async function updateSettings(app, body) {
   }
   if (has("api_key")) checkedApiKey(body.api_key);
   if (typeof body.theme === "string" && body.theme.trim()) next.theme = body.theme.trim();
+  if (has("aux")) {
+    if (!body.aux || typeof body.aux !== "object" || Array.isArray(body.aux)) throw badProviderSetting("辅助模型设置无效。");
+    if (body.aux.modelId !== undefined && body.aux.modelId !== "" && !acceptableModelId(body.aux.modelId)) {
+      throw badProviderSetting("辅助模型 ID 无效。");
+    }
+    // 只接受合法键；预算与时间参数按 normalizeAuxSettings 收敛（非法值回落默认）。
+    next.aux = normalizeAuxSettings(body.aux);
+  }
   for (const key of Object.keys(SETTINGS_NUMERIC)) applyNumeric(key);
   if (body.archetype_model_overrides && typeof body.archetype_model_overrides === "object") {
     const overrides = {};
@@ -1102,6 +1387,7 @@ async function updateSettings(app, body) {
     next.manual_model_verified = !connection.loopback && manual;
   }
   writeKV(app, "settings", next);
+  if (has("aux")) applyAuxSettings(app, next.aux);
   return settingsView(app);
 }
 
@@ -1703,9 +1989,14 @@ async function createHarnessSession(app, body = {}) {
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
   const markdown = body.markdown_input;
   if (invalidMarkdownInput(markdown)) return { status: 400, body: { error: "长文本须为非空文本，最多 2 MB" } };
-  const presetKey = body.preset === undefined || body.preset === null || body.preset === "" ? DEFAULT_PRESET_KEY : String(body.preset);
+  const presetOmitted = body.preset === undefined || body.preset === null || body.preset === "";
+  const presetKey = presetOmitted ? DEFAULT_PRESET_KEY : String(body.preset);
   const preset = getPreset(presetKey);
   if (!preset) return { status: 400, body: { error: "请选择有效的任务方式" } };
+  // 会话级只读随创建进入 settings（Go 侧按此发送）；非法值 400。
+  if (body.read_only !== undefined && body.read_only !== null && body.read_only !== false && !["turn", "session"].includes(body.read_only)) {
+    return { status: 400, body: { error: "read_only 须为 turn 或 session" } };
+  }
   if (!prompt && !markdown && body.allow_empty !== true) return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
   if (prompt.length > 16000) return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
   let thinkingLevel;
@@ -1755,15 +2046,25 @@ async function createHarnessSession(app, body = {}) {
     : Array.from(firstLine || titleSource.replace(/\s+/g, " ") || preset.label).slice(0, 44).join("");
   let session;
   try {
+    const settings = { ...(body.settings && typeof body.settings === "object" ? body.settings : {}) };
+    if (body.read_only === "session") settings.read_only = "session";
     session = existing || app.harness.create({
       session_id: sessionId || undefined,
       title,
       preset: preset.key,
       project_id: projectId,
-      settings: body.settings && typeof body.settings === "object" ? body.settings : {},
+      settings,
+      // 新客户端省略 preset：不注入默认任务话术（01-natural-dialog §03 迁移原则，旧会话不批量改写）。
+      promptless: presetOmitted,
+      // 显式 title 才锁定；首句截取的占位留给自动命名覆盖。
+      titleLocked: typeof body.title === "string" && Boolean(body.title.trim()),
     });
   } catch (err) {
     return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
+  }
+  // API 指定标题 → 立即锁定（手动改名 / 自动命名都不再覆盖）；无 title 时保留首句截取的 auto 占位。
+  if (typeof body.title === "string" && body.title.trim() && app.aux) {
+    await app.aux.title.setName({ sessionId: session.session_id, title: body.title.trim(), source: "api" });
   }
   try {
     for (const [index, file] of inputs.entries()) {
@@ -1780,6 +2081,12 @@ async function createHarnessSession(app, body = {}) {
       if (markdown && !session.busy && !session.messages.length) session._persistState("attention", errorMessage(err));
       return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
     }
+  } else if (inputs.length && !session.messages.length && app.aux) {
+    // 纯附件首轮：不伪造用户文本，只用本地占位「已添加 N 份资料」命名（零模型调用）。
+    await app.aux.title.onUserMessageSaved({
+      sessionId: session.session_id,
+      turn: { seq: 0, text: "", attachmentNames: inputs.map((file) => path.basename(file.name)) },
+    });
   }
   return { status: 201, body: session.snapshot() };
 }
@@ -1845,6 +2152,9 @@ const ROUTES = {
   sessionAccept: /^\/api\/sessions\/([^/]+)\/accept$/,
   sessionFiles: /^\/api\/sessions\/([^/]+)\/files$/,
   sessionContext: /^\/api\/sessions\/([^/]+)\/context$/,
+  sessionRecap: /^\/api\/sessions\/([^/]+)\/recap$/,
+  reflectionConfirm: /^\/api\/reflection\/([^/]+)\/confirm$/,
+  reflectionDismiss: /^\/api\/reflection\/([^/]+)\/dismiss$/,
   sessionFile: /^\/api\/sessions\/([^/]+)\/files\/([^/]+)$/,
   sessionArtifact: /^\/api\/sessions\/([^/]+)\/artifacts\/([^/]+)\/download$/,
   sessionArtifactRaw: /^\/api\/sessions\/([^/]+)\/artifacts\/([^/]+)\/raw$/,
@@ -1971,7 +2281,10 @@ async function handleApi(app, req, res, url) {
     catch (err) { return sendJson(res, 400, { error: errorMessage(err) }); }
     try {
       if (invalidMarkdownInput(body.markdown_input)) return sendJson(res, 400, { error: "长文本须为非空文本，最多 2 MB" });
-      const result = await session.say({ speaker: "user", content: body.content, markdown: body.markdown_input, thinkingLevel });
+      // read_only 透传：会话级已随创建进 settings；随消息发送时 session 级走 settings 通道即可，
+      // 这里只透传 turn 级（只活一回合）。非法值按无只读处理（旧客户端不受影响）。
+      const readOnly = body.read_only === "turn" ? "turn" : undefined;
+      const result = await session.say({ speaker: "user", content: body.content, markdown: body.markdown_input, thinkingLevel, readOnly });
       return sendJson(res, 202, { ...result, session: session.summary() });
     } catch (err) {
       return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });
@@ -1997,6 +2310,40 @@ async function handleApi(app, req, res, url) {
     if (!session) return notFound(res, "session not found");
     try { return sendJson(res, 200, session.accept()); }
     catch (err) { return sendJson(res, statusForError(err, 409), { error: errorMessage(err) }); }
+  }
+
+  /* 03-aux-model：原生侧「打开会话」= 这个 GET。返回展示门决定 + 回顾（可能为 null）。 */
+  const sessionRecapMatch = pathname.match(ROUTES.sessionRecap);
+  if (sessionRecapMatch && method === "GET") {
+    const sessionId = safeDecode(sessionRecapMatch[1]);
+    if (badPathId(sessionId) || !app.store?.getHarnessSession?.(sessionId)) return notFound(res, "session not found");
+    const aux = app.aux;
+    if (!aux) return sendJson(res, 200, { show: false, reason: "disabled", recap: null, stale: false, fallback: "last_reply", nextStepDraft: "" });
+    const result = await aux.recap.onSessionOpened({ sessionId });
+    return sendJson(res, 200, {
+      show: Boolean(result.show),
+      reason: result.reason,
+      recap: result.recap ?? null,
+      stale: Boolean(result.stale),
+      fallback: result.fallback ?? null,
+      nextStepDraft: result.nextStepDraft ?? "",
+    });
+  }
+
+  const reflectionConfirmMatch = pathname.match(ROUTES.reflectionConfirm);
+  if (reflectionConfirmMatch && method === "POST") {
+    if (!app.aux) return sendJson(res, 503, { error: "复盘服务未就绪" });
+    const body = await readJson(req).catch(() => ({}));
+    const as = body.as === "skill" ? "skill" : "memory";
+    const result = await app.aux.reflection.confirmCandidate({ candidateId: safeDecode(reflectionConfirmMatch[1]), as });
+    return sendJson(res, result.ok ? 200 : 409, result);
+  }
+
+  const reflectionDismissMatch = pathname.match(ROUTES.reflectionDismiss);
+  if (reflectionDismissMatch && method === "POST") {
+    if (!app.aux) return sendJson(res, 503, { error: "复盘服务未就绪" });
+    const result = await app.aux.reflection.dismissCandidate({ candidateId: safeDecode(reflectionDismissMatch[1]) });
+    return sendJson(res, result.ok ? 200 : 404, result);
   }
 
   const sessionContextMatch = pathname.match(ROUTES.sessionContext);

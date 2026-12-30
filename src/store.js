@@ -154,7 +154,13 @@ CREATE TABLE IF NOT EXISTS harness_sessions(
   settings_json TEXT,
   created_at TEXT,
   updated_at TEXT,
-  last_message_at TEXT
+  last_message_at TEXT,
+  title_source TEXT DEFAULT 'auto',
+  title_revision INTEGER NOT NULL DEFAULT 0,
+  title_task_json TEXT,
+  recap_json TEXT,
+  last_opened_at INTEGER,
+  last_auto_shown_recap_id TEXT
 );
 CREATE TABLE IF NOT EXISTS harness_messages(
   session_id TEXT NOT NULL,
@@ -193,6 +199,35 @@ CREATE TABLE IF NOT EXISTS harness_subruns(
   PRIMARY KEY(session_id, run_id)
 );
 CREATE INDEX IF NOT EXISTS idx_harness_subruns_session ON harness_subruns(session_id, created_at);
+-- 03-aux-model 辅助服务状态（与 Lane A 的产物表共存）。会话侧字段（title_source /
+-- title_revision / title_task_json / recap_json / last_opened_at / last_auto_shown_recap_id）
+-- 作为 harness_sessions 的附加列由 _migrate() 幂等补齐（见下）；标题与回顾回写一律走
+-- 专用 UPDATE，只改自己的列，不触碰 last_message_at / updated_at（会话排序不变）。
+-- 任务复盘：每个（会话, 任务）至多一条尝试记录，状态 queued/running/done/failed/skipped。
+CREATE TABLE IF NOT EXISTS harness_task_reflections(
+  session_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT,
+  candidate_id TEXT,
+  queued_at INTEGER,
+  started_at INTEGER,
+  done_at INTEGER,
+  failed_at INTEGER,
+  PRIMARY KEY(session_id, task_id)
+);
+-- 复盘候选：问题 / 证据 / 改进建议，等待用户确认（pending → confirmed / dismissed）。
+CREATE TABLE IF NOT EXISTS harness_reflection_candidates(
+  candidate_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  data_json TEXT,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_reflection_candidates_session
+  ON harness_reflection_candidates(session_id, created_at);
 CREATE TABLE IF NOT EXISTS artifacts(
   artifact_id TEXT PRIMARY KEY,
   project_id TEXT,
@@ -321,6 +356,14 @@ export class Store {
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_usage_bot ON usage(bot_id)");
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage(ts)");
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_dm_messages_bot ON dm_messages(bot_id, id)");
+    // 03-aux-model 辅助服务状态（老库幂等补列；新库由 CREATE TABLE 直接带上）。
+    addColumn("harness_sessions", "title_source", "title_source TEXT DEFAULT 'auto'");
+    addColumn("harness_sessions", "title_revision", "title_revision INTEGER NOT NULL DEFAULT 0");
+    addColumn("harness_sessions", "title_task_json", "title_task_json TEXT");
+    addColumn("harness_sessions", "recap_json", "recap_json TEXT");
+    addColumn("harness_sessions", "last_opened_at", "last_opened_at INTEGER");
+    addColumn("harness_sessions", "last_auto_shown_recap_id", "last_auto_shown_recap_id TEXT");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_reflection_candidates_session ON harness_reflection_candidates(session_id, created_at)");
   }
 
   close() {
@@ -1142,6 +1185,13 @@ export class Store {
       created_at: row.created_at || null,
       updated_at: row.updated_at || null,
       last_message_at: row.last_message_at || null,
+      // 03-aux-model 辅助状态（标题 CAS / 回顾 / 最近打开）；老库经 _migrate 补列后同样存在。
+      title_source: row.title_source || "auto",
+      title_revision: Number(row.title_revision || 0),
+      title_task: parseJson(row.title_task_json, null),
+      recap: parseJson(row.recap_json, null),
+      last_opened_at: row.last_opened_at === null || row.last_opened_at === undefined ? null : Number(row.last_opened_at),
+      last_auto_shown_recap_id: row.last_auto_shown_recap_id || null,
     };
   }
 
@@ -1176,10 +1226,11 @@ export class Store {
       created_at: session.created_at || existing?.created_at || stamp,
       updated_at: stamp,
       last_message_at: session.last_message_at !== undefined ? (session.last_message_at || null) : (existing?.last_message_at || null),
+      title_source: String(session.title_source || existing?.title_source || "auto"),
     };
     this.prepare(
-      `INSERT INTO harness_sessions(session_id, title, preset, project_id, status, state, error, model, settings_json, created_at, updated_at, last_message_at)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+      `INSERT INTO harness_sessions(session_id, title, preset, project_id, status, state, error, model, settings_json, created_at, updated_at, last_message_at, title_source)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(session_id) DO UPDATE SET
          title = excluded.title, preset = excluded.preset, project_id = excluded.project_id,
          status = excluded.status, state = excluded.state, error = excluded.error, model = excluded.model,
@@ -1187,7 +1238,7 @@ export class Store {
          updated_at = excluded.updated_at, last_message_at = excluded.last_message_at`,
     ).run(
       rec.session_id, rec.title, rec.preset, rec.project_id, rec.status, rec.state, rec.error, rec.model,
-      json(rec.settings), rec.created_at, rec.updated_at, rec.last_message_at,
+      json(rec.settings), rec.created_at, rec.updated_at, rec.last_message_at, rec.title_source,
     );
     return this.getHarnessSession(id);
   }
@@ -1195,7 +1246,200 @@ export class Store {
   patchHarnessSession(sessionId, patch = {}) {
     const existing = this.getHarnessSession(sessionId);
     if (!existing) return null;
+    // 辅助状态列（title_source / title_revision / title_task / recap / last_opened_at /
+    // last_auto_shown_recap_id）只走下面的专用方法，普通 patch 不碰它们（upsert 的
+    // UPDATE 子句也不列这些列，所以 existing 里的旧值会原样保留）。
     return this.upsertHarnessSession({ ...existing, ...patch, session_id: existing.session_id });
+  }
+
+  /* ------------------------------------------- 03-aux-model: 自动标题 CAS */
+
+  /**
+   * 标题状态（TitleService 的 store 适配器读取）。会话不存在返回 `{ exists: false }`。
+   * 不改任何排序字段。
+   */
+  getTitleState(sessionId) {
+    const row = this.prepare(
+      "SELECT session_id, title, title_source, title_revision, title_task_json FROM harness_sessions WHERE session_id = ?",
+    ).get(String(sessionId));
+    if (!row) return { exists: false };
+    return {
+      exists: true,
+      title: row.title || "",
+      titleSource: row.title_source || "auto",
+      titleRevision: Number(row.title_revision || 0),
+      titleTask: parseJson(row.title_task_json, null),
+    };
+  }
+
+  /**
+   * 原子 CAS：仅当 `title_revision` 仍等于 `expectRevision` 时写入标题 / 来源 / 任务记录，
+   * 修订号 +1。只改标题相关列——**不更新 last_message_at / updated_at**，会话排序不变。
+   * @returns {{ok: true, state: object}|{ok: false, reason: "missing_session"|"revision_mismatch"}}
+   */
+  compareAndSaveTitle(sessionId, { expectRevision, title, titleSource, titleTask } = {}) {
+    const id = String(sessionId);
+    const current = this.getTitleState(id);
+    if (!current.exists) return { ok: false, reason: "missing_session" };
+    const sets = [];
+    const params = [];
+    if (title !== undefined) { sets.push("title = ?"); params.push(String(title).slice(0, 120)); }
+    if (titleSource !== undefined) { sets.push("title_source = ?"); params.push(String(titleSource)); }
+    if (titleTask !== undefined) { sets.push("title_task_json = ?"); params.push(titleTask ? json(titleTask) : null); }
+    if (!sets.length) return { ok: true, state: current };
+    // 修订号只在标题/来源实际变化时推进（与 auxmodel 契约一致）：任务记录的状态流转
+    //（queued→running→done）不改标题，不算修订，否则迟到保护会把自己的回写误判为冲突。
+    const bumpsTitle = title !== undefined || titleSource !== undefined;
+    if (bumpsTitle) sets.push("title_revision = title_revision + 1");
+    // 绑定顺序必须与 WHERE 子句一致：session_id 在前、title_revision 在后。
+    params.push(id, Number(expectRevision));
+    const info = this.prepare(
+      `UPDATE harness_sessions SET ${sets.join(", ")} WHERE session_id = ? AND title_revision = ?`,
+    ).run(...params);
+    if (Number(info?.changes || 0) === 0) {
+      // 0 行命中：要么修订号已变，要么会话刚好被删——按当前状态区分。
+      const latest = this.getTitleState(id);
+      if (!latest.exists) return { ok: false, reason: "missing_session" };
+      return { ok: false, reason: "revision_mismatch" };
+    }
+    return { ok: true, state: this.getTitleState(id) };
+  }
+
+  /* --------------------------------------------- 03-aux-model: 会话回顾 */
+
+  /** 回顾视图所需的持久部分（RecapService.getRecapView 的数据源之一）。 */
+  getRecapState(sessionId) {
+    const row = this.prepare(
+      "SELECT session_id, recap_json, last_opened_at, last_auto_shown_recap_id, last_message_at FROM harness_sessions WHERE session_id = ?",
+    ).get(String(sessionId));
+    if (!row) return null;
+    return {
+      recap: parseJson(row.recap_json, null),
+      lastOpenedAt: row.last_opened_at === null || row.last_opened_at === undefined ? null : Number(row.last_opened_at),
+      lastAutoShownRecapId: row.last_auto_shown_recap_id || null,
+      lastMessageAt: row.last_message_at || null,
+    };
+  }
+
+  /** 保存回顾记录（覆盖）。会话不存在返回 null → 调用方丢弃结果。不改排序字段。 */
+  saveRecap(sessionId, recap) {
+    const id = String(sessionId);
+    const info = this.prepare("UPDATE harness_sessions SET recap_json = ? WHERE session_id = ?")
+      .run(recap ? json(recap) : null, id);
+    if (Number(info?.changes || 0) === 0 && !this.getHarnessSession(id)) return null;
+    return recap;
+  }
+
+  /** 记录「用户真实打开会话」的时间（只在 UI 打开事件调用；不改排序字段）。 */
+  noteSessionOpened(sessionId, atMs) {
+    const id = String(sessionId);
+    const info = this.prepare("UPDATE harness_sessions SET last_opened_at = ? WHERE session_id = ?")
+      .run(Math.max(0, Math.trunc(Number(atMs) || 0)), id);
+    if (Number(info?.changes || 0) === 0 && !this.getHarnessSession(id)) return null;
+    return { lastOpenedAt: Number(atMs) || 0 };
+  }
+
+  /** 记录最近一次自动展开的回顾 id（同一版本只自动展开一次）。 */
+  markRecapAutoShown(sessionId, recapId) {
+    const id = String(sessionId);
+    this.prepare("UPDATE harness_sessions SET last_auto_shown_recap_id = ? WHERE session_id = ?")
+      .run(recapId ? String(recapId) : null, id);
+    return { lastAutoShownRecapId: recapId || null };
+  }
+
+  /* --------------------------------------------- 03-aux-model: 任务复盘 */
+
+  /** 任务记录是否存在（ReflectionService 的 once-per-task 守卫）。 */
+  getTaskReflection(sessionId, taskId) {
+    const row = this.prepare(
+      "SELECT * FROM harness_task_reflections WHERE session_id = ? AND task_id = ?",
+    ).get(String(sessionId), String(taskId));
+    return row ? this._taskReflectionFromRow(row) : null;
+  }
+
+  /**
+   * 写入 / 合并任务复盘记录。会话不存在时返回 null（调用方按 missing_session 处理）。
+   * 首次写入要求会话存在；后续状态推进不再重复校验会话（会话被删时级联已清掉记录，
+   * 此时 UPDATE 命中 0 行、INSERT 因会话不存在而不执行 → 返回 null）。
+   */
+  saveTaskReflection(sessionId, taskId, patch = {}) {
+    const sid = String(sessionId);
+    const tid = String(taskId);
+    const current = this.getTaskReflection(sid, tid);
+    if (!current && !this.getHarnessSession(sid)) return null;
+    if (!current) {
+      this.prepare(
+        `INSERT INTO harness_task_reflections(session_id, task_id, status, reason, candidate_id, queued_at, started_at, done_at, failed_at)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        sid, tid,
+        String(patch.status || "queued"),
+        patch.reason ? String(patch.reason) : null,
+        patch.candidateId ? String(patch.candidateId) : null,
+        patch.queuedAt ?? null, patch.startedAt ?? null, patch.doneAt ?? null, patch.failedAt ?? null,
+      );
+    } else {
+      const sets = [];
+      const params = [];
+      for (const key of ["status", "reason", "candidateId", "queuedAt", "startedAt", "doneAt", "failedAt"]) {
+        if (patch[key] === undefined) continue;
+        const column = key === "candidateId" ? "candidate_id"
+          : key === "queuedAt" ? "queued_at"
+            : key === "startedAt" ? "started_at"
+              : key === "doneAt" ? "done_at"
+                : key === "failedAt" ? "failed_at" : key;
+        sets.push(`${column} = ?`);
+        params.push(patch[key] === null ? null : typeof patch[key] === "number" ? Math.trunc(patch[key]) : String(patch[key]));
+      }
+      if (sets.length) {
+        params.push(sid, tid);
+        this.prepare(`UPDATE harness_task_reflections SET ${sets.join(", ")} WHERE session_id = ? AND task_id = ?`).run(...params);
+      }
+    }
+    return this.getTaskReflection(sid, tid);
+  }
+
+  _taskReflectionFromRow(row) {
+    return {
+      sessionId: row.session_id,
+      taskId: row.task_id,
+      status: row.status,
+      reason: row.reason || null,
+      candidateId: row.candidate_id || null,
+      queuedAt: row.queued_at === null || row.queued_at === undefined ? null : Number(row.queued_at),
+      startedAt: row.started_at === null || row.started_at === undefined ? null : Number(row.started_at),
+      doneAt: row.done_at === null || row.done_at === undefined ? null : Number(row.done_at),
+      failedAt: row.failed_at === null || row.failed_at === undefined ? null : Number(row.failed_at),
+    };
+  }
+
+  getReflectionCandidate(candidateId) {
+    const row = this.prepare("SELECT * FROM harness_reflection_candidates WHERE candidate_id = ?").get(String(candidateId));
+    return row ? parseJson(row.data_json, null) : null;
+  }
+
+  /** 按 id upsert 候选（全量 JSON 覆盖）；候选所属会话已不存在时返回 null。 */
+  saveReflectionCandidate(candidate) {
+    if (!candidate || !candidate.id) return null;
+    const id = String(candidate.id);
+    const existing = this.prepare("SELECT session_id FROM harness_reflection_candidates WHERE candidate_id = ?").get(id);
+    if (!existing && !this.getHarnessSession(candidate.sessionId)) return null;
+    const now = Date.now();
+    this.prepare(
+      `INSERT INTO harness_reflection_candidates(candidate_id, session_id, task_id, status, data_json, created_at, updated_at)
+       VALUES(?,?,?,?,?,?,?)
+       ON CONFLICT(candidate_id) DO UPDATE SET status = excluded.status, data_json = excluded.data_json, updated_at = excluded.updated_at`,
+    ).run(id, String(candidate.sessionId), String(candidate.taskId), String(candidate.status || "pending_confirmation"), json(candidate),
+      candidate.createdAt ?? now, candidate.updatedAt ?? now);
+    return this.getReflectionCandidate(id);
+  }
+
+  /** 会话的全部复盘候选（UI 列表用）。 */
+  listReflectionCandidates(sessionId) {
+    return this.prepare("SELECT data_json FROM harness_reflection_candidates WHERE session_id = ? ORDER BY created_at ASC")
+      .all(String(sessionId))
+      .map((row) => parseJson(row.data_json, null))
+      .filter(Boolean);
   }
 
   /**
@@ -1210,6 +1454,9 @@ export class Store {
     this.prepare("DELETE FROM harness_messages WHERE session_id = ?").run(id);
     this.prepare("DELETE FROM harness_files WHERE session_id = ?").run(id);
     this.prepare("DELETE FROM harness_subruns WHERE session_id = ?").run(id);
+    // 03-aux-model：复盘任务记录与候选随会话一起删除（标题/回顾状态在会话行本身）。
+    this.prepare("DELETE FROM harness_task_reflections WHERE session_id = ?").run(id);
+    this.prepare("DELETE FROM harness_reflection_candidates WHERE session_id = ?").run(id);
     this.prepare("DELETE FROM harness_sessions WHERE session_id = ?").run(id);
   }
 

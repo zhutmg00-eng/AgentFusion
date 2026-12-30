@@ -135,6 +135,15 @@ export class HarnessManager {
       ? ORPHAN_KERNEL_PURGE_DELAY_MS
       : Math.max(0, Number(deps.orphanPurgeDelayMs) || 0);
     this._orphanPurgeScheduled = false;
+
+    /**
+     * 辅助服务钩子（03-aux-model，由 server.js 注入的 { title, recap, reflection, scheduler } 编排对象）：
+     *   onUserMessageSaved(session, turn) / onTurnStarted(session) / onTurnEnded(session) /
+     *   onTaskEnded(session, status) / onSessionGone(sessionId) / onRestored(sessions)
+     * HarnessSession 只做 fire-and-forget 通知，所有策略都在 aux 服务里；未注入时零开销。
+     * @type {any|null}
+     */
+    this.aux = deps.aux || null;
   }
 
   _sessionDeps() {
@@ -177,6 +186,12 @@ export class HarnessManager {
     }
     log.info(`restored ${this.sessions.size} harness session(s)`);
     this._scheduleOrphanKernelPurge();
+    // 03-aux-model：启动时恢复辅助服务（标题：续跑 QUEUED、结算 RUNNING；其余服务自行订阅）。
+    try {
+      this.aux?.onRestored?.(this.list());
+    } catch (err) {
+      log.warn("aux restore failed:", err?.message || err);
+    }
     return this;
   }
 
@@ -206,9 +221,14 @@ export class HarnessManager {
       watchdog_timeout_ms: 120_000,
       ...(input.settings && typeof input.settings === "object" ? input.settings : {}),
     };
+    if (input.promptless === true) settings.promptless = true;
     const record = {
       session_id: sessionId,
       title: String(input.title || "").slice(0, 120),
+      // API 指定标题 → 立即锁定（title_source "api"），自动命名永不覆盖。
+      // 注意：server 总会传首句截取的占位 title，所以以显式 titleLocked 区分，
+      // 不能靠 title 是否非空来猜（否则占位被误锁，自动命名永远不触发）。
+      title_source: input.titleLocked === true ? "api" : "auto",
       preset: preset.key,
       project_id: input.project_id ? String(input.project_id) : null,
       status: "active",
@@ -310,6 +330,7 @@ export class HarnessManager {
     }
     this._summaryCache.delete(id);
     this._dirtySummaries.delete(id);
+    try { this.aux?.onSessionGone?.(id); } catch (err) { log.warn("aux onSessionGone failed:", err?.message || err); }
     void this.events?.publish?.({
       topic: `session.${id}.deleted`,
       sender: "server",

@@ -167,6 +167,12 @@ export class HarnessSession {
     this.title = String(title || "").trim().slice(0, 120);
     try {
       this.store?.patchHarnessSession?.(this.session_id, { title: this.title, settings: this.settings });
+      // 手动命名锁定标题来源（辅助服务存在时由 TitleService.setName 走 CAS 并取消排队中的任务）。
+      this.store?.compareAndSaveTitle?.(this.session_id, {
+        expectRevision: this.store.getTitleState?.(this.session_id)?.titleRevision ?? 0,
+        title: this.title,
+        titleSource: "manual",
+      });
     } catch (err) {
       log.warn("setTitle failed:", err?.message || err);
     }
@@ -452,7 +458,11 @@ export class HarnessSession {
     const projectObj = projectDir
       ? { name: project.name || "", root_path: projectDir, git_branch: detectGitBranch(projectDir) }
       : null;
-    const preset = this.preset;
+    // 新客户端省略 preset（settings.promptless）→ 不注入默认任务话术（01-natural-dialog §03
+    // 迁移原则：服务端逐步移除默认话术；旧客户端显式传 preset 与旧会话保持原样）。
+    const preset = this.settings.promptless === true && this.preset.key === DEFAULT_PRESET_KEY
+      ? { ...this.preset, prompt: "" }
+      : this.preset;
     const scope = this.readOnlyScope();
     const options = {
       engine: this.engine,
@@ -563,8 +573,34 @@ export class HarnessSession {
     this.last_message_at = message.ts;
     this.updated_at = message.ts;
     void this._publish("message", { message });
+    if (speaker === "user") this._notifyAux("onUserMessageSaved", this, this._titleTurn(message, text, markdown));
     this._enqueueTurn({ instruction, thinkingLevel, userText: text });
     return { status: "accepted", session_id: this.session_id, message };
+  }
+
+  /** 辅助服务通知（fire-and-forget）：manager.aux 未注入时零开销。 */
+  _notifyAux(method, ...args) {
+    try {
+      const hook = this.manager?.aux?.[method];
+      if (typeof hook === "function") Promise.resolve(hook(...args)).catch((err) => {
+        log.debug(`aux ${method} failed`, err?.message || err);
+      });
+    } catch (err) {
+      log.debug(`aux ${method} failed`, err?.message || err);
+    }
+  }
+
+  /**
+   * 标题服务的回合输入（TitleTurn）：typed text 优先；markdown_input 的 pastedText 用原始文本
+   * （绝不用临时文件名「长文本.md」）；attachmentNames 为会话文件空间里的输入资料，排除临时粘贴文件。
+   */
+  _titleTurn(message, text, markdown) {
+    const pasted = typeof markdown === "string" ? markdown.trim() : "";
+    const attachmentNames = this.fileSpace.list()
+      .filter((f) => Array.isArray(f.tags) && f.tags.includes("input"))
+      .map((f) => path.posix.basename(f.path))
+      .filter((name) => name !== "长文本.md");
+    return { seq: message.seq, text: String(text ?? ""), ...(pasted ? { pastedText: pasted } : {}), attachmentNames };
   }
 
   _enqueueTurn({ instruction, thinkingLevel, userText = "" }) {
@@ -751,6 +787,7 @@ export class HarnessSession {
     this._persistState("running", null);
     void this._publish("state_changed", { state: "running", turn_id: turnId });
     void this._publish("turn_started", { turn_id: turnId });
+    this._notifyAux("onTurnStarted", this);
 
     const controller = new AbortController();
     this._abortController = controller;
@@ -913,6 +950,8 @@ export class HarnessSession {
     void this._publish("state_changed", { state: stateAfter, error: userStopped ? null : errorText, turn_id: turnId });
     void this._publish("updated", this.summary(), "server");
     if (this._activeTurnId === turnId) this._activeTurnId = null;
+    // 03-aux-model：回合结束 → 解除主对话繁忙、为回顾重新武装空闲窗口。
+    this._notifyAux("onTurnEnded", this, { state: stateAfter, message });
   }
 
   /**
@@ -943,6 +982,7 @@ export class HarnessSession {
     if (this.state === "accepted") return this.snapshot();
     this._persistState("accepted", null);
     void this._publish("state_changed", { state: "accepted", error: null });
+    this._notifyAux("onTaskEnded", this, "completed");
     void this._publish("updated", this.summary(), "server");
     return this.snapshot();
   }
