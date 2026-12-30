@@ -124,6 +124,9 @@ type Actions struct {
 	OnRemoveArtifact func(id string)
 	// LoadArtifactThumb 读取并解码一份图片类成果的缩略图；没有位图时返回 nil。
 	LoadArtifactThumb func(id string) *ui.Bitmap
+	// LoadArtifactExcerpt 读取一份文档 / 网页 / 代码 / 表格类成果开头的原文（卡片首屏预览）；
+	// 读不到或是二进制时返回空串。
+	LoadArtifactExcerpt func(id string) string
 	// PostToMain 把缩略图回填投回主线程（入口注入 ui.Context.Post；nil 时同步执行）。
 	PostToMain func(fn func())
 

@@ -6,6 +6,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
 
 	"agentfusion/native/internal/client"
 	"agentfusion/native/internal/views"
@@ -102,7 +105,135 @@ func (c *Controller) actionOpenArtifacts() {
 			c.model.Artifacts.Loading.Set(false)
 			c.model.Artifacts.SetGroups(groups)
 		})
+		c.loadAllArtifacts(api, base, gen, groups)
 	}()
+}
+
+// artifactsAllPerProject 是首页全量回填时每个项目读取的上限（一页）；artifactsAllProjects
+// 是最多回填的项目数，超出的项目在首页仍显示最近几份。
+const (
+	artifactsAllPerProject = 120
+	artifactsAllProjects   = 12
+	artifactsAllWorkers    = 3
+)
+
+// loadAllArtifacts 在首页分组到达后，按项目各读一页成果（现有 GET /api/artifacts/project/:id，
+// 零模型调用），合并成全量列表回填 Artifacts.All：首页的「类型」分组与搜索因此覆盖全部成果。
+// 任何一个项目失败都只是少了那个项目的全量（首页照常用它的最近几份）；用户离开首页或首页
+// 重新加载（代次变化）时丢弃结果。
+func (c *Controller) loadAllArtifacts(api API, base context.Context, gen uint64, groups []views.ArtifactGroup) {
+	var pids []string
+	for _, g := range groups {
+		if g.ProjectID != "" && g.Total > len(g.Latest) {
+			pids = append(pids, g.ProjectID)
+		}
+		if len(pids) == artifactsAllProjects {
+			break
+		}
+	}
+	if len(pids) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(base, 2*c.opts.RequestTimeout)
+	defer cancel()
+	results := make([][]views.ArtifactItem, len(pids))
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < artifactsAllWorkers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				page, err := api.ProjectArtifacts(ctx, pids[i], 0, artifactsAllPerProject, "")
+				if err != nil || page == nil {
+					continue
+				}
+				proj := mapArtifactProject(pids[i], page, nil)
+				for j := range proj.Items {
+					if proj.Items[j].ProjectID == "" {
+						proj.Items[j].ProjectID = pids[i]
+					}
+					if proj.Items[j].ProjectName == "" {
+						proj.Items[j].ProjectName = proj.ProjectName
+					}
+				}
+				results[i] = proj.Items
+			}
+		}()
+	}
+	for i := range pids {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	var all []views.ArtifactItem
+	for _, items := range results {
+		all = append(all, items...)
+	}
+	c.mu.Lock()
+	stale := c.artifactsGen.Stale(gen)
+	c.mu.Unlock()
+	if stale || len(all) == 0 {
+		return
+	}
+	c.postToMain(func() {
+		if c.model.Page.Peek() == views.PageArtifacts {
+			c.model.Artifacts.SetAll(all)
+		}
+	})
+}
+
+// artifactThumbMaxSide 是缩略图解码后的最长边（DIP×2，够 4:3 卡片在 200% 缩放下清晰）。
+const artifactThumbMaxSide = 480
+
+// loadArtifactThumb 读取一份图片类成果（GET /api/artifacts/:id/raw）并缩放解码为位图；
+// 读不到、不是可解码的图片或过大时返回 nil（卡片保持文件类型图标）。在后台 goroutine 调用。
+func (c *Controller) loadArtifactThumb(id string) *ui.Bitmap {
+	c.mu.Lock()
+	api, offline := c.api, c.conn.Offline()
+	c.mu.Unlock()
+	if api == nil || offline {
+		return nil
+	}
+	ctx, cancel := c.reqCtx()
+	defer cancel()
+	data, err := api.ArtifactRaw(ctx, id, 0)
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	bmp, err := ui.DecodeBitmapScaled(data, artifactThumbMaxSide)
+	if err != nil {
+		return nil
+	}
+	return bmp
+}
+
+// artifactExcerptMax 是卡片首屏预览读取的原文上限（字节）。
+const artifactExcerptMax = 4096
+
+// loadArtifactExcerpt 读取一份文本类成果的可用版本预览（GET /api/artifacts/:id/preview），
+// 只取开头一段原文给卡片画首屏；二进制或失败时返回空串。在后台 goroutine 调用。
+func (c *Controller) loadArtifactExcerpt(id string) string {
+	c.mu.Lock()
+	api, offline := c.api, c.conn.Offline()
+	c.mu.Unlock()
+	if api == nil || offline {
+		return ""
+	}
+	ctx, cancel := c.reqCtx()
+	defer cancel()
+	p, err := api.ArtifactPreview(ctx, id, 0)
+	if err != nil || p == nil || p.Binary {
+		return ""
+	}
+	text := p.Content
+	if len(text) > artifactExcerptMax {
+		text = text[:artifactExcerptMax]
+		for len(text) > 0 && !utf8.ValidString(text) {
+			text = text[:len(text)-1]
+		}
+	}
+	return text
 }
 
 // actionOpenArtifactsProject 拉取 GET /api/artifacts/project/:id 首屏分页。
@@ -546,16 +677,35 @@ func mapArtifactItem(a client.Artifact) views.ArtifactItem {
 	if title == "" {
 		title = strings.TrimSpace(a.Path)
 	}
-	return views.ArtifactItem{
-		ID:           a.ArtifactID,
-		Title:        title,
-		Type:         a.Type,
-		Version:      ver,
-		Fallback:     a.Fallback,
-		SessionID:    a.SessionID,
-		SessionTitle: a.SessionTitle,
-		DeliveredAt:  formatShortTimestamp(firstNonEmptyStr(a.LastDeliveredAt, a.UpdatedAt, a.CreatedAt)),
+	delivered := firstNonEmptyStr(a.LastDeliveredAt, a.UpdatedAt, a.CreatedAt)
+	pid := ""
+	if a.ProjectID != nil {
+		pid = *a.ProjectID
 	}
+	return views.ArtifactItem{
+		ID:            a.ArtifactID,
+		Title:         title,
+		Type:          a.Type,
+		Version:       ver,
+		Fallback:      a.Fallback,
+		SessionID:     a.SessionID,
+		SessionTitle:  a.SessionTitle,
+		DeliveredAt:   formatShortTimestamp(delivered),
+		DeliveredUnix: parseUnixTimestamp(delivered),
+		ProjectID:     pid,
+		ProjectName:   a.ProjectName,
+	}
+}
+
+// parseUnixTimestamp 把 RFC 3339 时间戳转成秒（产物页「最近」排序用）；解析不了返回 0。
+func parseUnixTimestamp(raw string) int64 {
+	s := strings.TrimSpace(raw)
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.Unix()
+		}
+	}
+	return 0
 }
 
 func mapArtifactVersions(vers []client.ArtifactVersion) []views.ArtifactVersionItem {

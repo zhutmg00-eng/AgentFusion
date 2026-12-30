@@ -67,8 +67,10 @@ func TestArtifactsHomeEmpty(t *testing.T) {
 	}
 }
 
-// TestArtifactsHomeGroups：按项目分组，每组项目名 + 灰字总数 + 最近三份紧凑横行；
-// 行点击打开预览，「查看全部」进入项目页；回落行显示「（上一版）」。
+// TestArtifactsHomeGroups：按项目分组，每组项目名 + 灰字总数 + 图库卡片；卡片点击打开预览，
+// 「查看全部」进入项目页；回落成果显示「（上一版）」。
+// ui-polish-2 改写：首页从紧凑横行改为图库卡片，元信息按「类别 · 时间 · 版本」排列（项目已在
+// 分组标题里，省掉），来源会话移到卡片提示里，计数改为「N 份」，所以断言的文案随之更新。
 func TestArtifactsHomeGroups(t *testing.T) {
 	m := NewArtifactsModel()
 	m.SetGroups([]ArtifactGroup{
@@ -97,10 +99,9 @@ func TestArtifactsHomeGroups(t *testing.T) {
 	tt.Advance(50 * time.Millisecond)
 
 	for _, want := range []string{
-		"产品研发", "文档站点", "份成果",
+		"产品研发", "文档站点", "5 份", "1 份", "共 6 份 · 2 个项目",
 		"通知设计说明.md", "指标.xlsx", "发布截图.png", "站点报告.md",
-		"v3 · 文本 · 昨天", "v1 · 表格 · 3 天前", "v2（上一版）",
-		"整理通知", "站点整理",
+		"文档 · 昨天 · v3", "表格 · 3 天前 · v1", "文档 · 上周 · v2（上一版）",
 	} {
 		if !tt.HasText(want) {
 			t.Errorf("首页缺 %q: %q", want, tt.Texts())

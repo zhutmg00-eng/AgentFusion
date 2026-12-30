@@ -29,6 +29,15 @@ var (
 	styleMonoSmall     = s.Of(s.Font(FontMono), s.FontSize(FontSizeMonoSmall), s.LineHeight(1.3), s.TextColor(Text3Color), s.NoWrap(true))
 )
 
+// 字阶属性包：给 ui.Text 直接叠加（文字是信号或需要再叠属性时用），取值与同名函数一致。
+var (
+	TitleText      = styleTitle      // 28/36 半粗：页面大标题
+	SubtitleText   = styleSubtitle   // 20/28 半粗：子页面标题、设置分区标题
+	BodyLargeText  = styleBodyLarge  // 18/24 半粗：卡片标题
+	BodyStrongText = styleBodyStrong // 14/20 半粗：名字、强调正文
+	BodyPlainText  = styleBody       // 14/20 常规：正文、列表
+)
+
 // Caption 是 12/16 次要文字。
 func Caption[V ui.StringValue](text V) ui.Element { return ui.Text(text).Style(styleCaption) }
 

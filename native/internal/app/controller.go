@@ -1488,6 +1488,8 @@ func (c *Controller) buildActions() views.Actions {
 		OnOpenArtifact:          c.actionOpenArtifact,
 		OnSelectArtifactVersion: c.actionSelectArtifactVersion,
 		OnRemoveArtifact:        c.actionRemoveArtifact,
+		LoadArtifactThumb:       c.loadArtifactThumb,
+		LoadArtifactExcerpt:     c.loadArtifactExcerpt,
 		PostToMain:              c.postToMain,
 		OnRecapJump:             c.actionRecapJump,
 		OnRecapJumpArtifact:     c.actionRecapJumpArtifact,

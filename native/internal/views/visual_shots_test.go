@@ -106,10 +106,12 @@ func TestShotsConversation(t *testing.T) {
 		}
 		m.Artifacts.SetGroups(groups)
 		writeShot(t, tt, "artifact-rows"+suffix)
+		// ui-polish-2：缺图时卡片照样排在同一行网格里（预览区回退为文件类型图标），
+		// 不再退化成纵向紧凑行。
 		first, ok := tt.Find("新对话.png")
 		second, ok2 := tt.Find("通知策略验证.png")
-		if !ok || !ok2 || second.Y <= first.Y || second.Y-first.Y > 88 {
-			t.Errorf("缺图时应为紧凑行 %v %v", first, second)
+		if !ok || !ok2 || second.Y != first.Y || second.X <= first.X+first.W-1 {
+			t.Errorf("缺图时应仍是同排网格卡片 %v %v", first, second)
 		}
 		tt.Close()
 		tt = openShell(t, missionModel(3), dark, 1040, 700)
