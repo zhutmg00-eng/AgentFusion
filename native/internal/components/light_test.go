@@ -279,14 +279,18 @@ func absInt(v int) int {
 func TestInputFocusGlowAndRing(t *testing.T) {
 	focusBox := func() {
 		var ta *ui.TextAreaElement
-		box := ui.Column().Style(
-			InputSurface, s.Padding(SpaceM), s.Width(300), s.Shrink(0),
+		wrap := ui.Column().Style(
+			RingSurface, s.Width(300), s.Shrink(0),
 		).Children(func() {
-			ta = ui.TextArea(ui.NewSignal("")).Lines(1, 3)
-			ta.Label("补充要求")
-			ta.Style(s.Width(s.Fill))
+			ui.Column().Style(
+				InputSurface, s.Padding(SpaceM), s.Width(s.Fill),
+			).Children(func() {
+				ta = ui.TextArea(ui.NewSignal("")).Lines(1, 3)
+				ta.Label("补充要求")
+				ta.Style(s.Width(s.Fill))
+			})
 		})
-		box.Style(InputFocusRing(ta))
+		wrap.Style(InputFocusRing(ta))
 	}
 	tt := openKit(t, func() {
 		ui.ZStack().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(MicaColor)).Children(focusBox)
@@ -377,8 +381,11 @@ func TestInputFocusGlowAndRing(t *testing.T) {
 		t.Errorf("点击聚焦不应画键盘实线环：%v", r)
 	}
 
-	// 降级第 2 档：远光关闭，近光与实线环保留。
+	// 降级第 2 档：远光关闭，近光与实线环保留。走真实的失焦→键盘聚焦流
+	//（环的外包盒绑定虽支持原地模态翻转，真实焦点流更贴近用户操作）。
 	LightEffects.SetLevel(EffectsNoFar)
+	tt.SetFocused(false)
+	settle(t, tt, "降级档失焦")
 	if err := tt.Focus("补充要求"); err != nil {
 		t.Fatal(err)
 	}

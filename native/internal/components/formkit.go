@@ -65,18 +65,33 @@ var (
 	FocusHalo = s.Of(s.BorderColor(StrokeStrongColor), inputGlowNear)
 )
 
+// RingSurface 是键盘焦点环外包盒的外观：只带与输入盒同值的 16 DIP 圆角，没有任何
+// 焦点状态样式——环所在的外包盒必须「干净」，见 InputFocusRing。
+var RingSurface = s.Of(s.Radius(RadiusInput))
+
 // InputFocusRing 给输入盒接上键盘焦点的 2 DIP 实线环：仅当 ta 的焦点来自键盘（Tab/读屏）
-// 时在输入盒外缘画环；点击聚焦只有描边加深与柔光。必须在 ta 创建之后加到装它的盒上：
+// 时在输入盒外缘画环；点击聚焦只有描边加深与柔光。它挂在输入盒的「外包盒」上，且必须在
+// 外包盒的 Children 之后以链式调用接线：
 //
 //	var ta *ui.TextAreaElement
-//	box := ui.Column().Style(components.InputSurface, …).Children(func() { ta = ui.TextArea(…) … })
-//	box.Style(components.InputFocusRing(ta))
+//	wrap := ui.Column().Style(components.RingSurface, 布局属性…).Children(func() {
+//		ui.Column().Style(components.InputSurface, …).Children(func() {
+//		ta = ui.TextArea(…)
+//		…
+//		})
+//	})
+//	wrap.Style(components.InputFocusRing(ta))
 //
-// 内部的 Effect 先建立 ta 的焦点信号（首次读到时才创建，引擎在焦点移动时唤醒它的读者），
-// 保证下面的 When 在焦点初次到达时就会被重估。高对比模式下环仍在（可辨认的聚焦边界），柔光才关闭。
+// 两点引擎约束（mygo v1.0.0-beta.18 实测）决定了这个形状，别「简化」它：
+//   - 环不能与柔光同盒：状态（FocusWithin）的阴影在绘制时覆盖应用层的阴影，
+//     同一元素上环会被聚焦柔光整个遮住（高对比关闭柔光时才露出来）。环必须
+//     放在没有焦点状态的外包盒上。
+//   - 接线不能放进 Children 闭包：在那里创建的绑定会被过期的响应式 owner 收
+//     养，永不求值；Children 之后的链式调用才进入正确的响应式作用域。
+// 外包盒带 RingSurface 的圆角使环贴住输入盒的圆角。绑定经 ta.FocusVisible()
+// 的焦点信号驱动：键盘聚焦画环、点击聚焦只有柔光、焦点内的模态翻转（点击聚
+// 焦后 Tab 回同一元素）也会正确切换。降级各档与高对比下环保留（可辨认的聚
+// 焦边界），柔光才随档位关闭。
 func InputFocusRing(ta *ui.TextAreaElement) s.Attr {
-	if ta != nil {
-		ui.Effect(func() { ta.FocusVisible() })
-	}
 	return s.When(func() bool { return ta != nil && ta.FocusVisible() }, keyboardRing)
 }
