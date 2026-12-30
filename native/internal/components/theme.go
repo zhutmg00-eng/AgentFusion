@@ -120,6 +120,12 @@ type palette struct {
 	Wash, NavSelected                                   string // 克制版：极浅分组底、左栏选中底（restraint.go）
 	// 克制版状态小圆点（8 DIP，旁边总有灰字）：与 Alma 蓝同明度的低饱和一组，白/深底上都 ≥ 3:1。
 	DotRunning, DotNeedsMe, DotReview, DotDone, DotFailed string
+	// 光效（docs/product-update/04-light-polish.md §02）：环境光源与聚焦近/远光都自带叠加
+	// 不透明度（hex 的 alpha 通道，按文档区间下限取值）；发送按钮是垂直渐变 + 箭头色；
+	// Gloss 是按钮与产物卡顶缘的 1 DIP 细高光。
+	Ambient, GlowNear, GlowFar       string
+	SendTop, SendBottom, SendIcon    string
+	Gloss                            string
 }
 
 var light = palette{
@@ -137,6 +143,12 @@ var light = palette{
 	Shadow1: "#1C1C280A", Shadow2: "#1C1C280D",
 	Wash: "#F1F1F3", NavSelected: "#E8E8EB",
 	DotRunning: "#4587C8", DotNeedsMe: "#A27F48", DotReview: "#6B7F96", DotDone: "#618F70", DotFailed: "#BC6B6B",
+	// 光效（04-light-polish §02 层次表）：环境光源 #82B8E8 @5%（区间 5–8% 下限）、
+	// 聚焦近/远光 10% / 5%（强调色叠加）；发送按钮 #387FBE→#2D6CA8 配白箭头；
+	// 顶部细高光 35% 白（#FFFFFFB8 更亮一档会压过渐变，先取下限）。
+	Ambient: "#82B8E80D", GlowNear: "#3478B81A", GlowFar: "#3478B80D",
+	SendTop: "#387FBE", SendBottom: "#2D6CA8", SendIcon: "#FFFFFF",
+	Gloss: "#FFFFFF59",
 }
 
 var dark = palette{
@@ -154,6 +166,12 @@ var dark = palette{
 	Shadow1: "#00000033", Shadow2: "#00000052",
 	Wash: "#2C2C30", NavSelected: "#323237",
 	DotRunning: "#6AAEEA", DotNeedsMe: "#C9A774", DotReview: "#9DB0C6", DotDone: "#8DB89A", DotFailed: "#D68E8E",
+	// 深色（04-light-polish §02）：压低大面积背景亮度、提亮局部边缘。环境光源 #568FCA @6%
+	// （区间 6–10% 下限）、聚焦近/远光 13% / 7%；发送按钮 #84BFF1→#5CA3E3 配 #0E1A26 深箭头
+	// （在渐变最弱端 #5CA3E3 上 ≥ 3:1，见 theme_test）；高光 25% 白。
+	Ambient: "#568FCA0F", GlowNear: "#6AAEEA21", GlowFar: "#6AAEEA12",
+	SendTop: "#84BFF1", SendBottom: "#5CA3E3", SendIcon: "#0E1A26",
+	Gloss: "#FFFFFF40",
 }
 
 // theme 把一套明色或暗色的色值装成 ui.Theme，供 ui.Context.SetThemes 整包覆盖。
@@ -337,6 +355,43 @@ var (
 	NeutralSoftColor = pair(func(p palette) string { return p.NeutralSoft })
 	shadowNearColor  = pair(func(p palette) string { return p.Shadow1 })
 	shadowFarColor   = pair(func(p palette) string { return p.Shadow2 })
+)
+
+// ---------- 光效与界面质感（docs/product-update/04-light-polish.md） ----------
+//
+// 层次表沿用 §1 的冷中性灰阶与 Alma 蓝主色，这里只补「光」：空白新对话页的环境光源、
+// 当前输入框的聚焦近/远柔光、发送按钮的垂直渐变与箭头、按钮和产物卡顶缘的 1 DIP 细高光。
+// 光源方向统一从上方略偏左照入（见 restraint.go 的 LightBiasX），边缘高光都落在顶缘。
+// 所有叠加透明度都按文档区间的下限取值，真机截图后再调强度。
+
+var (
+	// AmbientLightColor 是空白新对话页的环境光源（仅此一处）：浅 #82B8E8 @5%、深 #568FCA @6%。
+	AmbientLightColor = pair(func(p palette) string { return p.Ambient })
+	// FocusGlowNearColor / FocusGlowFarColor 是当前输入框聚焦时叠加的近/远柔光色
+	// （强调色 @浅 10%/5%、深 13%/7%）；几何（模糊与外扩）见 formkit.go。
+	FocusGlowNearColor = pair(func(p palette) string { return p.GlowNear })
+	FocusGlowFarColor  = pair(func(p palette) string { return p.GlowFar })
+	// SendButtonTopColor / SendButtonBottomColor 是发送按钮渐变的两端（顶部略亮）。
+	SendButtonTopColor    = pair(func(p palette) string { return p.SendTop })
+	SendButtonBottomColor = pair(func(p palette) string { return p.SendBottom })
+	// SendIconColor 是发送按钮上的箭头：浅色白、深色 #0E1A26（都只在深色档换）。
+	SendIconColor = pair(func(p palette) string { return p.SendIcon })
+	// GlossColor 是 1 DIP 顶部细高光（发送按钮、产物卡共用同一方向）。
+	GlossColor = pair(func(p palette) string { return p.Gloss })
+)
+
+// 发送按钮的渐变：自上而下从 SendButtonTopColor 过渡到 SendButtonBottomColor。
+// 渐变是包级单例（MyGo 按值比较样式，见 ui.Gradient 文档）。
+var (
+	SendGradient = ui.LinearGradient{
+		From: SendButtonTopColor, To: SendButtonBottomColor, Angle: 180,
+	}
+	// SendGradientHover 是悬停档：两端各向白靠 7%，读作「可以按下」而不是换色。
+	SendGradientHover = ui.LinearGradient{
+		From: SendButtonTopColor.Mix(s.Hex("#FFFFFF"), 0.07),
+		To:   SendButtonBottomColor.Mix(s.Hex("#FFFFFF"), 0.07),
+		Angle: 180,
+	}
 )
 
 // ---------- 阴影（分层，代替生硬描边） ----------
