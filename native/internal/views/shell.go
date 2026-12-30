@@ -84,13 +84,29 @@ func (p panelLayout) toolbar(m *Model) {
 		}
 		return "正在加载任务…"
 	}
+	// 面包屑「项目 / 任务标题」：项目灰字、标题正文色；状态是小圆点 + 灰字（不再是彩色胶囊）。
+	project := func() string {
+		if m.Selected.Get() == "" {
+			return ""
+		}
+		if d := m.Detail.Get(); d != nil {
+			return d.ProjectName
+		}
+		return ""
+	}
 	ui.Row().Style(components.HRow, s.PaddingX(components.Space2XL), s.Grow(1), s.MinWidth(0)).Children(func() {
-		components.BodyStrong(title).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+		ui.Show(func() bool { return project() != "" }, func() {
+			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.Shrink(0)).Children(func() {
+				ui.Text(project).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.MetaColor), s.NoWrap(true))
+				ui.Text("/").Style(s.FontSize(components.FontSizeBody), s.TextColor(components.MetaColor))
+			})
+		})
+		components.BodyText(title).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.FontWeight(s.Medium))
 		ui.Show(func() bool { return m.Detail.Get() != nil }, func() {
-			components.DynamicStatusBadge(
+			components.DynamicQuietStatus(
 				func() string { return m.Detail.Get().StatusLabel() },
 				func() components.Tone { return m.Detail.Get().StatusTone() },
-			)
+			).Style(s.MarginLeft(components.SpaceXS))
 		})
 	})
 	ui.Show(func() bool { return m.Selected.Get() != "" }, func() {

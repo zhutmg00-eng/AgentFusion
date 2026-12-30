@@ -84,11 +84,17 @@ type Actions struct {
 var mdOptions = markdown.Options{
 	PreserveLineBreaks: true,
 	Theme: &markdown.Theme{
-		Font:     components.FontUI,
-		FontSize: components.FontSizeReading,
-		Text:     components.TextColor,
-		Strong:   components.TextColor,
-		CodeFont: components.FontMono,
+		Font:           components.FontUI,
+		FontSize:       components.FontSizeReading,
+		LineHeight:     components.LineHeightReading,
+		Text:           components.TextColor,
+		Muted:          components.MetaColor,
+		Strong:         components.TextColor,
+		Link:           components.TextColor,
+		LinkUnderline:  true,
+		CodeFont:       components.FontMono,
+		Code:           components.CodeTextColor,
+		CodeBackground: components.InlineCodeBgColor,
 	},
 	// 按字揭示：中文按字推进，淡入 150 ms；减少动效时 MyGo 自动关掉淡入。
 	Reveal: &markdown.Reveal{
@@ -138,7 +144,7 @@ func workbench(m *Model, a Actions, panels panelLayout) {
 			s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Direction(s.Horizontal), s.Align(s.Stretch),
 			s.Background(components.LayerColor), s.Radius(components.RadiusCard),
 			s.Margin(0, components.SpaceS, components.SpaceS, 0),
-			s.BorderWidth(1), s.BorderColor(components.CardStrokeColor), s.Overflow(s.Clip),
+			s.BorderWidth(1), s.BorderColor(components.DividerColor), s.Overflow(s.Clip),
 		).Children(func() {
 			mainLayer(m, a, panels)
 		})
@@ -207,7 +213,7 @@ func center(m *Model, a Actions, compact *ui.Signal[bool]) {
 
 	ui.Column().Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0),
-		s.Padding(components.PadPanelY, components.Space2XL), s.Gap(components.SpaceM),
+		s.Padding(components.SpaceM, components.Space2XL, components.SpaceL, components.Space2XL), s.Gap(components.SpaceM),
 		s.Align(s.Stretch),
 	).Children(func() {
 		connectionBanners(m, a)
@@ -233,7 +239,9 @@ func sessionFeedbackBanners(m *Model) {
 	})
 }
 
-// sessionHeader 把元信息与任务操作排在同一行，标题和状态由工具栏展示。
+// sessionHeader 把元信息与任务操作排在同一行，标题、项目与状态由工具栏面包屑展示。
+// ui-restraint：「停止 / 重命名 / 删除」是单色图标按钮（可访问名与提示不变），只有待验收时的
+// 「验收」是实底主按钮；元信息只留「方式」，项目在面包屑、模型在输入盒下的状态栏。
 func sessionHeader(m *Model, a Actions) {
 	detail := func() *SessionDetail { return m.Detail.Get() }
 	running := func() bool { return detail().Running() }
@@ -243,36 +251,36 @@ func sessionHeader(m *Model, a Actions) {
 	}
 	hasDetail := func() bool { return detail() != nil }
 
-	ui.Column().Style(s.Gap(components.SpaceXS+2), s.MinWidth(0), s.Shrink(0)).Children(func() {
-		ui.Row().Style(components.HRow).Children(func() {
+	ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0), s.Shrink(0)).Children(func() {
+		ui.Row().Style(components.HRow, s.Gap(components.SpaceXS)).Children(func() {
 			taskMetadata(m)
 			ui.Spacer()
-			ui.Show(running, func() {
-				components.ButtonOf(components.ButtonStandard, "停止", components.IconStop, func() {
-					if a.OnStop != nil {
-						a.OnStop()
-					}
-				}).Style(components.MotionAppear)
-			})
 			ui.Show(ready, func() {
 				components.ButtonOf(components.ButtonAccent, "验收", components.IconCheck, func() {
 					if a.OnAccept != nil {
 						a.OnAccept()
 					}
-				}).Style(components.MotionAppear)
+				}).Style(components.MotionAppear, s.MarginRight(components.SpaceXS))
+			})
+			ui.Show(running, func() {
+				components.IconButton("停止", components.IconStop, func() {
+					if a.OnStop != nil {
+						a.OnStop()
+					}
+				}).Tooltip("停止").Style(components.MotionAppear)
 			})
 			ui.Show(hasDetail, func() {
-				components.SubtleButton("重命名", func() {
+				components.IconButton("重命名", components.IconRename, func() {
 					if d := m.Detail.Peek(); d != nil {
 						m.RenameDraft.Set(d.Title)
 						m.RenameDialogOpen.Set(true)
 					}
-				})
-				components.SubtleButton("删除", func() {
+				}).Tooltip("重命名")
+				components.IconButton("删除", components.IconTrash, func() {
 					if m.Detail.Peek() != nil {
 						m.DeleteConfirmOpen.Set(true)
 					}
-				})
+				}).Tooltip("删除")
 			})
 		})
 		taskStepper(m) // 六阶段步进条（timeline.go）
@@ -282,8 +290,6 @@ func sessionHeader(m *Model, a Actions) {
 func taskMetadata(m *Model) {
 	ui.Row().Style(components.HRow, s.Gap(components.SpaceL), s.MinWidth(0), s.Shrink(1)).Children(func() {
 		metaField("方式", func() string { return field(m.Detail.Get(), func(d *SessionDetail) string { return d.Mode }) })
-		metaField("项目", func() string { return field(m.Detail.Get(), func(d *SessionDetail) string { return d.ProjectName }) })
-		metaField("模型", func() string { return field(m.Detail.Get(), func(d *SessionDetail) string { return d.Model }) })
 	})
 }
 
@@ -295,11 +301,11 @@ func field(d *SessionDetail, pick func(*SessionDetail) string) string {
 	return pick(d)
 }
 
-// metaField 是「标签 + 值」的一小段元信息，值绑定信号并按需截断。
+// metaField 是「标签 + 值」的一小段元信息（同一档灰，值不加深），值绑定信号并按需截断。
 func metaField(label string, value func() string) {
 	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.MinWidth(0)).Children(func() {
-		ui.Text(label).Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text3Color))
-		ui.Text(value).Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.SingleLine(true))
+		ui.Text(label).Style(components.MetaText)
+		ui.Text(value).Style(components.MetaText, s.SingleLine(true))
 	})
 }
 
