@@ -101,15 +101,26 @@ func demoModel(state TaskState) *Model {
 	return m
 }
 
-// openTester 用 Paper 双主题挂起工作台视图。主题由入口（W2）装到窗口上，
-// 这里在视图第一次运行时装一次，与实际接线一致。
+// openTester 用 Fluent 双主题挂起「外壳 + 工作台」，与入口接线一致（app.root 用 Shell 包住各阶段）。
+// 主题在视图第一次运行时装一次。
 func openTester(t *testing.T, m *Model, a Actions, w, h float32) *ui.Tester {
 	t.Helper()
 	tt := ui.NewTester(func() {
-		components.ApplyPaper(ui.Current())
+		components.ApplyFluent(ui.Current(), false)
 		Workbench(m, a)()
 	}, w, h)
 	return tt
+}
+
+// clickTask 在左栏选中一个任务：宽屏直接点任务行；图标栏下先点分组图标打开弹出层再点任务。
+func clickTask(tt *ui.Tester, w float32, group, title string) error {
+	if w < components.NavCompactThreshold {
+		if err := tt.Click(group); err != nil {
+			return err
+		}
+		tt.Advance(50 * time.Millisecond)
+	}
+	return tt.Click(title)
 }
 
 // TestWorkbenchLayouts 在 1320×860 与 1040×700 两个尺寸下走同一批操作。
@@ -128,7 +139,7 @@ func TestWorkbenchLayouts(t *testing.T) {
 			defer tt.Close()
 
 			// 关键文本与可访问名称。
-			if !tt.HasText("AgentFusion") || !tt.HasText(titleFirst) {
+			if tt.HasText("AgentFusion") || !tt.HasText(titleFirst) {
 				t.Fatalf("缺少关键文本: %q", tt.Texts())
 			}
 			for _, name := range []string{"新任务", "停止", "发送", "切换主题", "设置"} {
@@ -184,7 +195,9 @@ func TestWorkbenchLayouts(t *testing.T) {
 			if tt.HasText(toolDetail) {
 				t.Error("工具详情默认不应展开")
 			}
-			if err := tt.Click("运行 python check_release.py"); err != nil {
+			// PR6：时间轴多了阶段头与车道，首屏放不下全部行（列表跟随最新、停在底部），
+			// 不在视野里时先像用户一样上滚把工具行滚进视野再点（clickInTimeline）。
+			if err := clickInTimeline(tt, "运行 python check_release.py"); err != nil {
 				t.Fatalf("展开工具行: %v", err)
 			}
 			tt.Advance(300 * time.Millisecond)
@@ -203,7 +216,10 @@ func TestWorkbenchLayouts(t *testing.T) {
 			if tt.HasText(secondBody) {
 				t.Error("切换前不该有第二个会话的消息")
 			}
-			if err := tt.Click(titleSecond); err != nil {
+			// 窄于 NavCompactThreshold（1180）时左栏是 56 DIP 图标栏，任务标题不在栏里：
+			// 先点任务所在分组的图标（可访问名「分组（N 项）」）弹出该组任务，再点任务。
+			// 宽屏仍直接点左栏的任务行。断言（上抛、内容切换）不变。
+			if err := clickTask(tt, size.w, "已完成（1 项）", titleSecond); err != nil {
 				t.Fatalf("切换会话: %v", err)
 			}
 			if !slices.Equal(rec.selected, []string{"s2"}) {
@@ -214,7 +230,7 @@ func TestWorkbenchLayouts(t *testing.T) {
 			}
 
 			// 切回来，确认折叠状态与草稿都还在。
-			if err := tt.Click(titleFirst); err != nil {
+			if err := clickTask(tt, size.w, "需要我处理（1 项）", titleFirst); err != nil {
 				t.Fatalf("切回会话: %v", err)
 			}
 			if tt.HasText(toolDetail) {
@@ -298,6 +314,25 @@ func TestWorkbenchLayouts(t *testing.T) {
 			t.Logf("%s: stats %+v", size.name, tt.Stats())
 		})
 	}
+}
+
+// clickInTimeline 点击时间轴里的一行；不在视野里时在时间轴上逐步上滚再试（用户查历史的路径）。
+func clickInTimeline(tt *ui.Tester, label string) error {
+	err := tt.Click(label)
+	for i := 0; err != nil && i < 40; i++ {
+		r, ok := tt.Find("消息时间线")
+		if !ok {
+			return err
+		}
+		dy := float32(-60) // 默认上滚（列表跟随最新、停在底部）
+		if at, ok := tt.Find(label); ok && at.Y+at.H/2 > r.Y+r.H/2 {
+			dy = 60 // 目标在下半部被浮钮等挡住时下滚
+		}
+		tt.Scroll(r.Center(), 0, dy)
+		tt.Advance(50 * time.Millisecond)
+		err = tt.Click(label)
+	}
+	return err
 }
 
 // TestWorkbenchEmptyAndOffline 覆盖空态、模型未配置与断线态。

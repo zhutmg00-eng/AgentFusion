@@ -20,17 +20,16 @@ import (
 
 // SessionSummary is the session list row.
 type SessionSummary struct {
-	SessionID    string          `json:"session_id"`
-	ID           string          `json:"id"`
-	Title        string          `json:"title"`
-	State        string          `json:"state"`
-	ActiveTurnID string          `json:"active"`
-	Busy         bool            `json:"busy"`
-	ProjectID    *string         `json:"project_id"`
-	UpdatedAt    string          `json:"updated_at"`
-	LastPreview  string          `json:"last_preview"`
-	MessageCount int             `json:"message_count"`
-	Raw          json.RawMessage `json:"-"`
+	SessionID    string   `json:"session_id"`
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	State        string   `json:"state"`
+	ActiveTurnID string   `json:"active"`
+	Busy         bool     `json:"busy"`
+	ProjectID    *string  `json:"project_id"`
+	UpdatedAt    string   `json:"updated_at"`
+	LastPreview  string   `json:"last_preview"`
+	MessageCount int      `json:"message_count"`
 }
 
 // TimelineItem is one block of a message or of a live turn.
@@ -98,8 +97,12 @@ type Snapshot struct {
 	// ActiveTurns maps session id -> running turn id.
 	ActiveTurns map[string]string
 	// EndedTurns holds "session\x00turn" keys of finished turns; late ephemeral
-	// deltas for those turns are dropped.
+	// deltas for those turns are dropped. Only the most recent
+	// maxEndedTurnsPerSession finished turns per session are kept.
 	EndedTurns map[string]bool
+	// endedOrder tracks the per-session end order of EndedTurns so the oldest
+	// entries can be evicted once a session passes the window.
+	endedOrder map[string][]string
 	// Mark counts applied persistent events for the current session. A snapshot
 	// fetch that started before a newer event is discarded (see LoadToken).
 	Mark uint64
@@ -220,8 +223,12 @@ func (s Snapshot) ApplyCurrentSnapshot(sess SessionSnapshot, tok LoadToken, g *G
 	next.Sessions = upsertSession(next.Sessions, sess.Summary)
 	next.CurrentSessionID = sess.SessionID
 	next.Messages = cloneMessages(sess.Messages)
-	// A fresh snapshot supersedes any live placeholder for this session.
-	next.Live = filterLive(next.Live, func(k StreamKey) bool { return k.SessionID != sess.SessionID })
+	// A busy snapshot only contains persisted messages. A refresh (including
+	// one triggered by another session) cannot recover the in-flight text.
+	next.Live = filterLive(next.Live, func(k StreamKey) bool {
+		return k.SessionID != sess.SessionID || (sess.Summary.Busy &&
+			(sess.Summary.ActiveTurnID == "" || k.TurnID == sess.Summary.ActiveTurnID))
+	})
 	return next, true
 }
 
@@ -254,20 +261,20 @@ func (s Snapshot) Apply(ev Event, d *Dedupe) Snapshot {
 		// harness.* and any unknown topic: not part of the minimal snapshot.
 		return s
 	}
+	next := s
 	if ev.ID != "" && sessionID == s.CurrentSessionID {
-		next := s.clone()
-		next.Mark = s.Mark + 1
-		next = applySessionEvent(next, sessionID, kind, ev.Payload)
+		next.Mark++
+	}
+	if kind == "turn_event" {
+		next.Live, _ = s.MergeLive(sessionID, ev.Payload)
 		return next
 	}
-	next := s.clone()
-	return applySessionEvent(next, sessionID, kind, ev.Payload)
+	return applySessionEvent(next.clone(), sessionID, kind, ev.Payload)
 }
 
+// applySessionEvent owns the clone made by Apply.
 func applySessionEvent(s Snapshot, sessionID, kind string, payload json.RawMessage) Snapshot {
 	switch kind {
-	case "turn_event":
-		return applyTurnEvent(s, sessionID, payload)
 	case "message":
 		var body struct {
 			Message struct {
@@ -295,9 +302,10 @@ func applySessionEvent(s Snapshot, sessionID, kind string, payload json.RawMessa
 		if json.Unmarshal(payload, &body) != nil || body.TurnID == "" {
 			return s
 		}
-		next := s.cloneWithTurns()
+		next := s.withTurnMaps()
 		next.ActiveTurns[sessionID] = body.TurnID
 		delete(next.EndedTurns, turnKey(sessionID, body.TurnID))
+		next.endedOrder[sessionID] = dropEndedTurn(next.endedOrder[sessionID], body.TurnID)
 		return next
 	case "turn_completed":
 		var body struct {
@@ -307,18 +315,18 @@ func applySessionEvent(s Snapshot, sessionID, kind string, payload json.RawMessa
 		if json.Unmarshal(payload, &body) != nil {
 			return s
 		}
-		next := s.cloneWithTurns()
+		next := s.withTurnMaps()
 		if body.TurnID != "" {
-			next.EndedTurns[turnKey(sessionID, body.TurnID)] = true
 			if next.ActiveTurns[sessionID] == body.TurnID {
 				delete(next.ActiveTurns, sessionID)
 			}
 			next.Live = filterLive(next.Live, func(k StreamKey) bool {
 				return !(k.SessionID == sessionID && k.TurnID == body.TurnID)
 			})
+			next = markTurnEnded(next, sessionID, body.TurnID)
 		}
 		if body.State != "" {
-			next = updateSessionState(next, sessionID, body.State, "")
+			next = updateSessionState(next, sessionID, body.State)
 		}
 		return next
 	case "state_changed":
@@ -330,11 +338,11 @@ func applySessionEvent(s Snapshot, sessionID, kind string, payload json.RawMessa
 		if json.Unmarshal(payload, &body) != nil {
 			return s
 		}
-		next := updateSessionState(s, sessionID, body.State, body.Error)
+		next := updateSessionState(s, sessionID, body.State)
 		if isTerminalState(body.State) {
-			next = next.cloneWithTurns()
+			next = next.withTurnMaps()
 			if body.TurnID != "" {
-				next.EndedTurns[turnKey(sessionID, body.TurnID)] = true
+				next = markTurnEnded(next, sessionID, body.TurnID)
 			}
 			if active := next.ActiveTurns[sessionID]; active != "" && (body.TurnID == "" || body.TurnID == active) {
 				next.Live = filterLive(next.Live, func(k StreamKey) bool {
@@ -352,8 +360,7 @@ func applySessionEvent(s Snapshot, sessionID, kind string, payload json.RawMessa
 		if summary.SessionID == "" {
 			summary.SessionID = summary.ID
 		}
-		summary.Raw = append(json.RawMessage(nil), payload...)
-		next := s.clone()
+		next := s
 		next.Sessions = upsertSession(next.Sessions, summary)
 		// The session list is ordered by recent activity (docs/API.md).
 		sort.SliceStable(next.Sessions, func(i, j int) bool {
@@ -361,7 +368,7 @@ func applySessionEvent(s Snapshot, sessionID, kind string, payload json.RawMessa
 		})
 		return next
 	case "deleted":
-		next := s.clone()
+		next := s
 		kept := make([]SessionSummary, 0, len(next.Sessions))
 		for _, item := range next.Sessions {
 			if item.SessionID != sessionID {
@@ -374,6 +381,13 @@ func applySessionEvent(s Snapshot, sessionID, kind string, payload json.RawMessa
 			next.Messages = nil
 		}
 		next.Live = filterLive(next.Live, func(k StreamKey) bool { return k.SessionID != sessionID })
+		delete(next.ActiveTurns, sessionID)
+		for key := range next.EndedTurns {
+			if strings.HasPrefix(key, sessionID+"\x00") {
+				delete(next.EndedTurns, key)
+			}
+		}
+		delete(next.endedOrder, sessionID)
 		return next
 	case "approval_requested":
 		var body struct {
@@ -385,7 +399,7 @@ func applySessionEvent(s Snapshot, sessionID, kind string, payload json.RawMessa
 		if json.Unmarshal(payload, &body) != nil || body.ID == "" {
 			return s
 		}
-		next := s.clone()
+		next := s
 		next.PendingApprovals = upsertApproval(next.PendingApprovals, Approval{
 			ID: body.ID, Tool: body.Tool, SessionID: sessionID, Status: body.Status, Reason: body.Reason,
 		})
@@ -406,7 +420,7 @@ func applySessionEvent(s Snapshot, sessionID, kind string, payload json.RawMessa
 		if id == "" {
 			return s
 		}
-		next := s.clone()
+		next := s
 		kept := make([]Approval, 0, len(next.PendingApprovals))
 		for _, item := range next.PendingApprovals {
 			if item.ID != id {
@@ -438,33 +452,51 @@ type TurnEventPayload struct {
 	Task        string          `json:"task"`
 }
 
-func applyTurnEvent(s Snapshot, sessionID string, payload json.RawMessage) Snapshot {
+// MergeLive returns only the replacement live slice and the changed index
+// (-1 for no change). Ephemeral frames never change history or the cursor.
+// This avoids copying the entire session history for each incoming token.
+func (s Snapshot) MergeLive(sessionID string, payload json.RawMessage) ([]LiveTurn, int) {
 	var p TurnEventPayload
 	if json.Unmarshal(payload, &p) != nil || p.Type == "" {
-		return s
+		return s.Live, -1
 	}
 	if p.TurnID != "" && s.EndedTurns[turnKey(sessionID, p.TurnID)] {
 		// Late delta for a finished turn: ignore.
-		return s
+		return s.Live, -1
+	}
+	switch p.Type {
+	case "stream":
+		if p.Delta == "" {
+			return s.Live, -1
+		}
+	case "text_segment", "tool_start", "tool_end", "subagent_started", "subagent_finished":
+	default:
+		return s.Live, -1
 	}
 	toolCallID := p.ToolCallID
 	if toolCallID == "" {
 		toolCallID = p.ToolCallID2
 	}
 	key := StreamKey{SessionID: sessionID, TurnID: p.TurnID, RunID: p.RunID}
-	next := s.clone()
-	idx := -1
-	for i := range next.Live {
-		if next.Live[i].Key == key {
+	idx := len(s.Live)
+	for i := range s.Live {
+		if s.Live[i].Key == key {
 			idx = i
 			break
 		}
 	}
-	if idx < 0 {
-		next.Live = append(next.Live, LiveTurn{Key: key})
-		idx = len(next.Live) - 1
+	// Text and thinking only change strings. Copy nested slices only for
+	// structural events on this turn, leaving other timelines shared.
+	next := make([]LiveTurn, max(len(s.Live), idx+1))
+	copy(next, s.Live)
+	live := &next[idx]
+	live.Key = key
+	if p.Type != "stream" {
+		live.Timeline = append([]TimelineItem(nil), live.Timeline...)
+		if p.Type == "text_segment" {
+			live.Sealed = append([]string(nil), live.Sealed...)
+		}
 	}
-	live := next.Live[idx]
 	switch p.Type {
 	case "stream":
 		switch p.Kind {
@@ -491,14 +523,10 @@ func applyTurnEvent(s Snapshot, sessionID string, payload json.RawMessage) Snaps
 	case "tool_end":
 		for i := len(live.Timeline) - 1; i >= 0; i-- {
 			item := &live.Timeline[i]
-			if item.ToolCallID != toolCallID || item.Done {
+			if item.Type != "tool" || item.ToolCallID != toolCallID || item.Done {
 				continue
 			}
-			ok := p.Error == nil
-			if ok {
-				// `error: null` and a missing field both mean success.
-				ok = isEmptyJSON(p.Error)
-			}
+			ok := isEmptyJSON(p.Error)
 			item.OK = &ok
 			item.MS = p.MS
 			item.Done = true
@@ -524,17 +552,14 @@ func applyTurnEvent(s Snapshot, sessionID string, payload json.RawMessage) Snaps
 			item.MS = p.MS
 			break
 		}
-	default:
-		// subagent_activity and unknown types do not change the minimal state.
 	}
-	next.Live[idx] = live
-	return next
+	return next, idx
 }
 
 // appendMessage stores a persisted message and removes the live placeholder it
 // replaces, so the text is never appended twice.
 func (s Snapshot) appendMessage(sessionID string, msg Message) Snapshot {
-	next := s.clone()
+	next := s
 	if sessionID != "" && msg.TurnID != "" {
 		next.Live = filterLive(next.Live, func(k StreamKey) bool {
 			return !(k.SessionID == sessionID && k.TurnID == msg.TurnID)
@@ -545,6 +570,10 @@ func (s Snapshot) appendMessage(sessionID string, msg Message) Snapshot {
 				return !(k.SessionID == sessionID && k.TurnID == active)
 			})
 		}
+	}
+	// Sequence numbers are only unique within one session.
+	if sessionID != s.CurrentSessionID {
+		return next
 	}
 	// Replace an existing message with the same seq instead of duplicating it.
 	for i := range next.Messages {
@@ -579,18 +608,78 @@ func (s Snapshot) clone() Snapshot {
 	next.PendingApprovals = append([]Approval(nil), s.PendingApprovals...)
 	next.ActiveTurns = copyMap(s.ActiveTurns)
 	next.EndedTurns = copyBoolMap(s.EndedTurns)
+	next.endedOrder = copyEndedOrder(s.endedOrder)
 	return next
 }
 
-func (s Snapshot) cloneWithTurns() Snapshot {
-	next := s.clone()
+func (s Snapshot) withTurnMaps() Snapshot {
+	next := s
 	if next.ActiveTurns == nil {
 		next.ActiveTurns = map[string]string{}
 	}
 	if next.EndedTurns == nil {
 		next.EndedTurns = map[string]bool{}
 	}
+	if next.endedOrder == nil {
+		next.endedOrder = map[string][]string{}
+	}
 	return next
+}
+
+// maxEndedTurnsPerSession bounds the finished-turn window per session: once a
+// session ends more turns, the oldest entries are evicted and very late
+// deltas for those turns are accepted again. Reviving a turn id
+// (turn_started) keeps working at any time.
+const maxEndedTurnsPerSession = 64
+
+// markTurnEnded records a finished turn and evicts the entries that fell out
+// of the per-session window. Stale order entries (revived turns) are dropped
+// on the way so the window counts only live keys.
+func markTurnEnded(s Snapshot, sessionID, turnID string) Snapshot {
+	if s.EndedTurns == nil {
+		s.EndedTurns = map[string]bool{}
+	}
+	if s.endedOrder == nil {
+		s.endedOrder = map[string][]string{}
+	}
+	s.EndedTurns[turnKey(sessionID, turnID)] = true
+	order := make([]string, 0, len(s.endedOrder[sessionID])+1)
+	for _, id := range s.endedOrder[sessionID] {
+		if id != turnID && s.EndedTurns[turnKey(sessionID, id)] {
+			order = append(order, id)
+		}
+	}
+	order = append(order, turnID)
+	if overflow := len(order) - maxEndedTurnsPerSession; overflow > 0 {
+		for _, id := range order[:overflow] {
+			delete(s.EndedTurns, turnKey(sessionID, id))
+		}
+		order = order[overflow:]
+	}
+	s.endedOrder[sessionID] = order
+	return s
+}
+
+// dropEndedTurn removes one turn from a session's end order (revival path).
+func dropEndedTurn(order []string, turnID string) []string {
+	out := make([]string, 0, len(order))
+	for _, id := range order {
+		if id != turnID {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func copyEndedOrder(in map[string][]string) map[string][]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(in))
+	for k, v := range in {
+		out[k] = append([]string(nil), v...)
+	}
+	return out
 }
 
 func cloneMessages(in []Message) []Message {
@@ -661,17 +750,17 @@ func upsertSession(list []SessionSummary, summary SessionSummary) []SessionSumma
 	return out
 }
 
-func updateSessionState(s Snapshot, sessionID, state, errText string) Snapshot {
-	next := s.clone()
+// updateSessionState patches one session row's state (and busy flag). The
+// state_changed payload's error text is not part of the summary the shell
+// renders, so it is not persisted here.
+func updateSessionState(s Snapshot, sessionID, state string) Snapshot {
+	next := s
 	for i := range next.Sessions {
 		if next.Sessions[i].SessionID != sessionID {
 			continue
 		}
 		next.Sessions[i].State = state
 		next.Sessions[i].Busy = state == "running" || state == "queued"
-		if errText != "" {
-			next.Sessions[i].Raw = append(json.RawMessage(nil), next.Sessions[i].Raw...)
-		}
 	}
 	return next
 }

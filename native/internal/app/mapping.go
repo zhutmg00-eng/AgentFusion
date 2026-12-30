@@ -146,7 +146,6 @@ func sessionToStateSnapshot(s *client.Session) state.SessionSnapshot {
 		UpdatedAt:    s.UpdatedAt,
 		LastPreview:  s.LastPreview,
 		MessageCount: s.MessageCount,
-		Raw:          append(json.RawMessage(nil), s.Raw...),
 	}
 	if s.ActiveTurnID != nil {
 		summary.ActiveTurnID = *s.ActiveTurnID
@@ -263,23 +262,32 @@ func subagentTarget(e timelineEntry) string {
 	return e.ArgsPreview
 }
 
-// liveBlocks 把一个进行中的回合渲染成消息块，并返回流式正文块的 ID。
-//
-// state 把「已封口的正文段」和「工具/子代理时间线」分开保存，所以这里的顺序是
-// 封口正文 → 时间线 → 思考 → 流式正文；回合结束时，权威消息里的有序时间线会
-// 整体替换它（state.appendMessage 已经把 live 占位删掉）。
+func liveKey(turn state.LiveTurn) string {
+	return "live:" + turn.Key.SessionID + ":" + turn.Key.TurnID + ":" + turn.Key.RunID + ":"
+}
+
+func openBlockID(turn state.LiveTurn) string {
+	return liveKey(turn) + "open" + strconv.Itoa(len(turn.Sealed))
+}
+
+// thinkingBlockID 是 live 回合思考块的确定性 ID（liveBlocks 里的 key+"thinking"）。
+func thinkingBlockID(turn state.LiveTurn) string {
+	return liveKey(turn) + "thinking"
+}
+
+// liveBlocks 按时间线顺序输出已封口的正文和工具，再附上当前思考和流式正文。
 func liveBlocks(turn state.LiveTurn, streaming bool) (blocks []views.Block, streamID string) {
-	key := "live:" + turn.Key.SessionID + ":" + turn.Key.TurnID + ":" + turn.Key.RunID + ":"
-	for i, text := range turn.Sealed {
-		if strings.TrimSpace(text) == "" {
+	key := liveKey(turn)
+	sealed := 0
+	for i, item := range turn.Timeline {
+		if item.Type == "text" {
+			blocks = append(blocks, views.Block{
+				ID: fmt.Sprintf("%sseal%d", key, sealed), Kind: views.KindText,
+				Status: views.StatusDone, Body: item.Text,
+			})
+			sealed++
 			continue
 		}
-		blocks = append(blocks, views.Block{
-			ID: fmt.Sprintf("%sseal%d", key, i), Kind: views.KindText,
-			Status: views.StatusDone, Body: text,
-		})
-	}
-	for i, item := range turn.Timeline {
 		b := views.Block{
 			ID:     fmt.Sprintf("%sitem%d", key, i),
 			Title:  item.Name,
@@ -316,7 +324,7 @@ func liveBlocks(turn state.LiveTurn, streaming bool) (blocks []views.Block, stre
 			Elapsed: 0,
 		})
 	}
-	streamID = key + "open" + strconv.Itoa(len(turn.Sealed))
+	streamID = openBlockID(turn)
 	if streaming {
 		blocks = append(blocks, views.Block{
 			ID: streamID, Kind: views.KindText, Status: views.StatusStreaming,
@@ -382,7 +390,7 @@ func summarizeApprovalInput(raw json.RawMessage) (target, detail string) {
 // fileItems 把会话快照里的文件分成输入资料与交付物。
 func fileItems(files []client.File) (inputs, deliverables []views.FileItem) {
 	for _, f := range files {
-		item := views.FileItem{ID: f.FileID, Name: f.Name, Status: views.FileReady}
+		item := views.FileItem{ID: f.FileID, Name: f.Name, UpdatedAt: f.UpdatedAt, Status: views.FileReady}
 		if item.Name == "" {
 			item.Name = f.Path
 		}
@@ -452,6 +460,10 @@ func timeLabel(iso string, now time.Time) string {
 
 // detailSignature 是快照的廉价指纹：只有它变了才整体替换 views.Model 的快照，
 // 这样流式增量的每一帧不会重建消息时间线。
+//
+// 正文只按长度进入指纹：流式正文走 AppendChunk/Live 渲染、思考块由
+// patchThinking 增量替换，都不经过这里；结构变化（块增删、Kind、状态、
+// 标题、目标、裁决）仍然会改变签名。
 func detailSignature(d *views.SessionDetail) string {
 	if d == nil {
 		return ""
@@ -459,17 +471,17 @@ func detailSignature(d *views.SessionDetail) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s|%s|%s|%s|%s|%d|%s|%t|%+v|", d.ID, d.Title, d.Mode, d.ProjectName, d.Model, d.State, d.UpdatedAt, d.Truncated, d.Usage)
 	for _, f := range d.Inputs {
-		fmt.Fprintf(&sb, "i:%s|%s|%d|%s;", f.ID, f.Name, f.Size, f.Status.Label())
+		fmt.Fprintf(&sb, "i:%s|%s|%d|%s|%s;", f.ID, f.Name, f.Size, f.Status.Label(), f.UpdatedAt)
 	}
 	for _, f := range d.Deliverables {
-		fmt.Fprintf(&sb, "d:%s|%s|%d|%s;", f.ID, f.Name, f.Size, f.Status.Label())
+		fmt.Fprintf(&sb, "d:%s|%s|%d|%s|%s;", f.ID, f.Name, f.Size, f.Status.Label(), f.UpdatedAt)
 	}
 	for _, a := range d.Approvals {
 		fmt.Fprintf(&sb, "a:%s|%s|%s|%s|%s|%s|%s;", a.ID, a.Source, a.Tool, a.Reason, a.Target, a.Detail, a.Expires)
 	}
 	for _, b := range d.Blocks {
-		fmt.Fprintf(&sb, "b:%s|%d|%d|%d|%s|%s|%s|%t|%s|%s;",
-			b.ID, b.Kind, b.Status, b.Elapsed, b.Title, b.Target, b.Body, b.User, b.Model, b.Decision)
+		fmt.Fprintf(&sb, "b:%s|%d|%d|%d|%s|%s|%d|%t|%s|%s;",
+			b.ID, b.Kind, b.Status, b.Elapsed, b.Title, b.Target, len(b.Body), b.User, b.Model, b.Decision)
 	}
 	return sb.String()
 }

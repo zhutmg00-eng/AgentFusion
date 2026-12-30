@@ -779,3 +779,53 @@ func TestTimeLabelAndTaskState(t *testing.T) {
 		t.Fatal("dedupe")
 	}
 }
+
+func refreshQuiet(c *Controller) func() bool {
+	return func() bool {
+		c.refreshMu.Lock()
+		defer c.refreshMu.Unlock()
+		return !c.dirty && !c.refreshing
+	}
+}
+
+// TestRefreshSkipsSessionJustInstalled 回归：loadSession 刚把某会话的权威快照
+// 装进内存、且之后没有任何代次/mark/列表行变化时，紧接着的防抖刷新不得重复
+// 请求该会话；一旦会话又有新持久事件（mark 变化），刷新必须重新拉取。
+func TestRefreshSkipsSessionJustInstalled(t *testing.T) {
+	f := newFake(t)
+	l := &fakeLauncher{}
+	c := newController(t, f, l)
+	c.Start()
+	waitFor(t, "进入工作台", func() bool { return c.Phase() == PhaseWorkbench })
+	<-f.sseStarted
+
+	c.Model().SelectSession("s1")
+	c.Actions().OnSelectSession("s1")
+	waitFor(t, "当前会话快照安装", func() bool { return c.Model().Current() != nil })
+	waitFor(t, "刷新停稳", refreshQuiet(c))
+
+	sessionGets := func() int { return len(f.requestsWith("/api/sessions/s1", http.MethodGet)) }
+	base := sessionGets()
+	if base == 0 {
+		t.Fatal("前置条件：选中会话应已通过 GET /api/sessions/s1 安装")
+	}
+
+	// 无新事件的后台刷新：跳过刚安装的会话，不重复请求。
+	c.markDirty()
+	waitFor(t, "后台刷新完成", refreshQuiet(c))
+	if got := sessionGets(); got != base {
+		t.Fatalf("刷新重复请求了刚安装的会话：%d → %d", base, got)
+	}
+
+	// 会话有新持久事件（mark 前进）后：刷新必须重新拉取该会话。
+	f.frames <- "id: 20\ndata: " + `{"topic":"session.s1.updated","sender":"server","payload":{"session_id":"s1","title":"事件后","state":"running","busy":true,"updated_at":"2026-12-29T10:40:00.000Z"}}` + "\n\n"
+	waitFor(t, "事件后的刷新重新拉取会话", func() bool { return sessionGets() > base })
+	waitFor(t, "事件后状态进入视图", func() bool {
+		for _, s := range c.Model().Sessions.Peek() {
+			if s.ID == "s1" && s.State == views.StateRunning {
+				return true
+			}
+		}
+		return false
+	})
+}

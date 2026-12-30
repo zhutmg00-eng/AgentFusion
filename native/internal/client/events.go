@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -57,11 +58,11 @@ type EventStream struct {
 	idleTimeout time.Duration
 	backoffMin  time.Duration
 	backoffMax  time.Duration
-	reconnect   bool
+	cancel      context.CancelFunc
 
-	mu     sync.Mutex
-	items  chan readItem
-	closer io.Closer
+	mu         sync.Mutex
+	items      chan readItem
+	disconnect context.CancelFunc
 }
 
 // readItem is what the connection reader hands to Next().
@@ -78,6 +79,7 @@ func (c *Client) Events(ctx context.Context, lastEventID string) (*EventStream, 
 	if _, err := c.baseURL(); err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithCancel(ctx)
 	return &EventStream{
 		c:           c,
 		ctx:         ctx,
@@ -86,7 +88,7 @@ func (c *Client) Events(ctx context.Context, lastEventID string) (*EventStream, 
 		idleTimeout: defaultIdleTimeout,
 		backoffMin:  defaultBackoffMin,
 		backoffMax:  defaultBackoffMax,
-		reconnect:   true,
+		cancel:      cancel,
 	}, nil
 }
 
@@ -119,15 +121,10 @@ func (s *EventStream) LastEventID() string {
 
 // Close releases the current connection. The stream cannot be reused.
 func (s *EventStream) Close() error {
-	s.mu.Lock()
-	s.reconnect = false
-	closer := s.closer
-	s.closer = nil
-	s.items = nil
-	s.mu.Unlock()
-	if closer != nil {
-		return closer.Close()
-	}
+	// Cancel even when there is no response body yet (dial, headers, backoff)
+	// or when the reader is blocked sending into a full queue.
+	s.cancel()
+	s.drop()
 	return nil
 }
 
@@ -136,6 +133,9 @@ func (s *EventStream) Close() error {
 func (s *EventStream) Next() (Event, error) {
 	backoff := s.backoffMin
 	for {
+		if err := s.ctx.Err(); err != nil {
+			return Event{}, err
+		}
 		items, err := s.itemsOrConnect()
 		if err != nil {
 			if s.ctx.Err() != nil {
@@ -161,9 +161,6 @@ func (s *EventStream) Next() (Event, error) {
 		if s.ctx.Err() != nil {
 			return Event{}, s.ctx.Err()
 		}
-		if !s.reconnectEnabled() {
-			return Event{}, err
-		}
 		var cerr *Error
 		if errors.As(err, &cerr) && cerr.Kind == KindStream {
 			// A malformed or oversized frame is a protocol violation, not a
@@ -187,14 +184,7 @@ func (s *EventStream) itemsOrConnect() (chan readItem, error) {
 		return ch, nil
 	}
 	s.mu.Unlock()
-	ch, err := s.connect()
-	if err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	s.items = ch
-	s.mu.Unlock()
-	return ch, nil
+	return s.connect()
 }
 
 func growBackoff(d, max time.Duration) time.Duration {
@@ -205,20 +195,9 @@ func growBackoff(d, max time.Duration) time.Duration {
 	return d
 }
 
-func (s *EventStream) reconnectEnabled() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.reconnect
-}
-
 func (s *EventStream) sleep(d time.Duration) error {
-	if d <= 0 || !s.reconnectEnabled() {
-		select {
-		case <-s.ctx.Done():
-			return s.ctx.Err()
-		default:
-			return nil
-		}
+	if d <= 0 {
+		return s.ctx.Err()
 	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -232,8 +211,10 @@ func (s *EventStream) sleep(d time.Duration) error {
 
 // connect opens one SSE request and starts its frame reader.
 func (s *EventStream) connect() (chan readItem, error) {
-	req, err := s.c.NewRequest(s.ctx, "GET", "/api/events", nil)
+	ctx, cancel := context.WithCancel(s.ctx)
+	req, err := s.c.NewRequest(ctx, "GET", "/api/events", nil)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 	req.Header.Set("Accept", "text/event-stream")
@@ -247,45 +228,55 @@ func (s *EventStream) connect() (chan readItem, error) {
 
 	resp, err := s.c.httpClient().Do(req)
 	if err != nil {
+		cancel()
 		return nil, transportError("GET /api/events", req, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		err := errorForResponse("GET /api/events", resp, s.c.Token)
 		_ = resp.Body.Close()
+		cancel()
 		return nil, err
 	}
 	items := make(chan readItem, 32)
 	s.mu.Lock()
-	s.closer = resp.Body
+	if err := s.ctx.Err(); err != nil {
+		s.mu.Unlock()
+		cancel()
+		_ = resp.Body.Close()
+		return nil, err
+	}
+	s.items, s.disconnect = items, cancel
 	s.mu.Unlock()
-	go s.readLoop(resp.Body, items)
+	go s.readLoop(ctx, resp.Body, items)
 	return items, nil
 }
 
 func (s *EventStream) drop() {
 	s.mu.Lock()
-	closer := s.closer
-	s.closer = nil
+	cancel := s.disconnect
+	s.disconnect = nil
 	s.items = nil
 	s.mu.Unlock()
-	if closer != nil {
-		_ = closer.Close()
+	if cancel != nil {
+		cancel()
 	}
 }
 
 // readFrom waits for the next frame, honouring ctx and the idle timeout.
 func (s *EventStream) readFrom(items chan readItem) (Event, error) {
 	idle := s.idleTimeout
-	timer := time.NewTimer(idle)
-	defer timer.Stop()
-	if idle <= 0 {
-		timer.Stop()
-	}
+	var timer *time.Timer
+	var deadline <-chan time.Time
 	for {
+		if idle > 0 && timer == nil && len(items) == 0 {
+			timer = time.NewTimer(idle)
+			defer timer.Stop()
+			deadline = timer.C
+		}
 		select {
 		case <-s.ctx.Done():
 			return Event{}, s.ctx.Err()
-		case <-timer.C:
+		case <-deadline:
 			// No heartbeat: treat the connection as dead and reconnect.
 			return Event{}, errIdleTimeout
 		case item, ok := <-items:
@@ -293,13 +284,7 @@ func (s *EventStream) readFrom(items chan readItem) (Event, error) {
 				return Event{}, io.EOF
 			}
 			if item.keepAlive {
-				if idle > 0 && !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				if idle > 0 {
+				if timer != nil {
 					timer.Reset(idle)
 				}
 				continue
@@ -309,16 +294,6 @@ func (s *EventStream) readFrom(items chan readItem) (Event, error) {
 					return Event{}, io.EOF
 				}
 				return Event{}, item.err
-			}
-			// A dispatched frame is also proof of life.
-			if idle > 0 && !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			if idle > 0 {
-				timer.Reset(idle)
 			}
 			if item.event.Persistent {
 				s.mu.Lock()
@@ -333,7 +308,7 @@ func (s *EventStream) readFrom(items chan readItem) (Event, error) {
 var errIdleTimeout = errors.New("client: SSE 心跳超时")
 
 // readLoop parses SSE frames from body until EOF or an error.
-func (s *EventStream) readLoop(body io.ReadCloser, items chan readItem) {
+func (s *EventStream) readLoop(ctx context.Context, body io.ReadCloser, items chan readItem) {
 	defer close(items)
 	defer func() { _ = body.Close() }()
 
@@ -343,7 +318,7 @@ func (s *EventStream) readLoop(body io.ReadCloser, items chan readItem) {
 		id       string
 		hasID    bool
 		event    string
-		data     [][]byte
+		data     strings.Builder
 		hasData  bool
 		retry    time.Duration
 		hasRetry bool
@@ -353,7 +328,7 @@ func (s *EventStream) readLoop(body io.ReadCloser, items chan readItem) {
 		select {
 		case items <- item:
 			return true
-		case <-s.ctx.Done():
+		case <-ctx.Done():
 			return false
 		}
 	}
@@ -394,7 +369,7 @@ func (s *EventStream) readLoop(body io.ReadCloser, items chan readItem) {
 					ev.Persistent = true
 				}
 				if hasData {
-					ev.Data = string(bytes.Join(data, []byte("\n")))
+					ev.Data = data.String()
 				} else {
 					// id-only frame: the reconnect cursor, no payload.
 					ev.OnlyID = true
@@ -403,7 +378,8 @@ func (s *EventStream) readLoop(body io.ReadCloser, items chan readItem) {
 					return
 				}
 			}
-			id, hasID, event, data, hasData, retry, hasRetry, frameLen = "", false, "", nil, false, 0, false, 0
+			data.Reset()
+			id, hasID, event, hasData, retry, hasRetry, frameLen = "", false, "", false, 0, false, 0
 			continue
 		}
 		if line[0] == ':' {
@@ -416,7 +392,10 @@ func (s *EventStream) readLoop(body io.ReadCloser, items chan readItem) {
 		field, value := splitSSEField(line)
 		switch field {
 		case "data":
-			data = append(data, value)
+			if hasData {
+				data.WriteByte('\n')
+			}
+			data.Write(value)
 			hasData = true
 		case "id":
 			// The spec ignores an id containing NUL.
@@ -441,11 +420,12 @@ func (s *EventStream) readLoop(body io.ReadCloser, items chan readItem) {
 // memory before the frame limit trips.
 const maxLineBytes = 4 << 20
 
+// The returned bytes are valid only until the next read from br.
 func readSSELine(br *bufio.Reader, budget int) ([]byte, error) {
-	limit := maxLineBytes
-	if budget > 0 && budget < limit {
-		limit = budget
+	if budget <= 0 {
+		return nil, ErrFrameTooLarge
 	}
+	limit := min(maxLineBytes, budget)
 	var line []byte
 	for {
 		chunk, err := br.ReadSlice('\n')
@@ -462,7 +442,11 @@ func readSSELine(br *bufio.Reader, budget int) ([]byte, error) {
 		if len(line)+len(chunk) > limit {
 			return nil, ErrFrameTooLarge
 		}
-		line = append(line, chunk...)
+		if line == nil {
+			line = chunk
+		} else {
+			line = append(line, chunk...)
+		}
 		if errors.Is(err, io.EOF) {
 			if len(line) == 0 {
 				return nil, io.EOF

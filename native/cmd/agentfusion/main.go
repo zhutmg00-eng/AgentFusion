@@ -23,6 +23,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"agentfusion/native/internal/app"
+	"agentfusion/native/internal/components"
 	"agentfusion/native/internal/host"
 	"agentfusion/native/internal/platform"
 	"agentfusion/native/internal/prefs"
@@ -145,9 +146,6 @@ func main() {
 				})
 			},
 		})
-		c.SetNotify(func(title, message string) {
-			_, _ = mygo.Dialog.Message(mygo.MessageOptions{Title: title, Message: message})
-		})
 		setController(c)
 		return c, nil
 	}
@@ -155,6 +153,8 @@ func main() {
 	rootOpts := app.RootOptions{
 		DataRoot: firstNonEmpty(parsed.dataRoot, os.Getenv("FUSION_DATA_ROOT")),
 		Prepare:  prepare,
+		// 高对比与文字缩放跟随系统，主色使用应用自己的蓝灰色。
+		FollowSystem: true,
 		InitialDark: func() bool {
 			p := getPrefs()
 			if p == nil {
@@ -232,15 +232,20 @@ func main() {
 	}
 
 	mygo.App.WhenReady(func() {
-		// 标题栏用系统默认（MYGO_SCREENS §1：保留贴靠、多屏与窗口菜单）。
+		// Fluent 窗口骨架：系统 Mica 作窗口底（Win11 22H2+；Win10/Linux 上 MyGo 回退纯色，
+		// 视图检测 c.Vibrancy() 后画不透明的 Mica 回退色）；隐藏系统标题栏、由 views.Shell 自绘
+		// 任务工具栏（DragWindow），系统最小化/最大化/关闭按钮保留，贴靠布局与窗口菜单不受影响。
 		w := mygo.NewWindow(mygo.WindowOptions{
-			Title:     "AgentFusion",
-			Width:     1320,
-			Height:    860,
-			MinWidth:  1040,
-			MinHeight: 700,
-			StateKey:  "main",
-			Content:   ui.View(app.Root(rootOpts)),
+			Title:          "AgentFusion",
+			Width:          1320,
+			Height:         860,
+			MinWidth:       1040,
+			MinHeight:      700,
+			StateKey:       "main",
+			Vibrancy:       mygo.VibrancyMica,
+			TitleBarStyle:  mygo.TitleBarHidden,
+			TitleBarHeight: components.TitleBarHeight,
+			Content:        ui.View(app.Root(rootOpts)),
 		})
 		w.OnClose(func(e *mygo.CloseEvent) {
 			if e.Quitting || finished.Load() {

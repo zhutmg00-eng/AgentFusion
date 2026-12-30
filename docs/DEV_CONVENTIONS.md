@@ -49,7 +49,7 @@ native/
 - **清理**：订阅/定时用 `ui.OnCleanup`、`ui.NewAsync`、`c.After`；`memo` 属于组件，跨视图共享放 signal/store（`DisposedMemos` 必须为空）。
 - **字体**：只用具体 family 常量（`Fusion Sans SC` 常规/半粗、`IBM Plex Sans`、代码等宽），禁用 `""` / `"monospace"` 泛型族（中文每段重做字体匹配会拖慢排版）。启动时一次性 `ui.RegisterFont`，框架没有注销接口（#4224），不按文档动态注册。
 - **Markdown 安全默认**：不开 `Options.HTML`；不自动加载远程图片，图片必须显式提供 `Options.LoadImage`；`OnLink` 只放行明确的 HTTP(S)/mailto，不把请求头带给外部程序。
-- **主题**：Paper 双主题通过 `c.SetThemes(light, dark)` 整包覆盖；色值/间距/圆角来自 `docs/mygo-prototype/paper.json`（`sync-design.mjs` 生成），不运行时读 CSS。
+- **主题**：Fluent 双主题由 `components.ApplyFluent(c, follow)` 通过 `c.SetThemes(light, dark)` 整包覆盖（`follow` 时 `Theme.WithPreferences` 跟随系统强调色/高对比/文字缩放）；色值、间距、圆角、阴影、动效全部是 `internal/components` 的编译期令牌，说明见 [DESIGN_TOKENS.md](DESIGN_TOKENS.md)，视图里不写 hex 与魔法数，不运行时读 CSS。
 - **可访问性**：交互控件必须有 `Label`/可访问名与 `Role`；状态用文字 + 形状，不只靠颜色；Esc 逐层退出，关闭后焦点回到发起元素；`c.Announce` 只报关键状态。
 - **动效**：遵守 `ReduceMotion`；不可见/隐藏时停止请求重绘；绘制阶段读时钟，不在视图里存状态。
 - **日志**：`log/slog` 落文件；Windows GUI 没有 stderr，诊断不能只靠 `log.Printf`。stdout 只允许控制帧（见 `DESKTOP_PROTOCOL.md`）。

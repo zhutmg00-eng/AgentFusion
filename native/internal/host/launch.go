@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -328,6 +329,11 @@ func Launch(ctx context.Context, opts Options) (*Instance, error) {
 	} else {
 		inst.jobErr = jobErr
 	}
+	if inst.jobErr != nil {
+		// 挂载失败意味着进程树清理只剩 killProcessTree（taskkill）兜底：
+		// 至少把原因记进日志，不再让 jobErr 无人读。
+		log.Printf("agentfusion: host: 子进程 %d 未挂进 job 对象，进程树清理退化为 taskkill 兜底: %v", inst.PID, inst.jobErr)
+	}
 
 	go inst.pump()
 	go inst.drainStderr()
@@ -458,6 +464,10 @@ func (i *Instance) pump() {
 					i.state.protocolErr = err
 				}
 				i.mu.Unlock()
+				// 排水后再退出：不排空 stdout，子进程写满 64KB 管道后会挂死。
+				// io.Copy 读到进程退出（写端全关 → EOF）或读端被 Close 为止，
+				// 没有重试循环。
+				_, _ = io.Copy(io.Discard, i.stdout)
 				return
 			}
 		}

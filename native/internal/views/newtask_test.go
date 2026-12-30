@@ -191,7 +191,8 @@ func TestDeleteRenameApprovalAndExitConfirmDialogs(t *testing.T) {
 	}
 
 	// 3) Approval permanent allow requires secondary confirmation.
-	if err := tt.Click("永久"); err != nil {
+	// PR8：按钮改名「永久允许…」（tt.Click 是整串匹配，不是子串），二次确认改成行内确认卡。
+	if err := tt.Click("永久允许…"); err != nil {
 		t.Fatalf("点击永久: %v", err)
 	}
 	tt.Advance(50 * time.Millisecond)

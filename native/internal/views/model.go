@@ -61,17 +61,21 @@ func (s TaskState) Label() string {
 	}
 }
 
-// Tone 是状态语义色：橙=运行与等待，绿=交付与验收，红=需要处理，灰=已停止。
+// Tone 是状态的六态语义（docs/DESIGN_TOKENS.md §状态语义）：
+// 执行中=运行中（蓝），待验收=待验收（青），已验收=完成（绿），需要处理=失败（红），
+// 已停止=未开始（灰虚线环）。「等待审批」不是独立状态，由 SessionDetail.StatusTone 叠加为琥珀。
 func (s TaskState) Tone() components.Tone {
 	switch s {
 	case StateRunning:
 		return components.ToneRunning
-	case StateReady, StateAccepted:
-		return components.ToneSuccess
+	case StateReady:
+		return components.ToneReview
+	case StateAccepted:
+		return components.ToneDone
 	case StateNeedsAttention:
-		return components.ToneDanger
+		return components.ToneFailed
 	default:
-		return components.ToneMuted
+		return components.TonePending
 	}
 }
 
@@ -125,17 +129,17 @@ func (s BlockStatus) Label() string {
 	}
 }
 
-// Tone 是状态语义色。
+// Tone 是块状态的六态语义：等待=未开始，进行中=运行中，已完成=完成，失败=失败，已停止=未开始。
 func (s BlockStatus) Tone() components.Tone {
 	switch s {
-	case StatusStreaming, StatusPending:
+	case StatusStreaming:
 		return components.ToneRunning
 	case StatusDone:
-		return components.ToneSuccess
+		return components.ToneDone
 	case StatusFailed:
-		return components.ToneDanger
+		return components.ToneFailed
 	default:
-		return components.ToneMuted
+		return components.TonePending
 	}
 }
 
@@ -265,11 +269,12 @@ func (s FileStatus) Label() string {
 
 // FileItem 是检查器列出的一个文件。
 type FileItem struct {
-	ID     string
-	Name   string
-	Role   FileRole
-	Size   int64
-	Status FileStatus
+	ID        string
+	Name      string
+	UpdatedAt string
+	Role      FileRole
+	Size      int64
+	Status    FileStatus
 }
 
 // SizeLabel 是文件大小标签，未知大小返回空串（不显示成 0 B）。
@@ -359,10 +364,14 @@ func (d *SessionDetail) StatusLabel() string {
 	return d.State.Label()
 }
 
-// StatusTone 是会话头状态的颜色；有待审批时用运行色（橙）。
+// StatusTone 是会话头状态的六态语义；运行中且有待审批时是「需要我」（琥珀），
+// 与 StatusLabel 的「等待审批」同步，服务端状态本身仍是 StateRunning。
 func (d *SessionDetail) StatusTone() components.Tone {
 	if d == nil {
-		return components.ToneMuted
+		return components.TonePending
+	}
+	if d.State == StateRunning && len(d.Approvals) > 0 {
+		return components.ToneNeedsMe
 	}
 	return d.State.Tone()
 }
@@ -430,17 +439,17 @@ func (c ConnectionState) Label() string {
 	}
 }
 
-// Tone 是连接状态的语义色。
+// Tone 是连接状态的六态语义：已连接=完成，连接中/重连中=运行中，断开=失败。
 func (c ConnectionState) Tone() components.Tone {
 	switch c {
 	case ConnOnline:
-		return components.ToneSuccess
+		return components.ToneDone
 	case ConnStarting, ConnDegraded:
 		return components.ToneRunning
 	case ConnOffline:
-		return components.ToneDanger
+		return components.ToneFailed
 	default:
-		return components.ToneMuted
+		return components.TonePending
 	}
 }
 

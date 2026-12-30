@@ -8,7 +8,8 @@ import (
 )
 
 // Health mirrors GET /api/health (docs/API.md). The fields the native shell
-// needs are typed; everything else stays in Raw.
+// needs are typed; Wiring and Errors keep the raw nested blocks the About
+// panel parses lazily.
 type Health struct {
 	Status        string          `json:"status"`
 	Service       string          `json:"service"`
@@ -28,7 +29,6 @@ type Health struct {
 	UptimeMS      int64           `json:"uptime_ms"`
 	Wiring        json.RawMessage `json:"wiring"`
 	Errors        json.RawMessage `json:"errors"`
-	Raw           json.RawMessage `json:"-"`
 }
 
 // GatewayHealth is the nested gateway block of /api/health.
@@ -50,12 +50,12 @@ func (c *Client) Health(ctx context.Context) (*Health, error) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "GET /api/health", Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
 // Approval is one approval record from GET /api/approvals. The service spreads
-// the row, so informational fields are typed and the rest stays in Raw.
+// the row, so informational fields are typed and Input keeps the raw request
+// payload the approval card summarizes.
 type Approval struct {
 	ID         string `json:"id"`
 	Tool       string `json:"tool"`
@@ -71,7 +71,6 @@ type Approval struct {
 	ExpiresAt string          `json:"expires_at"`
 	OnceOnly  bool            `json:"once_only"`
 	Input     json.RawMessage `json:"input"`
-	Raw       json.RawMessage `json:"-"`
 }
 
 // Approvals is the GET /api/approvals response envelope.
@@ -79,7 +78,6 @@ type Approvals struct {
 	Approvals []Approval      `json:"approvals"`
 	Mode      string          `json:"mode"`
 	Stats     json.RawMessage `json:"stats"`
-	Raw       json.RawMessage `json:"-"`
 }
 
 // Approvals performs GET /api/approvals (pending approvals by default).
@@ -92,7 +90,6 @@ func (c *Client) Approvals(ctx context.Context) (*Approvals, error) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "GET /api/approvals", Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -144,14 +141,12 @@ type Session struct {
 	Messages      []Message       `json:"messages"`
 	Files         []File          `json:"files"`
 	Subruns       json.RawMessage `json:"subruns"`
-	Raw           json.RawMessage `json:"-"`
 }
 
 // SessionList is the GET /api/sessions response envelope.
 type SessionList struct {
-	Sessions        []Session       `json:"sessions"`
-	ActiveProjectID *string         `json:"active_project_id"`
-	Raw             json.RawMessage `json:"-"`
+	Sessions        []Session `json:"sessions"`
+	ActiveProjectID *string   `json:"active_project_id"`
 }
 
 // Sessions performs GET /api/sessions, optionally filtered by project.
@@ -168,7 +163,6 @@ func (c *Client) Sessions(ctx context.Context, projectID string) (*SessionList, 
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "GET " + path, Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -186,7 +180,37 @@ func (c *Client) Session(ctx context.Context, id string) (*Session, error) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "GET " + path, Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
+	return &out, nil
+}
+
+// FilePreview is the service's bounded text preview. Raw artifacts are never
+// opened by path or downloaded to render a preview.
+type FilePreview struct {
+	SessionID string `json:"session_id"`
+	FileID    string `json:"file_id"`
+	Content   string `json:"content"`
+	Binary    bool   `json:"binary"`
+	Truncated bool   `json:"truncated"`
+}
+
+func (c *Client) FilePreview(ctx context.Context, sessionID, fileID string) (*FilePreview, error) {
+	for _, id := range []string{sessionID, fileID} {
+		if id == "" || id == "." || id == ".." {
+			return nil, &Error{Kind: KindInvalidRequest, Op: "GET file preview"}
+		}
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID) + "/files/" + url.PathEscape(fileID)
+	body, err := c.Do(ctx, "GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out FilePreview
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "GET " + path, Err: err}
+	}
+	if out.SessionID != sessionID || out.FileID != fileID {
+		return nil, &Error{Kind: KindDecode, Op: "GET " + path, Err: errors.New("预览文件标识不匹配")}
+	}
 	return &out, nil
 }
 

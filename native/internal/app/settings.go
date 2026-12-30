@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"agentfusion/native/internal/client"
 	"agentfusion/native/internal/views"
@@ -49,10 +50,37 @@ func (c *Controller) actionOpenSettingsSection(sec views.SettingsSection) {
 }
 
 func (c *Controller) loadSettingsSnapshot(ctx context.Context, api API, syncForm bool) {
-	stResp, stErr := api.Settings(ctx)
-	modResp, modErr := api.Models(ctx)
-	apResp, apErr := api.ApprovalMode(ctx)
-	hResp, _ := api.Health(ctx)
+	// Health 复用 probeLoop / connect 最近一次 /api/health 的结果（About 信息
+	// 里的 wiring/errors 变化不频繁，探测循环本来就定期拉它）；还没有缓存时
+	// 才与另外三个请求并行补拉一次。Settings / Models / ApprovalMode 三个
+	// 互相独立的请求并行发出（手写 goroutine + WaitGroup，不引依赖）。
+	c.mu.Lock()
+	hResp := c.health
+	c.mu.Unlock()
+	fetchHealth := hResp == nil
+	var (
+		wg      sync.WaitGroup
+		stResp  *client.Settings
+		stErr   error
+		modResp *client.ModelsResponse
+		modErr  error
+		apResp  *client.ApprovalModeResult
+		apErr   error
+	)
+	wg.Add(3)
+	go func() { defer wg.Done(); stResp, stErr = api.Settings(ctx) }()
+	go func() { defer wg.Done(); modResp, modErr = api.Models(ctx) }()
+	go func() { defer wg.Done(); apResp, apErr = api.ApprovalMode(ctx) }()
+	if fetchHealth {
+		wg.Add(1)
+		go func() { defer wg.Done(); hResp, _ = api.Health(ctx) }()
+	}
+	wg.Wait()
+	if fetchHealth && hResp != nil {
+		c.mu.Lock()
+		c.health = hResp
+		c.mu.Unlock()
+	}
 
 	if hResp != nil {
 		c.mu.Lock()

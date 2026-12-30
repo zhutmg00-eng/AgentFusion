@@ -1,0 +1,233 @@
+# AgentFusion 设计令牌（Fluent · mission-fluent）
+
+原生界面（`native/internal/components`）的唯一令牌来源。视图代码只引用这里列出的导出名，**不写 hex、不写散落的魔法数**；要新的值先在 `components` 里加令牌并更新本文件。
+
+- 设计来源：mission-fluent（任务指挥中心的结构 × Windows 11 Fluent 的外观），在其基础上整体圆角放大一档、卡片改用柔和阴影分层、加入统一动效。
+- 主题装配：`components.ApplyFluent(c, follow)` 在视图里调用一次，用 `c.SetThemes(FluentLight(), FluentDark())` 整包覆盖；`follow=true`（正式入口）时两套主题都经 `Theme.WithPreferences(c.Preferences())`，保留系统高对比和文字缩放，清除系统强调色覆盖，让主色保持低饱和蓝灰。截图传 `false` 固定测试环境。返回的 `*Themer` 用 `SetDark/SetMode` 手动锁定明暗。
+- 内置令牌走 `s.Palette`（随 `SetThemes` 切换明暗），扩展令牌走 `s.LightDark`（绘制阶段解析，无绑定）。
+
+## 1. 颜色
+
+真机窗口底是系统 Mica（`VibrancyMica`），下表是 Mica 上的不透明近似；Win10、Linux、测试与截图都用这些不透明色。
+
+| 令牌（Go 名） | 浅色 | 深色 | 用途 |
+| --- | --- | --- | --- |
+| `MicaColor`（Theme.Background） | #F1F3F6 | #20242C | 窗口底、标题栏、左栏（真机为系统 Mica） |
+| `LayerColor` | #F8F9FB | #262B33 | 内容层（四角圆角 12）、次级面 |
+| `LayerAltColor` | #FFFFFF | #2B3039 | 检查器、抽屉、收件箱 |
+| `CardColor`（Theme.Surface） | #FFFFFF | #30353E | 卡片、Expander、输入卡、对话框 |
+| `CardHoverColor` / `CardPressedColor` | #FAFBFD / #F3F5F8 | #353B46 / #2B303A | 可点卡片的悬停 / 按下 |
+| `StrokeColor`（Theme.Border） | #E0E4EB | #414854 | 控件描边（输入框、标准按钮） |
+| `StrokeStrongColor` | #C7CED9 | #505865 | 时间轴轨道、虚线、强描边 |
+| `CardStrokeColor` | #33446812 | #FFFFFF12 | 卡片发丝描边（与柔和阴影配合，不再用实色描边） |
+| `DividerColor` | #E7EBF0 | #3B414C | 分隔线 |
+| `SubtleColor` / `SubtlePressedColor` | #4055770E / #40557709 | #FFFFFF0F / #FFFFFF0A | Subtle 按钮、列表行、导航的悬停/选中与按下 |
+| `ControlFillColor` | #FFFFFFB3 | #FFFFFF0F | 标准按钮填充 |
+| `SmokeColor` | #0000004D | #0000004D | 抽屉、对话框遮罩 |
+| `TextColor` / `Text2Color` / `Text3Color` | #303846 / #566171 / #5E6979 | #E8ECF4 / #C4CBD7 / #A6B0C0 | 正文 / 次要 / 弱 |
+| `CodeBgColor` / `CodeTextColor` / `InlineCodeBgColor` | #F1F4F7 / #354053 / #33446812 | #22262E / #DCE1EB / #FFFFFF14 | 代码块 / 行内代码 |
+| `AccentColor`（Theme.Accent） | #5C6D8A | #B5C6DF | **运行中 + 主按钮**，低饱和蓝灰 |
+| `AccentHoverColor` / `AccentPressedColor` | #566681 / #4B5971 | #C2D1E6 / #A4B6D1 | 主按钮悬停 / 按下 |
+| `OnAccentColor`（Theme.AccentText） | #FFFFFF | #222A37 | 强调色上的文字 |
+| `AccentSoftColor` | Accent × 9% | Accent × 9% | 运行中浅底 |
+| `AccentTextColor` | #485C7B | #C1CFE6 | 浅底上的强调文字、链接（对比度至少 4.5:1） |
+| `AmberColor` / `AmberSoftColor` / `AmberStrokeColor` | #856344 / #FAF5EC / #E8DCC6 | #D9BE98 / #3B3733 / #5B5145 | **需要我**（唯一暖色） |
+| `TealColor` / `TealSoftColor` / `TealStrokeColor` | #496E75 / #EDF5F6 / #D1E2E5 | #A5C9CF / #2C393F / #44595F | **待验收** / 交付物 |
+| `GreenColor` / `GreenSoftColor` / `GreenStrokeColor` | #52715C / #EEF5EF / #D4E3D7 | #AFCBB7 / #303A37 / #495D51 | **完成** |
+| `RedColor` / `RedSoftColor` / `RedStrokeColor` | #985963 / #FBF0F1 / #EAD4D8 | #E4ADB6 / #403238 / #654B54 | **失败** / 危险确认 |
+| `NeutralColor` / `NeutralSoftColor` | #848E9D / #EEF1F5 | #A0AAB9 / #373D47 | **未开始** / 中性信息 |
+
+**对比度**（`components/theme_test.go` 自动校验，明暗两套都 ≥ 4.5:1）：状态文字在各自浅底上（琥珀、青、绿、红、灰态用 Text2）、Text/Text2/Text3 在 Mica/Layer/Card 上、主按钮文字在强调色上。
+
+## 2. 状态语义（六态 Tone）
+
+`components.Tone`，每个状态同时给出 **颜色 + 形状 + 文字**，颜色从来不是唯一线索。形状由 `DrawGlyph`（自绘件直接调用）/ `Glyph` / `DynamicGlyph` 统一画，左栏、时间轴、车道、步进条、徽标、检查器同色同形。
+
+| Tone | 默认文字 `Name()` | 色 | 形状 | 用在 |
+| --- | --- | --- | --- | --- |
+| `TonePending` | 未开始 | 灰 Neutral（文字 Text2） | 虚线环 | 未开始的块、已停止的任务、中性提示 |
+| `ToneRunning` | 运行中 | 强调蓝 Accent（文字 AccentText） | 淡环 + 1/4 弧 + 圆心 | 执行中、流式中、连接中/重连中 |
+| `ToneNeedsMe` | 需要我 | 琥珀 Amber | 菱形 + 「!」 | 等待审批（会话头「等待审批」、审批 InfoBar、待办计数浅底） |
+| `ToneReview` | 待验收 | 青 Teal | 环 + 圆点 | 待验收任务、交付物、审阅队列 |
+| `ToneDone` | 完成 | 绿 Green | 实心圆 + 勾 | 已完成的块、已验收、已连接、验证通过 |
+| `ToneFailed` | 失败 | 红 Red | 圆角方块 + × | 失败、需要处理、断线、模块错误 |
+
+规则：
+
+1. **状态色只画状态，不画按钮。** 主按钮统一使用蓝灰色（允许一次、开始任务、发送、验收、保存）。危险确认用 `ButtonDanger`（标准按钮外观 + 红字红描边），不用红实底。
+2. **琥珀全屏唯一**：只给需要用户动手的地方，不用于「执行中」、文件类型或写入动词。
+3. 「等待审批」不是服务端状态：`SessionDetail.StatusTone()` 在 `StateRunning && len(Approvals)>0` 时叠加为 `ToneNeedsMe`，与 `StatusLabel()` 的文字同步。
+4. 视图模型的映射：`TaskState` 执行中→Running、待验收→Review、已验收→Done、需要处理→Failed、已停止→Pending；`BlockStatus` 等待→Pending、进行中→Running、已完成→Done、失败→Failed、已停止→Pending；`ConnectionState` 已连接→Done、连接中/重连中→Running、断开→Failed。
+5. 取色函数：`ToneColor`（形状）、`ToneLine`（62% 透明度系数的连线和边条）、`ToneSoft`（浅底）、`ToneText`（状态文字）、`ToneStroke`（浅底容器描边）。形状边长 `GlyphSm 10 / GlyphMd 14 / GlyphLg 18`。
+
+### 图标
+
+Daydream 标志保留在程序图标和“关于”页，窗口边框不显示应用标志或软件名。Windows 构建通过 `native/mygo.json` 使用 `desktop/assets/icon.ico` 的十档尺寸。原生组件把 `icons/` 下的 SVG 编入程序，普通操作使用线框，发送、停止和有对应实心版本的设置选中项用实心图形。方向箭头沿用现有细线图标。文件类型按文件名及后缀映射到 20 种图形，未知类型显示通用文件，图标继承所在区域的文字或状态色。
+
+## 3. 字阶
+
+Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei UI、`FontLatin` = Segoe UI、`FontMono` = Consolas；正式版换成启动时一次性注册的 Fusion Sans SC / IBM Plex Sans 子集，只改常量），禁用 `""` 与 `"monospace"`。
+
+| 令牌 | 字号 / 行高 | 字重 | 用途 |
+| --- | --- | --- | --- |
+| `FontSizeCaption` / `LineHeightCaption` | 12 / 16 | Regular、Semibold（小节标题） | 元信息、提示、徽标 |
+| `FontSizeBody` / `LineHeightBody` | 14 / 20 | Regular、Semibold（BodyStrong） | 正文、按钮、列表 |
+| `FontSizeReading` / `LineHeightReading` | 15 / 1.6 | Regular | Markdown 长文阅读 |
+| `FontSizeBodyLarge` / `LineHeightBodyLarge` | 18 / 24 | Semibold | 卡片标题、检查器标题 |
+| `FontSizeSubtitle` / `LineHeightSubtitle` | 20 / 28 | Semibold | 任务标题、设置分区标题 |
+| `FontSizeTitle` / `LineHeightTitle` | 28 / 36 | Semibold | 工作台、设置页大标题 |
+| `FontSizeMono` / `FontSizeMonoSmall` | 12 / 11 | Regular | 耗时、模型 ID、计数、时间戳 |
+
+## 4. 间距、圆角、尺寸
+
+| 类 | 令牌 |
+| --- | --- |
+| 间距（4 基准） | `SpaceXS 4 · SpaceS 8 · SpaceM 12 · SpaceL 16 · SpaceXL 20 · Space2XL 24 · Space3XL 32 · Space4XL 40` |
+| 内边距 | 卡片 `PadCardY 16 × PadCardX 20`；面板 `PadPanelY 16 × PadPanelX 16`；页面 `PadPageY 20 × PadPageX 28`（比 Win11 默认略松，中文正文更有呼吸感） |
+| 圆角 | `RadiusXs 4`（指示条、细进度条）· `RadiusSm 6`（列表行、工具行、标签）· `RadiusControl 8`（按钮、输入框、InfoBar；= `Theme.Radius`，内置控件随之）· `RadiusCard 12`（卡片、Expander、输入卡、内容 Layer 左上角）· `RadiusOverlay 16`（弹层、对话框、抽屉）· `RadiusPill 999`（徽标、计数、分段控件、状态胶囊） |
+| 尺寸 | 工具栏 `TitleBarHeight 42` · 控件高 `ControlHeight 32` · 导航项 `NavItemHeight 36` · 左栏 `NavPaneWidth 264`（展开）/ `NavCompactWidth 56`（图标栏，见 §9.1；旧 `SidebarWidth 232` 只剩 `DrawerThreshold` 的算式在用）· 检查器 `InspectorWidth 300` · 中栏最小 `MinCenterWidth 600` · 抽屉阈值 `DrawerThreshold` · 系统标题按钮兜底宽 `CaptionButtonsWidth 138` |
+
+## 5. 阴影与分层
+
+卡片不再用实色 1px 描边划界，而是 **发丝描边（`CardStrokeColor`，约 5–7% 不透明）+ 两层柔和阴影**；层级从低到高：
+
+| 令牌 | 近层 | 远层 | 用途 |
+| --- | --- | --- | --- |
+| `ShadowCard` | y1 blur2 | y2 blur8 | 静止卡片（`CardSurface` 属性包已含） |
+| `ShadowCardHover` | y2 blur4 | y6 blur18 | 可点卡片悬停 |
+| `ShadowFlyout` | y2 blur6 | y8 blur24 | 浮层、弹出菜单、「回到最新」浮钮 |
+| `ShadowDrawer` | x-2 blur6 | x-10 blur32 | 右侧抽屉 |
+| `ShadowDialog` | y4 blur12 | y24 blur56 | 模态对话框 |
+
+阴影颜色随明暗自适应（浅色 3.5–4.7% 蓝灰，深色 20–32% 黑），深色下卡片主要靠面色分层。
+
+## 6. 动效
+
+目标是**「用户无感知地更顺」**：短（120–250 ms）、无回弹或极轻回弹、只动必要的属性，不做花哨的弹跳与旋转。
+
+全部用 MyGo 的 `ui.Animate(*ui.Transition)`：引擎在绘制帧里推进保留的轨道，不重跑绑定或组件，**只在轨道移动时请求帧**；窗口不可见（最小化、被遮挡、另一桌面）时不画帧（`widgets_test.go` 实测：抽屉动画可见 38 帧 / 隐藏 2 帧），回来后按挂钟时间续上。本包**不使用** `OnFrame`、`Loop`、无限 `Keyframes` 或 `ProgressBar(-1)` 这类持续请求帧的动画，因此没有需要自己停帧的东西；新增这类动画必须同时读 `c.WindowHidden()` 与 `ReduceMotion`。
+
+### 6.1 时长与曲线（`components/motion.go`）
+
+弹簧的 `Duration` 是**周期**（SwiftUI 语义）：无回弹弹簧约在 0.75×周期走完 95%。下表的「感知时长」是走完 95% 的时间。
+
+| 令牌 | 定义 | 感知时长 | 用在 |
+| --- | --- | --- | --- |
+| `SpringFast` | 弹簧 周期 160 ms，回弹 0 | ≈120 ms | 悬停颜色、按压缩放 |
+| `SpringBase` | 弹簧 周期 240 ms，回弹 0 | ≈180 ms | 出现、徽标、选中块滑动、箭头旋转、数字滚动 |
+| `SpringSlow` | 弹簧 周期 330 ms，回弹 0.05 | ≈250 ms | 展开折叠、抽屉滑入、进度推进 |
+| `DurationBase` + `EaseOut` | 曲线 180 ms | 180 ms | 状态切换的颜色过渡（`TrStatus`）、淡入淡出（`TrFade`） |
+| `DurationExit` | 曲线 140 ms（`EaseIn`/`EaseInOut`） | 140 ms | 所有离场：离场比入场短，避免拖尾 |
+
+### 6.2 过渡与属性包（视图直接叠加，不各自拼 Transition）
+
+| 属性包 | 过渡 | 做什么 | 何时用 |
+| --- | --- | --- | --- |
+| `MotionInteractive` / 按钮内置 | `TrInteractive`：Colors + Shadow + Pose，`SpringFast` | 悬停/按下的颜色与阴影过渡；按下缩到 `PressScale 0.97` | 按钮、徽标、图标按钮 |
+| `MotionRow`、`ListRow`、`CardInteractive` | 同上 | 按下缩到 `PressScaleRow 0.98`（大面积缩得更少）；可点卡片悬停加深阴影 | 列表行、导航项、可点卡片、方式卡片 |
+| `MotionStatus` | `TrStatus`：Colors 180 ms | 状态切换时底色/文字/描边平滑换色（形状原地重绘） | 状态胶囊、状态文字、InfoBar、输入卡焦点描边 |
+| `MotionAppear` | `TrAppear`：Opacity + Pose + Colors，`SpringBase`，离场 140 ms | 出现：从透明 + 下方 4 DIP 淡入上移；消失：原地淡出 | `ui.Show/For` 里出现的 InfoBar、提示条、徽标、浮钮、附件行、按钮 |
+| `MotionExpand` | `TrExpand`：Size（`Collapse`）+ Opacity，`SpringSlow`，离场 140 ms | 高度收放并推动下方内容，同时淡入淡出 | Expander / InlineExpander 内容面板 |
+| `MotionDrawer` | `TrDrawer`：Pose + Opacity，`SpringSlow`，离场 160 ms | 自右 24 DIP 滑入并淡入；反向离场 | 右侧抽屉 |
+| `MotionFade` | `TrFade`：Opacity | 纯淡入淡出 | Smoke 遮罩 |
+| （组件内）`TrRotate` | Pose，`SpringBase` | 箭头 0°→90° | Expander 箭头 |
+| （组件内）Match 共享元素 | Pose + Position（+Size），`SpringBase` | 选中块/指示条从旧项滑到新项 | 分段控件、SelectorBar、NavigationView 选中竖条 |
+| （组件内）`ContentTransition{Numeric}` | `SpringBase` | 只滚动变化的数字位 | 计数徽标、上下文占用百分比 |
+
+### 6.2a 阶段 2 新增的动效（PR4–PR10）
+
+都按 §6.2 的方式叠加，不在视图里临时拼 Transition；减少动效下只剩淡入淡出与换色（§6.3）。
+
+| 属性包 / 过渡 | 定义位置 | 做什么 | 用在 |
+| --- | --- | --- | --- |
+| `MotionApprovalPage`（`trApprovalPage`：Opacity + Pose + Size，`SpringBase`，离场 140 ms） | `components/railkit.go` | 新请求自右 8 DIP 淡入，旧请求淡出并收起高度 | 审批 InfoBar 的 1/N 翻页（按请求 ID 定键） |
+| `MotionHalo`（`trHalo`：Opacity + Pose + Colors，`SpringSlow`） | `components/railkit.go` | 一次性从 0.4 倍放大淡入，**不循环脉动**，静止后零帧 | 步进条当前阶段节点的浅底光晕 |
+| `MotionFill`（`trFill`：Opacity + Colors，`SpringSlow`） | `components/railkit.go` | 不透明度 0↔1 与颜色在 ≈250 ms 内过渡 | 轨道连接线、结论卡/车道卡状态色条随状态「填充」 |
+| `MotionLaneAppear`（= `MotionAppear`） | `components/railkit.go` | 淡入 + 上移 4 DIP，离场只淡出 | 新出现的子代理车道卡 |
+| `TrFocusHalo` + `FocusHalo` | `components/formkit.go` | 聚焦时强调色描边 + 外扩 `FocusHaloSpread 3` 的半透明强调色阴影，180 ms 曲线过渡 | 会话输入卡、新任务大输入卡 |
+| `TrOption` | `components/formkit.go` | 可选卡片颜色、阴影、缩放走 `SpringBase`（比按压慢一档，读作「选中」） | 任务方式卡、审批模式单选卡 |
+| `motionCrossFade`（`trCrossFade`：Opacity，入 180 / 出 140 ms） | `views/form_tokens.go`（私有） | 同位两件交叉淡化 | 会话输入区「发送 ↔ 停止本轮」、提示文字 |
+| `motionDialog`（`trDialog`：Opacity + Pose，`SpringBase`；起始缩放 `dialogEnterScale 0.96`） | `views/form_tokens.go`（私有） | 弹窗从 0.96 缩放并淡入，离场原地淡出 | 设置弹窗 |
+| `optionSelectedScale 1.015` | `views/form_tokens.go`（私有） | 方式卡选中时轻微「抬起」（减少动效时不缩放、只换色） | 新任务方式卡 |
+| NavigationView 选中竖条（组件内 Match 共享元素） | `views/sidebar.go` | 强调色竖条在任务行之间滑动 | 左栏任务行、图标栏 |
+
+验收：`TestFormsMotionSettles`（方式切换、设置开合 600 ms 内静止，之后 0 帧；减少动效同样）、timeline 的车道/审批翻页静止测试、`TestWorkbenchReduceMotion`。
+
+### 6.3 减少动效与不可见窗口
+
+- `c.Preferences().ReduceMotion`（测试 `tt.SetReduceMotion(true)`）下，MyGo 让 Pose / Position / Size（含 `Collapse`）**立即到位**，Colors / Opacity / Shadow 仍平滑过渡——按压不再缩放、展开不再长高、抽屉不再滑动，只有原地淡入淡出与换色；数字滚动退化为交叉淡化。我们不需要额外分支。
+- 验收：`TestWorkbenchReduceMotion`（静止后 0 帧）、`components` 的 `settle()`（每个交互 600 ms 内静止、之后 0 帧）、`TestDrawerAndHiddenWindow`（隐藏窗口不逐帧推进）。
+
+### 6.4 何时不要加动效
+
+- 窗口缩放、恢复窗口状态、切换会话首屏：不加（MyGo 对窗口尺寸变化本就不做 Size 动画；首屏挂载不触发 `Enter`）。需要时用 `c.DisableAnimations()`。
+- 流式正文：只用 Markdown 自带的逐字淡入（150 ms），不给行加 `Enter`。
+- 长列表行：不加 `Position` 过渡（虚拟列表回收行时会误动）。
+
+## 7. 小件 API（`internal/components`）
+
+| 类 | API |
+| --- | --- |
+| 主题 | `ApplyFluent(c, follow) *Themer`，`(*Themer).SetDark/SetMode/Mode`，`FluentLight/FluentDark/FluentThemes` |
+| 字阶 | `Caption`、`CaptionStrong`、`BodyText`、`BodyStrong`、`BodyLarge`、`Subtitle`、`Title`、`Mono`、`MonoSmall`（泛型，接受 string / func() string / 信号）；`SectionLabel`、`Body`（可选取）、`Muted`、`Rule`、`VRule` |
+| 按钮 | `ButtonOf(kind, label, icon, onClick)`，kind = `ButtonStandard / ButtonAccent / ButtonSubtle / ButtonDanger`；快捷 `Button`、`AccentButton`、`SubtleButton`、`DangerButton`、`IconButton(label, icon, onClick)` |
+| 状态 | `Tone`（6 态）+ `ToneColor/ToneSoft/ToneText/ToneStroke`、`DrawGlyph`、`Glyph`、`DynamicGlyph`、`Dot`、`DynamicDot`、`Status`、`DynamicStatus`、`StatusBadge`、`DynamicStatusBadge`、`Badge`、`Tag`、`CountBadge(count, tone, strong)` |
+| 反馈 | `InfoBar(tone, title, InfoBarParts{Message, Trailing, Actions, Inline, Label})`、`DynamicInfoBar(toneFn, …)`、`InfoMessage`、`ProgressBar(value, tone, label)` |
+| 折叠 | `Expander(open, label, header, body)`（卡片）、`InlineExpander(…)`（时间轴轻量行）、`Chevron(open)` |
+| 布局件 | `Card(children)`、`Panel`、属性包 `CardSurface`、`CardInteractive`、`ListRow`、`ListRowSelected`、`SelectedAccent`、`HRow`；`SelectionIndicator(key, selected)`；`SettingsCard(icon, header, desc, trailing)` |
+| 选择 | `Segmented(sel, label, options…)`、`SelectorBar(sel, label, options…)`（均为单选组，键盘来自 `ui.SegmentedBase`） |
+| 浮层 | `Drawer(open, DrawerOptions{Width, Top, Smoke, OnDismiss, Label}, content)` |
+| 图标 | `Icon(name, size, tint)`、`IconSVG(name)`、`IconNames()`、`FileIcon(name)`、`NavigationIcon`、`AppMark`、尺寸 `IconSm 12 / IconMd 16 / IconLg 20` |
+| 时间轴（PR6–PR7） | `Stepper(n, label, phase)` + `StepperPhase`；`RailRow(RailOpts, content)`、`PhaseHead(num, name, meta, tone, current, head)`、`FoldRow(open, label, summary, onExpand)`、`StepRow(open, StepProps, detail)`、`StepDetailText`、`ConclusionCard(tone, first, last, tail, header, body)`、`ConclusionHeader` |
+| 并行车道（PR7） | `Lanes(subs, LanesOpts)` + `LaneSub`；纯函数 `SplitLanes`（超过 `LaneMax` 时前 `LaneMax-1` 条成车道、其余进「+N」卡）、`LaneCenters`、`DrawBranches` |
+| 动效 | 见 §6、§6.2a |
+
+注意：`.Selected(v)` 自带强调色实底的选择外观；Fluent 列表与卡片的选中要叠 `ListRowSelected` 或 `SelectedAccent`（内含 `s.Checked` 覆盖）。
+
+## 8. 窗口骨架（Mica + 自绘标题栏）
+
+- 入口 `cmd/agentfusion`：`WindowOptions{Vibrancy: VibrancyMica, TitleBarStyle: TitleBarHidden, TitleBarHeight: components.TitleBarHeight}`。
+- `views.Shell(toolbar, content)` 提供 42 DIP 的可拖动顶栏，高度至少容纳系统按钮。工作台左侧开关切换任务列表与图标栏，中间显示当前任务标题和状态，右侧开关控制检查器。启动和错误阶段只保留拖动区。两端依照 `c.TitleBar().Left` 和 `.Right` 给系统窗口控件留出空间。
+- 材质：`c.Vibrancy()` 为真时根与外壳透明露出系统 Mica；为假（Win10、Linux、测试、截图）时画不透明 `MicaColor`。
+- 工作台：左栏直接画在 Mica 上；中栏 + 检查器装在**内容 Layer**（`LayerColor`、四角 `RadiusCard`、`CardStrokeColor` 发丝描边、右侧和底部预留 `SpaceS`）。窄窗检查器是 `Drawer`（自右滑入，左侧圆角 16，`ShadowDrawer`，右上角「关闭检查器」）。
+- 启动页、错误页、工作台都在 Shell 里，任何阶段都能拖动窗口。
+- 验收：`views/shell_test.go`（拖动区、系统按钮让位、内容在标题栏下方、材质/回退色），真机另需验证 Win11 贴靠布局悬停、Win10 回退、150%/混合 DPI。
+
+## 9. 阶段 2 新增令牌（PR4–PR11）
+
+`theme.go / tone.go / motion.go` 在并行开发期间冻结，新增令牌按领域放在独立文件里；视图不写魔法数。
+
+### 9.1 导航窗格（`components/navpane.go`，PR4）
+
+| 令牌 | 值 | 说明 |
+| --- | --- | --- |
+| `NavPaneWidth` | 264 | 展开态左栏（NavigationView Left） |
+| `NavCompactWidth` | 56 | 紧凑态图标栏（LeftCompact） |
+| `NavCompactThreshold` | 1180 | 窗口窄于它时左栏收成图标栏；≈ `NavPaneWidth + MinCenterWidth + InspectorWidth` + 余量，保证展开态中栏 ≥ 600 |
+| `NavTaskRowHeight` | 48 | 两行任务项（标题 + 状态说明） |
+| `NavCompactItemSize` | 40 | 图标栏按钮边长 |
+
+### 9.2 时间轴、步进条、车道（`components/railkit.go`，PR5–PR8）
+
+| 类 | 令牌 |
+| --- | --- |
+| 时间轴网格（耗时列 \| 轨道列 \| 内容） | `RailTimeW 60` · `RailGutterW 28` · `RailLine 2` · `RailNode = GlyphSm` · `RailNodeTop 16` · `RailPhaseSquare 20` · `RailContentPad = SpaceS` · `RailRowGap = SpaceS+2` · `RailStepH = ControlHeight` · `RailBarW 3` |
+| 步进条 | `StepperHeight 40` · `StepperNode 22` · `StepperGlyph = GlyphLg` · `StepperConnectorMin = SpaceS` |
+| 并行车道 | `LaneForkH 28` · `LaneGap = SpaceS+2` · `LaneMax 3` · `LaneLineW 2` / `LaneLineThinW 1.4` · `LaneBundleStep 5` · `LaneDash 4` / `LaneDashGap 3` · `LaneCardMinW 200` · `LaneJoinDot 3.5` |
+| 动效 | `MotionApprovalPage`、`MotionHalo`、`MotionFill`、`MotionLaneAppear`（§6.2a） |
+
+### 9.3 表单共享令牌（`components/formkit.go`，PR10 → PR11 上移）
+
+会话输入区、设置弹窗、新任务页三处共用，PR11 从 `views/form_tokens.go` 上移到 components：
+
+| 令牌 | 值 | 说明 |
+| --- | --- | --- |
+| `PadRowY` / `PadRowX` | 4 / 10 | 紧凑行（资料胶囊、模型行） |
+| `PadOptionY` / `PadOptionX` | 12 / 14 | 可选卡片（任务方式、审批模式） |
+| `GapTight` | 2 | 标题与说明之间 |
+| `FocusHaloSpread`、`FocusHalo`、`TrFocusHalo` | 3 DIP | 输入卡聚焦光环（§6.2a） |
+| `TrOption` | — | 可选卡片过渡（§6.2a） |
+
+### 9.4 视图私有令牌（`views/form_tokens.go`）
+
+只被单个视图使用、不属于全局设计系统的尺寸，留在 views 包内：设置弹窗 `settingsDialogWidth 920 / MaxWidth 960 / Height 640 / MaxHeight 720`、`settingsNavWidth 204`、`settingsLabelWidth 110`、`settingsModuleNameWidth 140`、`settingsControlWidth 300`；新任务 `newTaskMaxWidth 860`、`newTaskMainMinWidth 520`（「等你处理」并排成右栏时主列下限）、`inboxWidth = InspectorWidth`、`inboxCardMinWidth 220`、`presetCardMinWidth 120`、`promptMinHeight 110`、`formFieldMinWidth 180`、`chipHeight = ControlHeight`、`accentEdge 3`、`checkMarkSize 16`；会话输入 `composerInputMinHeight = ControlHeight+2`；动效 `motionCrossFade`、`motionDialog`、`optionSelectedScale`。再出现第二个使用方时上移到 components。

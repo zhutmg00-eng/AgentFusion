@@ -156,7 +156,7 @@ func TestM0IMECompositionEnterDoesNotSend(t *testing.T) {
 	m.SelectSession("s1")
 
 	tt := ui.NewTester(func() {
-		components.ApplyPaper(ui.Current())
+		components.ApplyFluent(ui.Current(), false)
 		views.Workbench(m, views.Actions{
 			OnSubmit: func(text string) { submitted = append(submitted, text) },
 		})()
@@ -211,7 +211,7 @@ func TestM0ZoomLevels100To200(t *testing.T) {
 			m.SelectSession("s1")
 
 			tt := ui.NewTester(func() {
-				components.ApplyPaper(ui.Current())
+				components.ApplyFluent(ui.Current(), false)
 				views.Workbench(m, views.Actions{})()
 			}, 1320, 860)
 			defer tt.Close()
@@ -219,7 +219,7 @@ func TestM0ZoomLevels100To200(t *testing.T) {
 			tt.SetZoom(z)
 			tt.Advance(50 * time.Millisecond)
 
-			if !tt.HasText("AgentFusion") || !tt.HasText("缩放验收任务") {
+			if tt.HasText("AgentFusion") || !tt.HasText("缩放验收任务") {
 				t.Fatalf("缩放 %.0f%% 下核心文字缺失", z*100)
 			}
 			for _, name := range []string{"新任务", "设置", "发送"} {

@@ -19,13 +19,6 @@ func (c *Controller) SetToggleTheme(fn func()) {
 	c.opts.ToggleTheme = fn
 }
 
-// SetNotify installs the placeholder notifier (mygo.Dialog.Message in cmd).
-func (c *Controller) SetNotify(fn func(title, message string)) {
-	if fn != nil {
-		c.opts.Notify = fn
-	}
-}
-
 // FailureOf turns a plain error (for example a data-root failure) into the
 // content of the error page. It needs no HTTP at all.
 func FailureOf(err error, dataRoot string) Failure {
@@ -76,6 +69,8 @@ type RootOptions struct {
 	OnThemeChange func(dark bool)
 	// Exit quits the app (mygo.App.Quit).
 	Exit func()
+	// FollowSystem applies high contrast and text scale while keeping the app accent.
+	FollowSystem bool
 }
 
 // Root returns the view function for the window Content.
@@ -85,7 +80,7 @@ func Root(o RootOptions) func() {
 
 func root(o RootOptions) {
 	c := ui.Current()
-	components.ApplyPaper(c)
+	themer := components.ApplyFluent(c, o.FollowSystem)
 
 	ctl := o.Controller
 	dataRoot := o.DataRoot
@@ -118,11 +113,7 @@ func root(o RootOptions) {
 
 	toggleTheme := func() {
 		dark.Set(!dark.Peek())
-		if dark.Peek() {
-			c.SetTheme(components.PaperDark())
-		} else {
-			c.SetTheme(components.PaperLight())
-		}
+		themer.SetDark(dark.Peek())
 		if o.OnThemeChange != nil {
 			o.OnThemeChange(dark.Peek())
 		}
@@ -171,22 +162,18 @@ func root(o RootOptions) {
 		}
 	}
 
-	ui.Column().Style(
-		s.Width(s.Fill), s.Height(s.Fill),
-		s.Background(components.BgColor), s.Font(components.FontUI),
-		s.FontSize(14), s.TextColor(components.TextColor),
-	).Children(func() {
-		ui.Show(func() bool { return phaseSig.Get() == PhaseStarting }, func() {
-			startingPage(dataRootSig)
-		})
-		ui.Show(func() bool { return phaseSig.Get() == PhaseError }, func() {
-			errorPage(failureSig, retry, exit)
-		})
-		ui.Show(func() bool { return phaseSig.Get() == PhaseWorkbench }, func() {
-			if ctl == nil {
-				return
-			}
+	// 工作台提供任务工具栏。启动和错误阶段只保留窗口拖动区。
+	ui.Show(func() bool { return phaseSig.Get() == PhaseWorkbench }, func() {
+		if ctl != nil {
 			views.Workbench(ctl.Model(), ctl.Actions())()
+		}
+	}, func() {
+		views.Shell(nil, func() {
+			ui.Show(func() bool { return phaseSig.Get() == PhaseError }, func() {
+				errorPage(failureSig, retry, exit)
+			}, func() {
+				startingPage(dataRootSig)
+			})
 		})
 	})
 }
@@ -194,13 +181,13 @@ func root(o RootOptions) {
 // startingPage 是启动页：应用名、正在启动服务、数据目录。
 func startingPage(dataRoot *ui.Signal[string]) {
 	ui.Column().Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.Gap(10),
+		s.Width(s.Fill), s.Height(s.Fill), s.Gap(components.SpaceM),
 		s.Align(s.Center), s.Justify(s.Center),
 	).Children(func() {
-		ui.Text("AgentFusion").Style(s.FontSize(22), s.FontWeight(s.Bold), s.TextColor(components.TextColor))
+		ui.Text("AgentFusion").Style(s.FontSize(components.FontSizeTitle), s.FontWeight(s.Semibold), s.TextColor(components.TextColor))
 		components.Status("正在启动服务…", components.ToneRunning)
 		ui.Text(func() string { return "数据目录：" + dataRoot.Get() }).
-			Style(s.FontSize(13), s.TextColor(components.Text3Color))
+			Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text3Color))
 	})
 }
 
@@ -208,8 +195,8 @@ func startingPage(dataRoot *ui.Signal[string]) {
 // 重试与退出。这一页不依赖任何 HTTP 请求。
 func errorPage(failure *ui.Signal[Failure], retry, exit func()) {
 	ui.Column().Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.Gap(12),
-		s.Padding(24), s.Align(s.Start),
+		s.Width(s.Fill), s.Height(s.Fill), s.Gap(components.SpaceM),
+		s.Padding(components.PadPageY, components.PadPageX), s.Align(s.Start),
 	).Children(func() {
 		components.Card(func() {
 			ui.Text(func() string {
@@ -217,20 +204,20 @@ func errorPage(failure *ui.Signal[Failure], retry, exit func()) {
 					return f.Title
 				}
 				return "启动失败"
-			}).Style(s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(components.TextColor))
+			}).Style(s.FontSize(components.FontSizeSubtitle), s.FontWeight(s.Semibold), s.TextColor(components.TextColor))
 			ui.Text(func() string { return failure.Get().Detail }).
-				Selectable().Style(s.FontSize(14), s.TextColor(components.Text2Color))
+				Selectable().Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text2Color))
 			ui.Text(func() string { return "数据目录：" + failure.Get().DataRoot }).
-				Style(s.FontSize(13), s.TextColor(components.Text3Color))
+				Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text3Color))
 			ui.Show(func() bool { return strings.TrimSpace(failure.Get().Stderr) != "" }, func() {
 				components.Rule()
 				components.SectionLabel("服务日志（末尾）")
 				ui.Text(func() string { return failure.Get().Stderr }).
-					Selectable().Style(s.Font(components.FontMono), s.FontSize(12), s.TextColor(components.Text2Color))
+					Selectable().Style(s.Font(components.FontMono), s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
 			})
 		})
 		ui.Row().Style(components.HRow).Children(func() {
-			components.PrimaryButton("重试", retry)
+			components.AccentButton("重试", retry)
 			components.Button("退出", exit)
 		})
 	})

@@ -4,11 +4,11 @@
 
 AgentFusion 是面向本地项目的智能体桌面工作台，采用 **Go + MyGo 全原生 Windows 桌面壳（`native/`）+ 自研 AgentFusion Kernel（`src/kernel/`）+ 单一 Harness（`src/harness/`）** 架构。每个任务由一个主代理直接理解目标、动手执行；需要并行检索、审查或深度调研时，主代理通过原生 `subagent` 工具委派子代理，汇总核对后交付文件并验收。
 
-![AgentFusion Go + MyGo 原生工作台预览](docs/mygo-prototype/approval.png)
+![AgentFusion Fluent 工作台的并行任务与内联审批](docs/mygo-fluent-workbench.png)
 
 ## 核心特性
 
-- **Go + MyGo 全原生桌面（`native/`，无 Electron / 无 WebView2）**：基于 `github.com/egoist/mygo v1.0.0-beta.18` 构建原生 Windows 桌面应用（`mygo build` 单文件外壳约 18.5 MB），内置 Paper 明暗双主题、系统标题栏与自适应抽屉检查器。
+- **Go + MyGo 全原生桌面（`native/`，无 Electron / 无 WebView2）** 基于 `github.com/egoist/mygo v1.0.0-beta.18` 构建，采用 Windows 11 Fluent 明暗主题、Mica 窗口背景、自绘标题栏和自适应检查器。
 - **单一 Harness + 自研内核**：每个任务是一个持久的 **AgentFusion Kernel** 会话（SQLite 会话树、多协议模型网关、内置工具、上下文预算与压缩、审批闸门），配合五种任务方式预设（协作执行 / 文档交付 / 资料审阅 / 深度调研 / 桌面操作）与原生 `subagent` 并行/链式委派。
 - **安全与隔离设计**：
   - 受控子进程协议（`src/desktop/entry.js`）：回环 `127.0.0.1:0` + 每实例 32 字节随机 Bearer 令牌 + 关闭静态根/CORS + Windows Job Object 进程树回收。
@@ -34,12 +34,13 @@ $env:AGENTFUSION_INSTALL_DIR = (Resolve-Path ..).Path
 go run ./cmd/agentfusion --data-root D:\AgentFusion-dev
 ```
 
-或构建单文件可执行程序运行：
+使用 MyGo 构建带 Daydream 图标的 Windows 程序，放在项目根目录以便找到本机服务。
 
 ```powershell
 cd native
-go build -o ..\temp\AgentFusion.exe ./cmd/agentfusion
-..\temp\AgentFusion.exe --install-dir D:\AgentFusion --data-root D:\AgentFusion-dev
+go tool mygo build -skip-installer
+Copy-Item -LiteralPath ..\out\native\windows-amd64\AgentFusion.exe -Destination ..\AgentFusion.exe
+..\AgentFusion.exe --data-root D:\AgentFusion-dev
 ```
 
 ### 2. 运行本机服务 / 浏览器工作台（对照与无界面模式）
@@ -61,7 +62,8 @@ npm start -- --data-root D:\AgentFusion-dev
 | --- | --- |
 | 新建任务 | 1–16000 字符大输入框、5 种任务方式预设、项目绑定、可选标题、思考强度（默认/低/中/高）、最多 3 份参考资料（每份 ≤100 KB，支持 `txt/md/csv/json/yaml/yml/log`） |
 | 任务会话 | 流式 Markdown 正文与长回复分块虚拟列表、思考/工具/子代理折叠卡片、内联审批（含多条计数、前台接管单次限制与永久授权二次确认）、停止当前回合、验收、重命名、删除确认 |
-| 右侧检查器 | 分组列出输入资料与交付物；上下文水位、主/子代理 token 用量与压缩状态 |
+| 审阅队列 | 逐项查看待验收任务的交付结论、交付物和执行回顾，可退回修改或标记已验收 |
+| 右侧检查器 | 分组列出输入资料与交付物，支持文本预览和 Markdown 渲染，可查看上下文水位、主/子代理 token 用量与压缩状态 |
 | 设置（v1） | **模型连接**（17 种服务商/自定义网关、只写 DPAPI 密钥、刷新目录、手动模型验证）、**审批模式**（`smart / ask / yolo`）、**关于**（版本/内核/目录/模块状态/手动检查更新）；其余五区按里程碑逐步接入 |
 
 ## 连接模型
@@ -71,7 +73,7 @@ npm start -- --data-root D:\AgentFusion-dev
 ## 测试与验证
 
 ```powershell
-# Go 原生桌面测试 + 静态检查（当前 206 通过 / 12 包）
+# Go 原生桌面测试与静态检查
 cd native
 go test ./... -count=1
 go vet ./...
@@ -94,7 +96,7 @@ native/                Go + MyGo 原生桌面（独立 Go module，固定 mygo v
   internal/client/     回环 HTTP + 自研 SSE 读取器、类型化错误映射与脱敏
   internal/state/      纯不可变状态归并、请求代次与持久事件去重
   internal/views/      工作台三栏、设置页 v1、新任务表单、长回复分块时间线
-  internal/components/ Paper 明暗双主题与基础组件
+  internal/components/ Fluent 明暗双主题与基础组件
   internal/platform/   Windows DPAPI 与数据根排他锁
   internal/prefs/      版本化原子偏好存储
 src/desktop/           Node 桌面受控启动入口、NDJSON 控制帧协议与凭据桥适配

@@ -57,6 +57,7 @@ func HostLauncher(opts host.Options) Launcher {
 				_ = inst.Kill()
 				return inst.Close()
 			},
+			Close: inst.Close,
 		}, nil
 	}
 }

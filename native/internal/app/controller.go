@@ -62,6 +62,9 @@ type Service struct {
 	Stderr   func() string
 	Shutdown func() error
 	Kill     func() error
+	// Close releases the host side handles (pipes, job object) after a
+	// graceful Shutdown. Optional: nil means Kill already releases everything.
+	Close func() error
 }
 
 // Launcher starts the service (host.Launch in the real app).
@@ -75,6 +78,7 @@ type API interface {
 	Projects(ctx context.Context) (*client.ProjectList, error)
 	Sessions(ctx context.Context, projectID string) (*client.SessionList, error)
 	Session(ctx context.Context, id string) (*client.Session, error)
+	FilePreview(ctx context.Context, sessionID, fileID string) (*client.FilePreview, error)
 	Approvals(ctx context.Context) (*client.Approvals, error)
 	ApprovalsAudit(ctx context.Context) ([]client.ApprovalAuditEntry, error)
 	ApprovalMode(ctx context.Context) (*client.ApprovalModeResult, error)
@@ -118,8 +122,6 @@ type Options struct {
 	// inside the root view body and MyGo only allows signal writes there in
 	// event handlers or Watch apply.
 	InitialEffort *views.Effort
-	// Notify shows a placeholder message (mygo.Dialog.Message in cmd).
-	Notify func(title, message string)
 	// PickFiles opens an OS file picker to select input materials for a new task
 	// (wired to mygo.Dialog.Open in cmd).
 	PickFiles func() ([]string, error)
@@ -139,9 +141,6 @@ type Options struct {
 func (o Options) withDefaults() Options {
 	if o.NewAPI == nil {
 		o.NewAPI = func(baseURL, token string) (API, error) { return client.New(baseURL, token) }
-	}
-	if o.Notify == nil {
-		o.Notify = func(string, string) {}
 	}
 	if o.HealthInterval <= 0 {
 		o.HealthInterval = 20 * time.Second
@@ -181,14 +180,22 @@ type Controller struct {
 	selected  string
 
 	snap          state.Snapshot
+	pending       map[string]*streamUpdate // per open block; protected by mu, sealed by a structural publish
 	dedupe        *state.Dedupe
 	gen           state.Generation
-	sessions      map[string]*client.Session
+	sessions      map[string]fetchedSession
 	contexts      map[string]*client.SessionContextReport
 	approvalsRaw  map[string]client.Approval
 	projects      []client.Project
 	presets       []client.Preset
 	defaultPreset string
+	// health is the latest /api/health answer (probeLoop / connect), reused
+	// by the settings snapshot instead of a fourth parallel request.
+	health *client.Health
+	// freshInstall records the last loadSession install of the selected
+	// session that is still authoritative; while it matches, the debounced
+	// refresh skips refetching that session (see sessionFreshLocked).
+	freshInstall freshInstall
 
 	refreshMu  sync.Mutex
 	dirty      bool
@@ -209,6 +216,7 @@ type Controller struct {
 	streamID  string
 	pushed    string
 	detailSig string
+	detail    *views.SessionDetail
 }
 
 // New creates a controller with an empty model in the starting phase.
@@ -222,7 +230,7 @@ func New(opts Options) *Controller {
 		model:         model,
 		phase:         PhaseStarting,
 		conn:          views.ConnStarting,
-		sessions:      map[string]*client.Session{},
+		sessions:      map[string]fetchedSession{},
 		contexts:      map[string]*client.SessionContextReport{},
 		approvalsRaw:  map[string]client.Approval{},
 		approvalState: map[string]string{},
@@ -232,6 +240,65 @@ func New(opts Options) *Controller {
 	c.failure.DataRoot = opts.DataRoot
 	c.act = c.buildActions()
 	return c
+}
+
+// fetchedSession 是 c.sessions 里每个会话驻留的瘦身形态：只拷贝投影层实际
+// 读取的字段（列表行的预设/模型、详情头的标题/状态/文件、退出保护的
+// busy/state、停止按钮的 active 回合）。完整的 client.Session（含全部
+// Messages 与 usage/subagents 等原始块）从不驻留——当前会话的消息全文装在
+// state.Snapshot 里，切换会话时由 loadSession 重新拉取（GET /api/sessions/:id），
+// 所以这里不保留也不会丢用户可见数据。
+type fetchedSession struct {
+	Title        string
+	State        string
+	Busy         bool
+	PresetLabel  string
+	Model        string // "" = 服务端没有模型
+	ProjectID    string // "" = 未绑定项目
+	ActiveTurnID string // "" = 没有在跑的回合
+	UpdatedAt    string
+	Files        []client.File
+}
+
+// slimSession 把一次会话响应（列表行或全量快照）投影成驻留形态。
+func slimSession(s *client.Session) fetchedSession {
+	out := fetchedSession{
+		Title:       s.Title,
+		State:       s.State,
+		Busy:        s.Busy,
+		PresetLabel: s.PresetLabel,
+		UpdatedAt:   s.UpdatedAt,
+		Files:       append([]client.File(nil), s.Files...),
+	}
+	if s.Model != nil {
+		out.Model = *s.Model
+	}
+	if s.ProjectID != nil {
+		out.ProjectID = *s.ProjectID
+	}
+	if s.ActiveTurnID != nil {
+		out.ActiveTurnID = *s.ActiveTurnID
+	}
+	return out
+}
+
+// freshInstall 是「选中会话的权威快照已装进内存」的凭证：安装前的请求代次
+// 与事件 mark，加上快照自身的 updated_at。三者仍与当前状态一致时，防抖刷新
+// 可以跳过对该会话的重复 GET（loadSession 刚装好的数据就是权威数据）。
+type freshInstall struct {
+	id        string
+	gen       uint64
+	mark      uint64
+	updatedAt string
+}
+
+// invalidateFreshInstall 撤销「已装好权威快照」的凭证：任何会改变服务端状态
+// 的用户动作、流恢复、探活恢复之后，内存不再能证明自己仍是权威，下一次刷新
+// 必须重拉选中会话。
+func (c *Controller) invalidateFreshInstall() {
+	c.mu.Lock()
+	c.freshInstall = freshInstall{}
+	c.mu.Unlock()
 }
 
 // Model returns the view model the workbench renders.
@@ -348,12 +415,18 @@ func (c *Controller) Close() {
 }
 
 // stopService asks the service to stop and forces it down when it refuses.
+// Both paths must release the host handles: after a graceful Shutdown the
+// child has already exited, so Close only drops the pipes and the job object
+// (its isExited guard never kills a live process); Kill closes them itself.
 func (c *Controller) stopService(svc *Service) {
 	if svc == nil {
 		return
 	}
 	if svc.Shutdown != nil {
 		if err := svc.Shutdown(); err == nil {
+			if svc.Close != nil {
+				_ = svc.Close()
+			}
 			return
 		}
 	}
@@ -466,13 +539,15 @@ func (c *Controller) connect(ctx context.Context) (*Service, API, error) {
 	}
 	c.mu.Lock()
 	c.modelOK = modelReady(h)
+	c.health = h
 	c.snap = state.Snapshot{}
 	c.dedupe = state.NewDedupe(0)
-	c.gen = state.Generation{}
-	c.sessions = map[string]*client.Session{}
+	c.gen.Next() // invalidate requests from the previous service instance
+	c.sessions = map[string]fetchedSession{}
 	c.contexts = map[string]*client.SessionContextReport{}
 	c.approvalsRaw = map[string]client.Approval{}
 	c.approvalState = map[string]string{}
+	c.freshInstall = freshInstall{}
 	c.api = api
 	c.mu.Unlock()
 
@@ -609,11 +684,41 @@ func (c *Controller) handleEvent(ev client.Event) {
 	}
 
 	c.mu.Lock()
-	c.snap = c.snap.Apply(se, c.dedupe)
 	recovered := c.conn != views.ConnOnline
 	if recovered {
-		// A frame is proof of life: the stream is back.
+		// A frame is proof of life: the stream is back. Events may have been
+		// missed while it was down, so the next refresh must refetch.
 		c.conn = views.ConnOnline
+		c.freshInstall = freshInstall{}
+	}
+	if sid, ok := liveSessionID(se.Topic); ok && !durable {
+		before := c.snap.Live
+		live, idx := c.snap.MergeLive(sid, se.Payload)
+		if idx >= 0 {
+			c.snap.Live = live
+		}
+		if !recovered && (idx < 0 || sid != c.selected) {
+			c.mu.Unlock()
+			return
+		}
+		if !recovered && growingMainText(before, live, idx) {
+			flush := c.queueTextLocked(live[idx])
+			c.mu.Unlock()
+			if flush != nil {
+				c.postToMain(flush)
+			}
+			return
+		}
+		if !recovered && growingThinking(before, live, idx) {
+			flush := c.queueThinkingLocked(live[idx])
+			c.mu.Unlock()
+			if flush != nil {
+				c.postToMain(flush)
+			}
+			return
+		}
+	} else {
+		c.snap = c.snap.Apply(se, c.dedupe)
 	}
 	c.mu.Unlock()
 
@@ -625,6 +730,122 @@ func (c *Controller) handleEvent(ev client.Event) {
 	if recovered {
 		c.markDirty()
 	}
+}
+
+type streamUpdate struct{ id, text string }
+
+func liveSessionID(topic string) (string, bool) {
+	rest, ok := strings.CutPrefix(topic, "session.")
+	id, turn := strings.CutSuffix(rest, ".turn_event")
+	return id, ok && turn && id != ""
+}
+
+// First text, thinking, tools and seals still need a full projection.
+func growingMainText(before, live []state.LiveTurn, idx int) bool {
+	if idx < 0 || idx >= len(before) || before[idx].Text == "" ||
+		len(live[idx].Text) <= len(before[idx].Text) || live[idx].Key.RunID != "" {
+		return false
+	}
+	for _, later := range live[idx+1:] {
+		if later.Key.SessionID == live[idx].Key.SessionID && later.Key.RunID == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// growingThinking reports a pure thinking delta: the main agent's turn
+// appended to its thinking buffer and nothing structural moved (text, sealed
+// segments and timeline are untouched), so the frame needs no projection.
+func growingThinking(before, live []state.LiveTurn, idx int) bool {
+	if idx < 0 || idx >= len(before) || before[idx].Thinking == "" ||
+		len(live[idx].Thinking) <= len(before[idx].Thinking) || live[idx].Key.RunID != "" {
+		return false
+	}
+	if live[idx].Text != before[idx].Text ||
+		len(live[idx].Sealed) != len(before[idx].Sealed) ||
+		len(live[idx].Timeline) != len(before[idx].Timeline) {
+		return false
+	}
+	return true
+}
+
+// queueStreamLocked schedules at most one coalescing callback per open block
+// (the streaming text block and the thinking block can be pending at the same
+// time). A structural publish already includes the cumulative text and
+// supersedes every queued callback.
+func (c *Controller) queueStreamLocked(id, sid, text string, push func(string)) func() {
+	if c.pending == nil {
+		c.pending = map[string]*streamUpdate{}
+	}
+	if queued := c.pending[id]; queued != nil {
+		queued.text = text
+		return nil
+	}
+	update := &streamUpdate{id: id, text: text}
+	c.pending[id] = update
+	return func() {
+		c.mu.Lock()
+		if c.pending[id] != update {
+			c.mu.Unlock()
+			return
+		}
+		delete(c.pending, id)
+		text := update.text
+		c.mu.Unlock()
+		push(text)
+	}
+}
+
+// queueTextLocked rides the views Live channel: AppendChunk appends the delta
+// without rebuilding any block list.
+func (c *Controller) queueTextLocked(turn state.LiveTurn) func() {
+	id, sid := openBlockID(turn), turn.Key.SessionID
+	return c.queueStreamLocked(id, sid, turn.Text, func(text string) {
+		if c.streamID == id && c.model.Selected.Peek() == sid {
+			c.pushStream(id, text)
+		}
+	})
+}
+
+// queueThinkingLocked coalesces thinking deltas. views renders thinking from
+// the block body (KindThinking blocks never ride the Live channel), so the
+// flush patches one block of the last projection instead of rebuilding it.
+func (c *Controller) queueThinkingLocked(turn state.LiveTurn) func() {
+	id, sid := thinkingBlockID(turn), turn.Key.SessionID
+	return c.queueStreamLocked(id, sid, turn.Thinking, func(text string) {
+		c.patchThinking(id, sid, text)
+	})
+}
+
+// patchThinking swaps the thinking body of the last projected detail without a
+// full projection. It runs on the main thread only, after every projection
+// queued before it, and a newer publish always supersedes it first (its slot
+// was cleared), so the cached body is a prefix of text.
+func (c *Controller) patchThinking(id, sid, text string) {
+	if c.model.Selected.Peek() != sid || c.detail == nil || c.detail.ID != sid {
+		return
+	}
+	at := -1
+	for i := range c.detail.Blocks {
+		if c.detail.Blocks[i].ID == id {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return
+	}
+	if body := c.detail.Blocks[at].Body; body == text || (body != "" && !strings.HasPrefix(text, body)) {
+		// Already current, or a newer projection already carried more thinking.
+		return
+	}
+	next := *c.detail
+	next.Blocks = append(append([]views.Block(nil), c.detail.Blocks[:at]...), c.detail.Blocks[at:]...)
+	next.Blocks[at].Body = text
+	c.detail = &next
+	c.detailSig = detailSignature(&next)
+	c.model.SetDetail(&next)
 }
 
 // probeLoop is the health probe that decides ConnDegraded / ConnOffline and
@@ -645,27 +866,43 @@ func (c *Controller) probeLoop(ctx context.Context, api API) {
 				c.mu.Lock()
 				wasDown := c.conn != views.ConnOnline
 				c.conn = views.ConnOnline
-				c.modelOK = modelReady(h)
+				ready := modelReady(h)
+				modelChanged := c.modelOK != ready
+				c.modelOK = ready
+				c.health = h
+				if wasDown {
+					// The service was unreachable: persistent events may have
+					// been missed, so the repair refresh must refetch.
+					c.freshInstall = freshInstall{}
+				}
 				c.mu.Unlock()
 				failingSince = time.Time{}
 				if wasDown {
 					c.markDirty()
 				}
-				c.publish()
+				// 稳态（在线且模型就绪结论没变）不投影：SSE 事件自会驱动 UI。
+				if wasDown || modelChanged {
+					c.publish()
+				}
 				continue
 			}
 			if failingSince.IsZero() {
 				failingSince = time.Now()
 			}
 			c.mu.Lock()
+			before := c.conn
 			switch {
 			case time.Since(failingSince) >= c.opts.OfflineAfter:
 				c.conn = views.ConnOffline
 			case c.conn == views.ConnOnline:
 				c.conn = views.ConnDegraded
 			}
+			moved := c.conn != before
 			c.mu.Unlock()
-			c.publish()
+			// 持续 Degraded（还没到 Offline 窗口）不重复投影。
+			if moved {
+				c.publish()
+			}
 		}
 	}
 }
@@ -719,7 +956,11 @@ func (c *Controller) reqCtx() (context.Context, context.CancelFunc) {
 }
 
 // reloadAll refetches the session list, the current session snapshot, the
-// approvals and the projects, then publishes the merged view state.
+// approvals and the projects, then publishes the merged view state. The four
+// list requests are independent and go out in parallel (hand-rolled
+// goroutines + WaitGroup: no golang.org/x/sync dependency); their results are
+// installed in the original order so the selected session's authoritative
+// snapshot still lands last, via loadSession below.
 func (c *Controller) reloadAll(ctx context.Context) {
 	c.mu.Lock()
 	api := c.api
@@ -728,49 +969,70 @@ func (c *Controller) reloadAll(ctx context.Context) {
 	if api == nil {
 		return
 	}
-	if list, err := api.Sessions(ctx, ""); err == nil && list != nil {
+	var (
+		wg           sync.WaitGroup
+		list         *client.SessionList
+		listErr      error
+		projectList  *client.ProjectList
+		projectsErr  error
+		presetList   *client.PresetsResponse
+		presetsErr   error
+		approvalList *client.Approvals
+		approvalsErr error
+	)
+	wg.Add(4)
+	go func() { defer wg.Done(); list, listErr = api.Sessions(ctx, "") }()
+	go func() { defer wg.Done(); projectList, projectsErr = api.Projects(ctx) }()
+	go func() { defer wg.Done(); presetList, presetsErr = api.Presets(ctx) }()
+	go func() { defer wg.Done(); approvalList, approvalsErr = api.Approvals(ctx) }()
+	wg.Wait()
+
+	// sel 的列表行 updated_at：与已安装快照比较，谁新谁权威。
+	selUpdatedAt := ""
+	if listErr == nil && list != nil {
 		summaries := make([]state.SessionSummary, 0, len(list.Sessions))
+		c.mu.Lock()
 		for i := range list.Sessions {
 			s := &list.Sessions[i]
 			sid := sessionIDOf(s)
 			if sid == "" {
 				continue
 			}
-			summary := sessionToStateSnapshot(s).Summary
-			summaries = append(summaries, summary)
+			summaries = append(summaries, sessionToStateSnapshot(s).Summary)
+			// 列表行比已驻留的快照瘦（没有 files 等），只补缺不覆盖。
 			if _, ok := c.sessions[sid]; !ok {
-				c.mu.Lock()
-				c.sessions[sid] = s
-				c.mu.Unlock()
+				c.sessions[sid] = slimSession(s)
+			}
+			if sid == sel {
+				selUpdatedAt = s.UpdatedAt
 			}
 		}
 		active := ""
 		if list.ActiveProjectID != nil {
 			active = *list.ActiveProjectID
 		}
-		c.mu.Lock()
 		c.snap = c.snap.ApplySessions(summaries, active)
 		c.mu.Unlock()
 	}
-	if pl, err := api.Projects(ctx); err == nil && pl != nil {
+	if projectsErr == nil && projectList != nil {
 		c.mu.Lock()
-		c.projects = pl.Projects
+		c.projects = projectList.Projects
 		c.mu.Unlock()
 	}
-	if pr, err := api.Presets(ctx); err == nil && pr != nil && len(pr.Presets) > 0 {
+	if presetsErr == nil && presetList != nil && len(presetList.Presets) > 0 {
 		c.mu.Lock()
-		c.presets = pr.Presets
-		c.defaultPreset = pr.DefaultPreset
+		c.presets = presetList.Presets
+		c.defaultPreset = presetList.DefaultPreset
 		c.mu.Unlock()
-		opts := viewPresets(pr.Presets, pr.DefaultPreset)
-		defKey := pr.DefaultPreset
+		opts := viewPresets(presetList.Presets, presetList.DefaultPreset)
+		defKey := presetList.DefaultPreset
 		c.postToMain(func() { c.model.SetPresets(opts, defKey) })
 	}
-	if ap, err := api.Approvals(ctx); err == nil && ap != nil {
+	if approvalsErr == nil && approvalList != nil {
 		c.mu.Lock()
-		pending := make([]state.Approval, 0, len(ap.Approvals))
-		raw := make(map[string]client.Approval, len(ap.Approvals))
-		for _, a := range ap.Approvals {
+		pending := make([]state.Approval, 0, len(approvalList.Approvals))
+		raw := make(map[string]client.Approval, len(approvalList.Approvals))
+		for _, a := range approvalList.Approvals {
 			if a.ID == "" {
 				continue
 			}
@@ -785,9 +1047,38 @@ func (c *Controller) reloadAll(ctx context.Context) {
 		c.forgetResolvedApprovals()
 	}
 	if sel != "" {
-		c.loadSession(ctx, api, sel)
+		// loadSession 刚安装过、且之后没有任何代次/mark/列表行变化的会话，
+		// 内存里已经是权威数据，刷新不必重复拉取。
+		c.mu.Lock()
+		fresh := c.sessionFreshLocked(sel, selUpdatedAt)
+		c.mu.Unlock()
+		if !fresh {
+			c.loadSession(ctx, api, sel)
+		}
 	}
 	c.publish()
+}
+
+// sessionFreshLocked reports whether the selected session's authoritative
+// snapshot is already installed and still current: the same request epoch (no
+// newer load started), the same event mark (no persistent event for the
+// session), a snapshot that knows its own updated_at, and a session list that
+// carries no newer row for it. The caller holds c.mu.
+func (c *Controller) sessionFreshLocked(id, listUpdatedAt string) bool {
+	st := c.freshInstall
+	if st.id == "" || st.id != id || c.snap.CurrentSessionID != id {
+		return false
+	}
+	if c.gen.Stale(st.gen) || c.snap.Mark != st.mark {
+		return false
+	}
+	// 装来的快照不知道自己的 updated_at 时无法证明谁更新，保守重拉。
+	if st.updatedAt == "" {
+		return false
+	}
+	// 服务端时间戳是 toISOString() 的 UTC 定长格式，字典序即时间序；
+	// 列表里没有这一行（列表更旧）也算不比缓存新。
+	return listUpdatedAt == "" || listUpdatedAt <= st.updatedAt
 }
 
 func (c *Controller) forgetResolvedApprovals() {
@@ -808,29 +1099,50 @@ func (c *Controller) forgetResolvedApprovals() {
 
 // loadSession fetches GET /api/sessions/:id and installs it when the response
 // is still current: the generation and the event mark captured before the
-// request guard against a stale response overwriting newer state.
+// request guard against a stale response overwriting newer state. The session
+// snapshot and its context-usage report are independent and fetched in
+// parallel.
 func (c *Controller) loadSession(ctx context.Context, api API, id string) {
 	if id == "" {
 		return
 	}
 	c.mu.Lock()
+	if c.selected != id {
+		c.mu.Unlock()
+		return
+	}
 	tok := c.snap.LoadToken(&c.gen)
 	c.mu.Unlock()
 
-	sess, err := api.Session(ctx, id)
-	if err != nil || sess == nil {
+	var (
+		wg      sync.WaitGroup
+		sess    *client.Session
+		sessErr error
+		report  *client.SessionContextReport
+	)
+	wg.Add(2)
+	go func() { defer wg.Done(); sess, sessErr = api.Session(ctx, id) }()
+	go func() { defer wg.Done(); report, _ = api.SessionContext(ctx, id) }()
+	wg.Wait()
+	if sessErr != nil || sess == nil {
 		return
 	}
-	report, _ := api.SessionContext(ctx, id)
 
 	c.mu.Lock()
+	if c.selected != id || c.gen.Stale(tok.Gen) {
+		c.mu.Unlock()
+		return
+	}
 	next, ok := c.snap.ApplyCurrentSnapshot(sessionToStateSnapshot(sess), tok, &c.gen)
 	if ok {
 		c.snap = next
-	}
-	c.sessions[id] = sess
-	if report != nil {
-		c.contexts[id] = report
+		c.sessions[id] = slimSession(sess)
+		if report != nil {
+			c.contexts[id] = report
+		}
+		// 记下「这份权威数据已安装」：代次/mark/列表行都没动过时，
+		// 紧随其后的防抖刷新可以跳过对同一会话的重复拉取。
+		c.freshInstall = freshInstall{id: id, gen: tok.Gen, mark: tok.Mark, updatedAt: sess.UpdatedAt}
 	}
 	c.mu.Unlock()
 	if !ok {
@@ -856,6 +1168,7 @@ type viewState struct {
 // publish projects the current state and applies it on the main thread.
 func (c *Controller) publish() {
 	c.mu.Lock()
+	c.pending = nil
 	ws := c.viewStateLocked()
 	c.mu.Unlock()
 	c.postToMain(func() { c.applyView(ws) })
@@ -894,11 +1207,9 @@ func (c *Controller) viewSessionsLocked() []views.SessionSummary {
 			row.ProjectID = *s.ProjectID
 			row.ProjectName = names[*s.ProjectID]
 		}
-		if fetched := c.sessions[s.SessionID]; fetched != nil {
+		if fetched, ok := c.sessions[s.SessionID]; ok {
 			row.Mode = fetched.PresetLabel
-			if fetched.Model != nil {
-				row.Model = *fetched.Model
-			}
+			row.Model = fetched.Model
 		}
 		out = append(out, row)
 	}
@@ -908,7 +1219,7 @@ func (c *Controller) viewSessionsLocked() []views.SessionSummary {
 // viewDetailLocked builds the snapshot of one session.
 func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, string) {
 	names := projectNameIndex(c.projects)
-	fetched := c.sessions[id]
+	fetched, hasFetched := c.sessions[id]
 	detail := &views.SessionDetail{ID: id}
 
 	var stateText string
@@ -922,7 +1233,7 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 			break
 		}
 	}
-	if fetched != nil {
+	if hasFetched {
 		if detail.Title == "" {
 			detail.Title = fetched.Title
 		}
@@ -930,11 +1241,9 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 			stateText = fetched.State
 		}
 		detail.Mode = fetched.PresetLabel
-		if fetched.Model != nil {
-			detail.Model = *fetched.Model
-		}
-		if detail.ProjectName == "" && fetched.ProjectID != nil {
-			detail.ProjectName = names[*fetched.ProjectID]
+		detail.Model = fetched.Model
+		if detail.ProjectName == "" && fetched.ProjectID != "" {
+			detail.ProjectName = names[fetched.ProjectID]
 		}
 		detail.Inputs, detail.Deliverables = fileItems(fetched.Files)
 		detail.UpdatedAt = timeLabel(fetched.UpdatedAt, time.Now())
@@ -991,8 +1300,7 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 	return detail, streamID, streamText
 }
 
-// applyView writes the projection into views.Model. It runs on the main
-// thread only, and is the only place that touches the model's signals.
+// applyView and pushStream update views.Model only on the main thread.
 func (c *Controller) applyView(ws viewState) {
 	m := c.model
 	m.SetConn(ws.conn)
@@ -1008,6 +1316,8 @@ func (c *Controller) applyView(ws viewState) {
 		c.streamID, c.pushed = ws.streamID, ""
 	}
 	// 2) 结构变了才整体换快照；纯文本增量不动块列表。
+	// c.detail 始终指向最近一次投影，patchThinking 在它之上做单块替换。
+	c.detail = ws.detail
 	if sig := detailSignature(ws.detail); sig != c.detailSig {
 		c.detailSig = sig
 		if ws.detail != nil {
@@ -1015,17 +1325,20 @@ func (c *Controller) applyView(ws viewState) {
 		}
 	}
 	// 3) 增量：只把还没推过的部分追加到流式正文块。
-	if ws.streamID == "" {
+	c.pushStream(ws.streamID, ws.streamText)
+}
+
+func (c *Controller) pushStream(id, text string) {
+	if id == "" {
 		return
 	}
-	if !strings.HasPrefix(ws.streamText, c.pushed) {
-		// state 回退（极少见）：这一帧不推，等权威快照校准。
-		c.pushed = ""
+	if !strings.HasPrefix(text, c.pushed) {
+		// A delayed projection must not reset the offset and replay old text.
 		return
 	}
-	if delta := ws.streamText[len(c.pushed):]; delta != "" {
-		if m.AppendChunk(ws.streamID, delta) {
-			c.pushed = ws.streamText
+	if delta := text[len(c.pushed):]; delta != "" {
+		if c.model.AppendChunk(id, delta) {
+			c.pushed = text
 		}
 	}
 }
@@ -1055,7 +1368,7 @@ func (c *Controller) buildActions() views.Actions {
 		OnCheckUpdate:         c.actionCheckUpdate,
 		OnToggleTheme:         c.actionToggleTheme,
 		OnChangeEffort:        c.actionChangeEffort,
-		OnOpenFile:            c.actionOpenFile,
+		LoadPreview:           c.loadPreview,
 	}
 }
 
@@ -1077,6 +1390,8 @@ func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 	if !c.submitting.CompareAndSwap(false, true) {
 		return
 	}
+	// 即将改变服务端状态：内存快照不再自证权威，随后的刷新须重拉。
+	c.invalidateFreshInstall()
 	c.mu.Lock()
 	api, offline := c.api, c.conn.Offline()
 	c.mu.Unlock()
@@ -1128,7 +1443,7 @@ func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 		id := sessionIDOf(sess)
 		c.mu.Lock()
 		c.selected = id
-		c.sessions[id] = sess
+		c.sessions[id] = slimSession(sess)
 		c.gen.Next()
 		c.mu.Unlock()
 		c.postToMain(func() {
@@ -1250,6 +1565,8 @@ func (c *Controller) actionSubmit(text string) {
 	if !c.submitting.CompareAndSwap(false, true) {
 		return
 	}
+	// 即将改变服务端状态：内存快照不再自证权威，随后的刷新须重拉。
+	c.invalidateFreshInstall()
 
 	c.mu.Lock()
 	api, sel, offline := c.api, c.selected, c.conn.Offline()
@@ -1278,7 +1595,7 @@ func (c *Controller) actionSubmit(text string) {
 			id := sessionIDOf(sess)
 			c.mu.Lock()
 			c.selected = id
-			c.sessions[id] = sess
+			c.sessions[id] = slimSession(sess)
 			c.gen.Next()
 			c.mu.Unlock()
 			c.postToMain(func() {
@@ -1328,6 +1645,7 @@ func (c *Controller) actionDeleteSession(id string) {
 	if id == "" {
 		return
 	}
+	c.invalidateFreshInstall()
 	c.mu.Lock()
 	api := c.api
 	c.mu.Unlock()
@@ -1370,6 +1688,7 @@ func (c *Controller) actionRenameSession(id, title string) {
 	if id == "" || title == "" {
 		return
 	}
+	c.invalidateFreshInstall()
 	c.mu.Lock()
 	api := c.api
 	c.mu.Unlock()
@@ -1388,7 +1707,7 @@ func (c *Controller) actionRenameSession(id, title string) {
 			return
 		}
 		c.mu.Lock()
-		c.sessions[id] = sess
+		c.sessions[id] = slimSession(sess)
 		if raw, merr := json.Marshal(sessionToStateSnapshot(sess).Summary); merr == nil {
 			c.snap = c.snap.Apply(state.Event{Topic: "session." + id + ".updated", Payload: raw}, nil)
 		}
@@ -1402,15 +1721,27 @@ func (c *Controller) actionRenameSession(id, title string) {
 	}()
 }
 
-// actionStop 停止当前回合。回合 ID 来自快照；没有可确认的回合先刷新，
-// 不盲发空 ID（DESKTOP_PROTOCOL §4）。
+// actionStop 停止当前回合。回合 ID 优先取内存（state 的活动回合表、已装
+// 快照的 active、流式 live 回合都拿不到时才用一次 GET /api/sessions/:id
+// 兜底确认），不盲发空 ID（DESKTOP_PROTOCOL §4）。
 func (c *Controller) actionStop() {
+	c.invalidateFreshInstall()
 	c.mu.Lock()
 	api, sel := c.api, c.selected
 	turn := c.snap.ActiveTurns[sel]
 	if turn == "" && sel != "" {
-		if s := c.sessions[sel]; s != nil && s.ActiveTurnID != nil {
-			turn = *s.ActiveTurnID
+		if s, ok := c.sessions[sel]; ok {
+			turn = s.ActiveTurnID
+		}
+	}
+	if turn == "" && sel != "" {
+		// 流式 live 回合（同回合的 turn_id）也能定位正在跑的回合，
+		// 避免只为拿 active 而全量拉一次会话快照。
+		for _, live := range c.snap.Live {
+			if live.Key.SessionID == sel && live.Key.TurnID != "" {
+				turn = live.Key.TurnID
+				break
+			}
 		}
 	}
 	c.mu.Unlock()
@@ -1450,6 +1781,7 @@ func (c *Controller) actionStop() {
 
 // actionAccept 验收当前会话；以返回的快照为准。
 func (c *Controller) actionAccept() {
+	c.invalidateFreshInstall()
 	c.mu.Lock()
 	api, sel := c.api, c.selected
 	c.mu.Unlock()
@@ -1468,7 +1800,7 @@ func (c *Controller) actionAccept() {
 		}
 		if sess != nil {
 			c.mu.Lock()
-			c.sessions[sel] = sess
+			c.sessions[sel] = slimSession(sess)
 			if raw, merr := json.Marshal(sessionToStateSnapshot(sess).Summary); merr == nil {
 				c.snap = c.snap.Apply(state.Event{Topic: "session." + sel + ".updated", Payload: raw}, nil)
 			}
@@ -1489,6 +1821,7 @@ func (c *Controller) actionApproval(id string, d views.ApprovalDecision) {
 	if id == "" {
 		return
 	}
+	c.invalidateFreshInstall()
 	decision, scope := approvalWire(d)
 
 	c.approvalMu.Lock()
@@ -1560,6 +1893,12 @@ func (c *Controller) actionRefresh() {
 		c.Retry()
 		return
 	}
+	// 手动刷新代表用户明确要求最新数据：不跳过刚安装过的会话。
+	c.invalidateFreshInstall()
+	if phase == PhaseError || dead || api == nil {
+		c.Retry()
+		return
+	}
 	go func() {
 		ctx, cancel := c.reqCtx()
 		defer cancel()
@@ -1574,12 +1913,31 @@ func (c *Controller) actionToggleTheme() {
 	}
 }
 
-// actionOpenFile 是文件预览的占位：不实现预览。
-func (c *Controller) actionOpenFile(id string) {
-	if id == "" {
-		return
+// loadPreview runs off the UI thread. Closing the view cancels the request.
+func (c *Controller) loadPreview(ctx context.Context, sessionID, fileID string) views.Preview {
+	c.mu.Lock()
+	api := c.api
+	c.mu.Unlock()
+	if api == nil {
+		return views.Preview{Notice: "服务未连接，暂时无法预览"}
 	}
-	c.opts.Notify("文件预览", "文件预览将在后续阶段接入；本次不打开 "+id+"。")
+	ctx, cancel := context.WithTimeout(ctx, c.opts.RequestTimeout)
+	defer cancel()
+	p, err := api.FilePreview(ctx, sessionID, fileID)
+	switch {
+	case errors.Is(err, client.ErrNotFound):
+		return views.Preview{Notice: "文件不存在或已移除"}
+	case err != nil:
+		return views.Preview{Notice: "暂时无法读取文件"}
+	case p.Binary:
+		return views.Preview{Notice: "此文件格式暂不支持文本预览"}
+	case p.Truncated:
+		return views.Preview{Text: p.Content, Notice: "文件较大，仅显示部分内容"}
+	case p.Content == "":
+		return views.Preview{Notice: "文件为空"}
+	default:
+		return views.Preview{Text: p.Content}
+	}
 }
 
 // newRequestID 生成一提交一份的 32 位小写十六进制请求标识。

@@ -22,7 +22,6 @@ type Project struct {
 type ProjectList struct {
 	Projects        []Project       `json:"projects"`
 	ActiveProjectID *string         `json:"active_project_id"`
-	Raw             json.RawMessage `json:"-"`
 }
 
 // Projects performs GET /api/projects.
@@ -35,7 +34,6 @@ func (c *Client) Projects(ctx context.Context) (*ProjectList, error) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "GET /api/projects", Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -94,7 +92,6 @@ func (c *Client) CreateSession(ctx context.Context, req CreateSessionRequest) (*
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "POST /api/sessions", Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -103,7 +100,6 @@ type SendMessageResult struct {
 	Status    string          `json:"status"`
 	SessionID string          `json:"session_id"`
 	Message   json.RawMessage `json:"message"`
-	Raw       json.RawMessage `json:"-"`
 }
 
 // SendMessage performs POST /api/sessions/:id/messages. A 202 means the
@@ -128,7 +124,6 @@ func (c *Client) SendMessage(ctx context.Context, sessionID, content, thinkingLe
 			return nil, &Error{Kind: KindDecode, Op: "POST " + path, Err: err}
 		}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -179,7 +174,6 @@ func (c *Client) Accept(ctx context.Context, sessionID string) (*Session, error)
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "POST " + path, Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -209,7 +203,6 @@ func (c *Client) RenameSession(ctx context.Context, sessionID, title string) (*S
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "PATCH " + path, Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -235,7 +228,6 @@ type ApprovalDecisionResult struct {
 	Error    string          `json:"error"`
 	Status   string          `json:"status"`
 	Approval json.RawMessage `json:"approval"`
-	Raw      json.RawMessage `json:"-"`
 }
 
 // DecideApproval performs POST /api/approvals/:id with decision allow/deny,
@@ -262,7 +254,6 @@ func (c *Client) DecideApproval(ctx context.Context, id, decision, scope, by str
 			return nil, &Error{Kind: KindDecode, Op: "POST " + path, Err: err}
 		}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -284,7 +275,6 @@ type SessionContextReport struct {
 	SessionID string          `json:"session_id"`
 	Source    string          `json:"source"`
 	Members   []ContextMember `json:"members"`
-	Raw       json.RawMessage `json:"-"`
 }
 
 // SessionContext performs GET /api/sessions/:id/context.
@@ -301,7 +291,6 @@ func (c *Client) SessionContext(ctx context.Context, sessionID string) (*Session
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "GET " + path, Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 

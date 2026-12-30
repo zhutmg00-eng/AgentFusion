@@ -22,9 +22,6 @@ func (c *Controller) ActiveTaskCounts() (running, pendingApprovals int) {
 		}
 	}
 	for sid, sess := range c.sessions {
-		if sess == nil {
-			continue
-		}
 		st := strings.ToLower(strings.TrimSpace(sess.State))
 		if sess.Busy || st == "running" || st == "queued" {
 			seen[sid] = true

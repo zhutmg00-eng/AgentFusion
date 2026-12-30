@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"errors"
-	"strings"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"agentfusion/native/internal/client"
 	"agentfusion/native/internal/components"
 	"agentfusion/native/internal/views"
 )
@@ -31,7 +33,7 @@ func pump(t *testing.T, tt *ui.Tester, what string, cond func() bool) {
 func openRoot(t *testing.T, o RootOptions) *ui.Tester {
 	t.Helper()
 	tt := ui.NewTester(func() {
-		components.ApplyPaper(ui.Current())
+		components.ApplyFluent(ui.Current(), false)
 		Root(o)()
 	}, 1320, 860)
 	return tt
@@ -127,7 +129,7 @@ func TestRootErrorPageButtons(t *testing.T) {
 	}
 }
 
-// TestRootWorkbenchPhase 跑到工作台阶段：Paper 主题 + views.Workbench 的可访问文本。
+// TestRootWorkbenchPhase 跑到工作台阶段：Fluent 主题 + views.Workbench 的可访问文本。
 func TestRootWorkbenchPhase(t *testing.T) {
 	f := newFake(t)
 	l := &fakeLauncher{}
@@ -137,7 +139,7 @@ func TestRootWorkbenchPhase(t *testing.T) {
 	defer tt.Close()
 
 	pump(t, tt, "工作台出现", func() bool {
-		return tt.HasText("整理交付清单") && tt.HasText("AgentFusion")
+		return tt.HasText("整理交付清单") && tt.HasText("新建任务")
 	})
 	for _, name := range []string{"新任务", "开始任务", "设置", "切换主题"} {
 		if _, ok := tt.AccessNamed(name); !ok {
@@ -168,19 +170,42 @@ func TestRootWorkbenchPhase(t *testing.T) {
 	}
 }
 
-// TestRootSettingsAndPreviewPlaceholders 设置页已接真视图，文件预览保持占位。
-func TestRootSettingsAndPreviewPlaceholders(t *testing.T) {
-	var notices []string
-	c := New(Options{DataRoot: `D:\AgentFusion`, Notify: func(title, msg string) {
-		notices = append(notices, title+":"+msg)
-	}})
+func TestRootSettingsAndFilePreview(t *testing.T) {
+	c := New(Options{})
 	c.actionOpenSettings()
 	if !c.Model().SettingsOpen.Peek() {
 		t.Fatal("actionOpenSettings 应打开真实设置视图")
 	}
-	c.actionOpenFile("f1")
-	if len(notices) != 1 || !strings.Contains(notices[0], "文件预览") {
-		t.Fatalf("文件预览占位提示 = %v", notices)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Error("expected authenticated preview request")
+		}
+		switch r.URL.Path {
+		case "/api/sessions/s1/files/f1":
+			w.Write([]byte(`{"session_id":"s1","file_id":"f1","content":"# 结果","truncated":true}`))
+		case "/api/sessions/s1/files/f2":
+			w.Write([]byte(`{"session_id":"s1","file_id":"f2","binary":true}`))
+		case "/api/sessions/s1/files/f3":
+			w.Write([]byte(`{"session_id":"other","file_id":"f3","content":"wrong session"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	api, err := client.New(srv.URL, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.api = api
+	for id, want := range map[string]views.Preview{
+		"f1":      {Text: "# 结果", Notice: "文件较大，仅显示部分内容"},
+		"f2":      {Notice: "此文件格式暂不支持文本预览"},
+		"f3":      {Notice: "暂时无法读取文件"},
+		"missing": {Notice: "文件不存在或已移除"},
+	} {
+		if got := c.Actions().LoadPreview(t.Context(), "s1", id); got != want {
+			t.Errorf("%s: got %+v, want %+v", id, got, want)
+		}
 	}
 }
 

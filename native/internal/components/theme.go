@@ -1,8 +1,11 @@
-// Package components 提供 AgentFusion 原生界面的 Paper 主题、字体常量与工作台复用的小件。
+// Package components 提供 AgentFusion 原生界面的 Fluent 主题令牌、字体常量与 Win11 风格小件。
 //
 // 本包只依赖标准库与 MyGo（github.com/egoist/mygo v1.0.0-beta.18），
 // 不 import internal/{host,client,state,protocol}，不做文件、网络与进程 I/O：
 // 视图层只吃纯 Go 数据模型，外部实现从入口注入（DEV_CONVENTIONS §2.2）。
+//
+// 令牌的权威说明见 docs/DESIGN_TOKENS.md：视图代码只引用这里导出的颜色、间距、圆角、
+// 字阶、阴影与动效令牌，不写 hex、不写散落的魔法数。
 package components
 
 import (
@@ -10,15 +13,55 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// 4 DIP 间距基准与圆角（MYGO_SCREENS §1）。
+// ---------- 间距（4 DIP 基准） ----------
+
+// Space 是 4 DIP 间距基准；其余间距令牌都是它的整数倍。
 const (
-	Space    = 4 // 间距基准
-	RadiusSm = 4 // 行内小件
-	RadiusMd = 6 // 卡片、审批条、代码块
-	RadiusLg = 8 // 输入区
+	Space    = 4
+	SpaceXS  = 4
+	SpaceS   = 8
+	SpaceM   = 12
+	SpaceL   = 16
+	SpaceXL  = 20
+	Space2XL = 24
+	Space3XL = 32
+	Space4XL = 40
 )
 
-// 左栏与检查器的宽度，以及中栏的最小宽度：中栏不足 MinCenter 时检查器改为抽屉。
+// 卡片与面板的内边距：比 Win11 默认（12/16）略松，给中文正文留呼吸感。
+const (
+	PadCardY  = 16
+	PadCardX  = 20
+	PadPanelY = 16
+	PadPanelX = 16
+	PadPageY  = 20
+	PadPageX  = 28
+)
+
+// ---------- 圆角 ----------
+
+// 圆角令牌：整体比 Win11 默认（4/8）放大一档，读起来更圆润。
+const (
+	RadiusXs      = 4   // 指示条、细进度条两端、选中竖条
+	RadiusSm      = 6   // 行内小件：工具行、列表行、标签
+	RadiusControl = 8   // 按钮、输入框、选择器、InfoBar（也是 ui.Theme.Radius）
+	RadiusCard    = 12  // 卡片、Expander、输入卡、内容 Layer 左上角
+	RadiusOverlay = 16  // 弹层、对话框、抽屉
+	RadiusPill    = 999 // 徽标、计数、分段控件、状态胶囊
+)
+
+// ---------- 尺寸 ----------
+
+const (
+	TitleBarHeight = 42 // 自绘工具栏，实际高度至少容纳系统窗口按钮
+	ControlHeight  = 32 // 标准控件高度
+	NavItemHeight  = 36 // 导航项最小高度
+	// CaptionButtonsWidth 是 Windows 系统标题按钮（最小化/最大化/关闭）的保留宽度；
+	// 真机以 ui.Context.TitleBar().Right 为准，这里只在读不到时兜底。
+	CaptionButtonsWidth = 138
+)
+
+// 左栏与检查器的宽度，以及中栏的最小宽度：中栏不足 MinCenterWidth 时检查器改为抽屉。
 const (
 	SidebarWidth   = 232
 	InspectorWidth = 300
@@ -28,152 +71,307 @@ const (
 	DrawerThreshold = SidebarWidth + MinCenterWidth + InspectorWidth + 2
 )
 
-// palette 是 Paper 一套外观的色值。取自 docs/mygo-prototype/paper.json
-// （由 docs/mygo-prototype/sync-design.mjs 从 web/refine.css 生成），
-// 在这里以编译期常量固定：运行时不读 CSS，也不做主题推导。
+// ---------- 字阶（Win11 type ramp） ----------
+
+const (
+	FontSizeCaption   = 12
+	FontSizeBody      = 14
+	FontSizeBodyLarge = 18
+	FontSizeSubtitle  = 20
+	FontSizeTitle     = 28
+	FontSizeMono      = 12
+	FontSizeMonoSmall = 11
+	// FontSizeReading 是 Markdown 正文的阅读字号（比界面正文大一号，长文更易读）。
+	FontSizeReading = 15
+
+	LineHeightCaption   = 16.0 / 12
+	LineHeightBody      = 20.0 / 14
+	LineHeightBodyLarge = 24.0 / 18
+	LineHeightSubtitle  = 28.0 / 20
+	LineHeightTitle     = 36.0 / 28
+	LineHeightReading   = 1.6
+)
+
+// ---------- 颜色 ----------
+
+// 主色使用低饱和蓝灰，明暗两套分别保证按钮与文字的对比度。
+const (
+	accentLight = "#5C6D8A"
+	accentDark  = "#B5C6DF"
+)
+
+// palette 是 Fluent 一套外观的色值：Fluent 2 / WinUI 3 Common Theme Resources 在 Mica 底上的
+// 不透明近似。真机窗口底层是系统 Mica（WindowOptions.Vibrancy = VibrancyMica），Layer/Card
+// 叠在上面；截图、Win10 与 Linux 回退时用这里的不透明色。
 type palette struct {
-	Bg, Side, Surface, Surface2, Surface3       string
-	Line, LineStrong                            string
-	Text, Text2, Text3                          string
-	Accent, AccentHover, AccentText, AccentSoft string
-	Ink, InkHover, InkText                      string
-	Green, GreenSoft                            string
-	Amber, AmberSoft                            string
-	Red, RedSoft                                string
-	CodeBg, CodeText, InlineCodeBg              string
+	Mica, Layer, LayerAlt, Card, CardHover, CardPressed string
+	ControlStroke, ControlStrokeStrong, CardStroke      string
+	Divider, Subtle, SubtlePressed, ControlFill, Smoke  string
+	CodeBg, CodeText, InlineCodeBg                      string
+	Text, Text2, Text3                                  string
+	AccentHover, AccentPressed, AccentOn, AccentText    string
+	Amber, AmberSoft, AmberStroke                       string
+	Teal, TealSoft, TealStroke                          string
+	Green, GreenSoft, GreenStroke                       string
+	Red, RedSoft, RedStroke                             string
+	Neutral, NeutralSoft                                string
+	Shadow1, Shadow2                                    string // 柔和阴影两层（近、远）
 }
 
-// light 是 Paper 明色：暖灰背景、白内容、墨色主操作。
 var light = palette{
-	Bg: "#f6f6f4", Side: "#f1f1ee", Surface: "#ffffff", Surface2: "#f5f5f2", Surface3: "#e9e9e5",
-	Line: "#e4e3de", LineStrong: "#d2d1cb",
-	Text: "#1b1b1a", Text2: "#4c4c4a", Text3: "#6e6e6a",
-	Accent: "#c2410c", AccentHover: "#9a3412", AccentText: "#ffffff", AccentSoft: "#fbeee6",
-	Ink: "#1d1d1f", InkHover: "#343437", InkText: "#ffffff",
-	Green: "#2f7a4f", GreenSoft: "#e7f1ea",
-	Amber: "#9c5a08", AmberSoft: "#f9f0dc",
-	Red: "#b3261e", RedSoft: "#f9e8e5",
-	CodeBg: "#f7f7f5", CodeText: "#232323", InlineCodeBg: "#1818160f",
+	Mica: "#F1F3F6", Layer: "#F8F9FB", LayerAlt: "#FFFFFF", Card: "#FFFFFF", CardHover: "#FAFBFD", CardPressed: "#F3F5F8",
+	ControlStroke: "#E0E4EB", ControlStrokeStrong: "#C7CED9", CardStroke: "#33446812",
+	Divider: "#E7EBF0", Subtle: "#4055770E", SubtlePressed: "#40557709", ControlFill: "#FFFFFFB3", Smoke: "#0000004D",
+	CodeBg: "#F1F4F7", CodeText: "#354053", InlineCodeBg: "#33446812",
+	Text: "#303846", Text2: "#566171", Text3: "#5E6979",
+	AccentHover: "#566681", AccentPressed: "#4B5971", AccentOn: "#FFFFFF", AccentText: "#485C7B",
+	Amber: "#856344", AmberSoft: "#FAF5EC", AmberStroke: "#E8DCC6",
+	Teal: "#496E75", TealSoft: "#EDF5F6", TealStroke: "#D1E2E5",
+	Green: "#52715C", GreenSoft: "#EEF5EF", GreenStroke: "#D4E3D7",
+	Red: "#985963", RedSoft: "#FBF0F1", RedStroke: "#EAD4D8",
+	Neutral: "#848E9D", NeutralSoft: "#EEF1F5",
+	Shadow1: "#30406209", Shadow2: "#3040620C",
 }
 
-// dark 是 Paper 暗色：同一套语义，底色反转。
 var dark = palette{
-	Bg: "#121211", Side: "#151514", Surface: "#1a1a19", Surface2: "#20201f", Surface3: "#2a2a28",
-	Line: "#2a2a28", LineStrong: "#3b3b38",
-	Text: "#ececea", Text2: "#b6b6b2", Text3: "#85857f",
-	Accent: "#e28150", AccentHover: "#ee9666", AccentText: "#1a0e08", AccentSoft: "#e2815021",
-	Ink: "#ececea", InkHover: "#ffffff", InkText: "#131312",
-	Green: "#6fcf97", GreenSoft: "#6fcf9721",
-	Amber: "#ecb35a", AmberSoft: "#ecb35a21",
-	Red: "#f08a80", RedSoft: "#f08a8024",
-	CodeBg: "#0f0f0e", CodeText: "#e3e3df", InlineCodeBg: "#f4f4f017",
+	Mica: "#20242C", Layer: "#262B33", LayerAlt: "#2B3039", Card: "#30353E", CardHover: "#353B46", CardPressed: "#2B303A",
+	ControlStroke: "#414854", ControlStrokeStrong: "#505865", CardStroke: "#FFFFFF12",
+	Divider: "#3B414C", Subtle: "#FFFFFF0F", SubtlePressed: "#FFFFFF0A", ControlFill: "#FFFFFF0F", Smoke: "#0000004D",
+	CodeBg: "#22262E", CodeText: "#DCE1EB", InlineCodeBg: "#FFFFFF14",
+	Text: "#E8ECF4", Text2: "#C4CBD7", Text3: "#A6B0C0",
+	AccentHover: "#C2D1E6", AccentPressed: "#A4B6D1", AccentOn: "#222A37", AccentText: "#C1CFE6",
+	Amber: "#D9BE98", AmberSoft: "#3B3733", AmberStroke: "#5B5145",
+	Teal: "#A5C9CF", TealSoft: "#2C393F", TealStroke: "#44595F",
+	Green: "#AFCBB7", GreenSoft: "#303A37", GreenStroke: "#495D51",
+	Red: "#E4ADB6", RedSoft: "#403238", RedStroke: "#654B54",
+	Neutral: "#A0AAB9", NeutralSoft: "#373D47",
+	Shadow1: "#00000033", Shadow2: "#00000052",
 }
 
 // theme 把一套明色或暗色的色值装成 ui.Theme，供 ui.Context.SetThemes 整包覆盖。
 func (p palette) theme(isDark bool) *ui.Theme {
+	accent := accentLight
+	if isDark {
+		accent = accentDark
+	}
 	return &ui.Theme{
-		Dark:            isDark,
-		Background:      s.Hex(p.Bg),
-		Surface:         s.Hex(p.Surface),
-		SurfaceHover:    s.Hex(p.Surface2),
-		SurfacePressed:  s.Hex(p.Surface3),
-		Border:          s.Hex(p.Line),
-		BorderStrong:    s.Hex(p.LineStrong),
-		Text:            s.Hex(p.Text),
-		TextMuted:       s.Hex(p.Text3),
-		Accent:          s.Hex(p.Accent),
-		AccentHover:     s.Hex(p.AccentHover),
-		AccentPressed:   s.Hex(p.AccentHover),
-		AccentText:      s.Hex(p.AccentText),
-		Danger:          s.Hex(p.Red),
-		Warning:         s.Hex(p.Amber),
-		Success:         s.Hex(p.Green),
-		Selection:       s.Hex(p.Accent).Alpha(0.22),
-		Focus:           s.Hex(p.Accent),
-		Scrollbar:       s.Hex(p.Text3),
-		ScrollbarWidth:  6,
-		Inverse:         s.Hex(p.Ink),
-		InverseText:     s.Hex(p.InkText),
-		Radius:          RadiusMd,
-		FontSize:        14,
-		Font:            FontUI,
-		Spacing:         Space,
-		FocusRingWidth:  2,
-		FocusRingOffset: 1,
+		Dark:              isDark,
+		Background:        s.Hex(p.Mica),
+		Surface:           s.Hex(p.Card),
+		SurfaceHover:      s.Hex(p.CardHover),
+		SurfacePressed:    s.Hex(p.CardPressed),
+		Border:            s.Hex(p.ControlStroke),
+		BorderStrong:      s.Hex(p.ControlStrokeStrong),
+		Text:              s.Hex(p.Text),
+		TextMuted:         s.Hex(p.Text2),
+		Accent:            s.Hex(accent),
+		AccentHover:       s.Hex(p.AccentHover),
+		AccentPressed:     s.Hex(p.AccentPressed),
+		AccentText:        s.Hex(p.AccentOn),
+		Danger:            s.Hex(p.Red),
+		Warning:           s.Hex(p.Amber),
+		Success:           s.Hex(p.Green),
+		Selection:         s.Hex(accent).Alpha(0.20),
+		Focus:             s.Hex(p.Text),
+		FocusRingWidth:    2,
+		FocusRingOffset:   1,
+		Scrollbar:         s.Hex(p.Neutral),
+		ScrollbarWidth:    6,
+		Inverse:           s.Hex(p.Text),
+		InverseText:       s.Hex(p.Mica),
+		MenuHighlight:     s.Hex(p.Layer),
+		MenuHighlightText: s.Hex(p.Text),
+		Radius:            RadiusControl,
+		FontSize:          FontSizeBody,
+		Font:              FontUI,
+		Spacing:           Space,
 	}
 }
 
-// PaperLight 返回 Paper 明色主题。
-func PaperLight() *ui.Theme { return light.theme(false) }
+// FluentLight 返回 Fluent 明色主题。
+func FluentLight() *ui.Theme { return light.theme(false) }
 
-// PaperDark 返回 Paper 暗色主题。
-func PaperDark() *ui.Theme { return dark.theme(true) }
+// FluentDark 返回 Fluent 暗色主题。
+func FluentDark() *ui.Theme { return dark.theme(true) }
 
-// PaperThemes 返回 (light, dark) 一对，配合 ui.Context.SetThemes 使用。
-func PaperThemes() (light, dark *ui.Theme) { return PaperLight(), PaperDark() }
+// FluentThemes 返回 (light, dark) 一对，配合 ui.Context.SetThemes 使用。
+func FluentThemes() (light, dark *ui.Theme) { return FluentLight(), FluentDark() }
 
-// ApplyPaper 把 Paper 双主题装到窗口上：窗口跟随系统的明暗设置。
-// 由入口在创建窗口前（或视图第一次运行时）调用一次；视图本身不读 CSS。
-func ApplyPaper(c *ui.Context) {
+// ThemeMode 是用户的明暗选择：跟随系统，或手动锁定明/暗。
+type ThemeMode int
+
+const (
+	ThemeSystem ThemeMode = iota
+	ThemeLight
+	ThemeDark
+)
+
+// Themer 把 Fluent 主题装到一个窗口上，并按 ThemeMode 与系统偏好保持同步。
+type Themer struct {
+	mode   *ui.Signal[ThemeMode]
+	follow bool
+}
+
+// ApplyFluent 在视图里调用一次，把 Fluent 双主题装到窗口上。
+//
+// follow 为真时，高对比与文字缩放跟随系统（Theme.WithPreferences，偏好变化实时生效）；
+// 截图与视图测试传 false，保持截图可复现。返回的 Themer 用来手动切换明暗。
+func ApplyFluent(c *ui.Context, follow bool) *Themer {
+	t := &Themer{mode: ui.NewSignal(ThemeSystem), follow: follow}
 	if c == nil {
-		return
+		return t
 	}
-	l, d := PaperThemes()
-	c.SetThemes(l, d)
+	ui.Effect(func() {
+		mode := t.mode.Get()
+		l, d := FluentThemes()
+		if follow {
+			p := c.Preferences()
+			// 保留系统无障碍设置，避免高饱和系统色覆盖应用配色。
+			p.Accent = s.Color{}
+			l, d = l.WithPreferences(p), d.WithPreferences(p)
+		}
+		switch mode {
+		case ThemeLight:
+			c.SetTheme(l)
+		case ThemeDark:
+			c.SetTheme(d)
+		default:
+			c.SetThemes(l, d)
+		}
+	})
+	return t
+}
+
+// SetMode 切换明暗模式（ThemeSystem 恢复跟随系统）。
+func (t *Themer) SetMode(m ThemeMode) {
+	if t != nil {
+		t.mode.Set(m)
+	}
+}
+
+// SetDark 手动锁定为明色或暗色。
+func (t *Themer) SetDark(isDark bool) {
+	if isDark {
+		t.SetMode(ThemeDark)
+	} else {
+		t.SetMode(ThemeLight)
+	}
+}
+
+// Mode 返回当前模式（不跟踪）。
+func (t *Themer) Mode() ThemeMode {
+	if t == nil {
+		return ThemeSystem
+	}
+	return t.mode.Peek()
 }
 
 // pair 生成在明暗主题下各自取值的自适应颜色对（绘制阶段解析，不产生绑定）。
-func pair(l, d string) s.Color { return s.LightDark(s.Hex(l), s.Hex(d)) }
+func pair(f func(palette) string) s.Color { return s.LightDark(s.Hex(f(light)), s.Hex(f(dark))) }
 
-// 组件层共享的自适应颜色。色值来自 paper.json，语义见 MYGO_SCREENS §1：
-// 暖灰背景、白色内容、墨色主操作，橙=等待/运行，绿=交付，红=错误。
+// 语义色。内置令牌走 s.Palette（跟随 SetThemes），扩展令牌走 s.LightDark。
+// 视图代码只用这些名字，不写 hex。
 var (
-	BgColor         = pair(light.Bg, dark.Bg)
-	SideColor       = pair(light.Side, dark.Side)
-	SurfaceColor    = pair(light.Surface, dark.Surface)
-	Surface2Color   = pair(light.Surface2, dark.Surface2)
-	Surface3Color   = pair(light.Surface3, dark.Surface3)
-	LineColor       = pair(light.Line, dark.Line)
-	LineStrongColor = pair(light.LineStrong, dark.LineStrong)
-	TextColor       = pair(light.Text, dark.Text)
-	Text2Color      = pair(light.Text2, dark.Text2)
-	Text3Color      = pair(light.Text3, dark.Text3)
-	AccentColor     = pair(light.Accent, dark.Accent)
-	AccentSoftColor = pair(light.AccentSoft, dark.AccentSoft)
-	AccentTextColor = pair(light.AccentText, dark.AccentText)
-	InkColor        = pair(light.Ink, dark.Ink)
-	InkHoverColor   = pair(light.InkHover, dark.InkHover)
-	InkTextColor    = pair(light.InkText, dark.InkText)
-	GreenColor      = pair(light.Green, dark.Green)
-	GreenSoftColor  = pair(light.GreenSoft, dark.GreenSoft)
-	AmberColor      = pair(light.Amber, dark.Amber)
-	AmberSoftColor  = pair(light.AmberSoft, dark.AmberSoft)
-	RedColor        = pair(light.Red, dark.Red)
-	RedSoftColor    = pair(light.RedSoft, dark.RedSoft)
-	CodeBgColor     = pair(light.CodeBg, dark.CodeBg)
-	CodeTextColor   = pair(light.CodeText, dark.CodeText)
-	// HoverColor 是行悬停的叠加底色，PressedColor 是按下与选中的底色。
-	HoverColor   = pair("#1818160b", "#f4f4f00e")
-	PressedColor = pair("#18181613", "#f4f4f017")
+	// 面
+	MicaColor        = s.Palette.Background // 窗口底、标题栏、导航（真机为系统 Mica）
+	LayerColor       = pair(func(p palette) string { return p.Layer })
+	LayerAltColor    = pair(func(p palette) string { return p.LayerAlt })
+	CardColor        = s.Palette.Surface
+	CardHoverColor   = s.Palette.SurfaceHover
+	CardPressedColor = s.Palette.SurfacePressed
+	SmokeColor       = pair(func(p palette) string { return p.Smoke })
+
+	// 线
+	StrokeColor       = s.Palette.Border // 控件描边
+	StrokeStrongColor = s.Palette.BorderStrong
+	CardStrokeColor   = pair(func(p palette) string { return p.CardStroke }) // 卡片发丝描边（配合柔和阴影）
+	DividerColor      = pair(func(p palette) string { return p.Divider })
+
+	// 叠加
+	SubtleColor        = pair(func(p palette) string { return p.Subtle }) // 悬停、选中、计数底
+	SubtlePressedColor = pair(func(p palette) string { return p.SubtlePressed })
+	ControlFillColor   = pair(func(p palette) string { return p.ControlFill })
+
+	// 文字
+	TextColor  = s.Palette.Text
+	Text2Color = s.Palette.TextMuted
+	Text3Color = pair(func(p palette) string { return p.Text3 })
+
+	// 代码
+	CodeBgColor       = pair(func(p palette) string { return p.CodeBg })
+	CodeTextColor     = pair(func(p palette) string { return p.CodeText })
+	InlineCodeBgColor = pair(func(p palette) string { return p.InlineCodeBg })
+
+	// 强调色 = 运行中 + 主按钮
+	AccentColor        = s.Palette.Accent
+	AccentHoverColor   = s.Palette.AccentHover
+	AccentPressedColor = s.Palette.AccentPressed
+	OnAccentColor      = s.Palette.AccentText
+	AccentSoftColor    = s.Palette.Accent.Alpha(0.09)
+	// AccentTextColor 是浅底上的强调文字（链接、运行中状态文字）。使用蓝灰的深/浅一档，
+	// 保证在强调色浅底上达到 4.5:1。
+	AccentTextColor = pair(func(p palette) string { return p.AccentText })
+
+	// 状态色（见 tone.go）
+	AmberColor       = pair(func(p palette) string { return p.Amber })
+	AmberSoftColor   = pair(func(p palette) string { return p.AmberSoft })
+	AmberStrokeColor = pair(func(p palette) string { return p.AmberStroke })
+	TealColor        = pair(func(p palette) string { return p.Teal })
+	TealSoftColor    = pair(func(p palette) string { return p.TealSoft })
+	TealStrokeColor  = pair(func(p palette) string { return p.TealStroke })
+	GreenColor       = pair(func(p palette) string { return p.Green })
+	GreenSoftColor   = pair(func(p palette) string { return p.GreenSoft })
+	GreenStrokeColor = pair(func(p palette) string { return p.GreenStroke })
+	RedColor         = pair(func(p palette) string { return p.Red })
+	RedSoftColor     = pair(func(p palette) string { return p.RedSoft })
+	RedStrokeColor   = pair(func(p palette) string { return p.RedStroke })
+	NeutralColor     = pair(func(p palette) string { return p.Neutral })
+	NeutralSoftColor = pair(func(p palette) string { return p.NeutralSoft })
+	shadowNearColor  = pair(func(p palette) string { return p.Shadow1 })
+	shadowFarColor   = pair(func(p palette) string { return p.Shadow2 })
+)
+
+// ---------- 阴影（分层，代替生硬描边） ----------
+
+// 阴影令牌：两层（近处清晰 + 远处柔和），颜色随明暗自适应。
+var (
+	// ShadowCard 是静止卡片：几乎不可见，只把卡片从 Layer 上轻轻托起。
+	ShadowCard = s.Shadow(
+		s.BoxShadow{Y: 1, Blur: 2, Color: shadowNearColor},
+		s.BoxShadow{Y: 2, Blur: 8, Color: shadowFarColor},
+	)
+	// ShadowCardHover 是可点卡片悬停：阴影加深一点，配合颜色过渡表达「可按」。
+	ShadowCardHover = s.Shadow(
+		s.BoxShadow{Y: 2, Blur: 4, Color: shadowNearColor},
+		s.BoxShadow{Y: 6, Blur: 18, Color: shadowFarColor},
+	)
+	// ShadowFlyout 是浮层、弹出菜单、浮钮。
+	ShadowFlyout = s.Shadow(
+		s.BoxShadow{Y: 2, Blur: 6, Color: shadowNearColor},
+		s.BoxShadow{Y: 8, Blur: 24, Color: shadowFarColor},
+	)
+	// ShadowDrawer 是右侧抽屉（阴影投向左侧）。
+	ShadowDrawer = s.Shadow(
+		s.BoxShadow{X: -2, Blur: 6, Color: shadowNearColor},
+		s.BoxShadow{X: -10, Blur: 32, Color: shadowFarColor},
+	)
+	// ShadowDialog 是模态对话框。
+	ShadowDialog = s.Shadow(
+		s.BoxShadow{Y: 4, Blur: 12, Color: shadowNearColor},
+		s.BoxShadow{Y: 24, Blur: 56, Color: shadowFarColor},
+	)
 )
 
 // 常用属性包，多个组件共享，避免每处重复解码。
 var (
 	// HRow 是横向居中、间距 8 的一行。
-	HRow = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8))
-	// Frame 是 1 DIP 描边的白色卡片。
-	Frame = s.Of(
+	HRow = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(SpaceS))
+	// CardSurface 是卡片的面：Card 填充 + 发丝描边 + 圆角 12 + 柔和阴影。
+	CardSurface = s.Of(
+		s.Background(CardColor),
 		s.BorderWidth(1),
-		s.BorderColor(LineColor),
-		s.Radius(RadiusMd),
-		s.Background(SurfaceColor),
-	)
-	// Sidebar = s.Of(...) 风格的常用片段。
-	SidePanel = s.Of(
-		s.Width(SidebarWidth),
-		s.Shrink(0),
-		s.Background(SideColor),
-		s.Padding(16, 12),
-		s.Gap(12),
+		s.BorderColor(CardStrokeColor),
+		s.Radius(RadiusCard),
+		ShadowCard,
 	)
 )

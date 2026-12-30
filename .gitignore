@@ -4,6 +4,7 @@
 /build/
 /out/
 /native/*.exe
+/AgentFusion.exe
 /.taste-skill/
 /.mimosa/
 

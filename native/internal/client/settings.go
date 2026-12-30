@@ -23,7 +23,6 @@ type Settings struct {
 	KernelVersion         string          `json:"kernel_version"`
 	Version               string          `json:"version"`
 	Theme                 string          `json:"theme"`
-	Raw                   json.RawMessage `json:"-"`
 }
 
 // UpdateSettingsRequest is the PUT /api/settings body.
@@ -74,7 +73,6 @@ func (c *Client) Settings(ctx context.Context) (*Settings, error) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "GET /api/settings", Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -94,7 +92,6 @@ func (c *Client) UpdateSettings(ctx context.Context, req UpdateSettingsRequest) 
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, scrubSecretError(&Error{Kind: KindDecode, Op: "PUT /api/settings", Err: err}, secret)
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -130,15 +127,14 @@ type ModelEntry struct {
 
 // ModelsResponse mirrors GET /api/models and POST /api/models/refresh.
 type ModelsResponse struct {
-	Object       string          `json:"object"`
-	Data         []ModelEntry    `json:"data"`
-	CurrentModel string          `json:"current_model"`
-	Provider     string          `json:"provider"`
-	GatewayURL   string          `json:"gateway_url"`
-	GatewayOK    bool            `json:"gateway_ok"`
-	GatewayError string          `json:"gateway_error"`
-	IsFallback   bool            `json:"is_fallback"`
-	Raw          json.RawMessage `json:"-"`
+	Object       string       `json:"object"`
+	Data         []ModelEntry `json:"data"`
+	CurrentModel string       `json:"current_model"`
+	Provider     string       `json:"provider"`
+	GatewayURL   string       `json:"gateway_url"`
+	GatewayOK    bool         `json:"gateway_ok"`
+	GatewayError string       `json:"gateway_error"`
+	IsFallback   bool         `json:"is_fallback"`
 }
 
 // Models performs GET /api/models.
@@ -151,7 +147,6 @@ func (c *Client) Models(ctx context.Context) (*ModelsResponse, error) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "GET /api/models", Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -166,7 +161,6 @@ func (c *Client) RefreshModels(ctx context.Context) (*ModelsResponse, error) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "POST /api/models/refresh", Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }
 
@@ -302,9 +296,8 @@ type Preset struct {
 
 // PresetsResponse mirrors GET /api/presets.
 type PresetsResponse struct {
-	Presets       []Preset        `json:"presets"`
-	DefaultPreset string          `json:"default_preset"`
-	Raw           json.RawMessage `json:"-"`
+	Presets       []Preset `json:"presets"`
+	DefaultPreset string   `json:"default_preset"`
 }
 
 // Presets performs GET /api/presets.
@@ -317,6 +310,5 @@ func (c *Client) Presets(ctx context.Context) (*PresetsResponse, error) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, &Error{Kind: KindDecode, Op: "GET /api/presets", Err: err}
 	}
-	out.Raw = append(json.RawMessage(nil), body...)
 	return &out, nil
 }

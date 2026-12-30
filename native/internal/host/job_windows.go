@@ -3,6 +3,8 @@
 package host
 
 import (
+	"os/exec"
+	"strconv"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -97,9 +99,15 @@ func (j *processJob) close() error {
 
 // killProcessTree terminates the process and its descendants. With a job
 // object attached the job does this; this fallback covers the case where the
-// job assignment failed.
+// job assignment failed. taskkill /T walks the whole tree so grandchildren do
+// not survive the root's death; TerminateProcess stays as the last resort.
 func killProcessTree(pid int) error {
 	if pid <= 0 {
+		return nil
+	}
+	cmd := exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+	if err := cmd.Run(); err == nil {
 		return nil
 	}
 	proc, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))

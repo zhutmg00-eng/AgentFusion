@@ -216,55 +216,70 @@ func CredentialPersistenceLabel(configured bool, persistence string) string {
 
 func credentialTone(configured bool, persistence string) components.Tone {
 	if !configured || persistence == "" || persistence == "none" {
-		return components.ToneMuted
+		return components.TonePending
 	}
 	if persistence == "os" {
-		return components.ToneSuccess
+		return components.ToneDone
 	}
 	return components.ToneRunning
 }
 
 // settingsDialog renders the native Settings modal (ui.Dialog handles Escape
 // dismissal and restores focus to the trigger button automatically).
+//
+// 版式对照 mission-fluent 04-settings / 04b-settings-approval（Windows 设置应用）：
+// 左侧分区导航（8 区，选中竖条滑动），右侧分区标题 + 分组小标题 + SettingsCard 行。
+// 弹窗出现时从 0.96 缩放并淡入（motionDialog）；切换分区时内容原地淡入上移、旧区淡出。
 func settingsDialog(m *Model, a Actions) {
 	ui.Dialog(m.SettingsOpen, func(panel ui.Element) {
 		panel.Label("设置").Style(
-			s.Width(920), s.MaxWidth(960), s.Height(640), s.MaxHeight(720),
-			s.Padding(0), s.Background(components.SurfaceColor),
-			s.Radius(components.RadiusLg), s.BorderWidth(1), s.BorderColor(components.LineColor),
+			s.Width(settingsDialogWidth), s.MaxWidth(settingsDialogMaxWidth), s.Height(settingsDialogHeight), s.MaxHeight(settingsDialogMaxHeight),
+			s.Padding(0), s.Background(components.LayerColor),
+			s.Radius(components.RadiusOverlay), s.BorderWidth(1), s.BorderColor(components.CardStrokeColor),
+			components.ShadowDialog, s.Overflow(s.Clip),
+			motionDialog,
 		)
 
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-			// Header
-			ui.Row().Style(components.HRow, s.Padding(14, 18), s.Shrink(0)).Children(func() {
-				ui.Text("设置").Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(components.TextColor))
-				ui.Spacer()
-				components.Button("关闭", func() { m.CloseSettings() })
-			})
-			components.Rule()
-
-			// Body: left rail (8 sections) + right scrollable content
-			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+			// 左：标题 + 分区导航，画在 Mica 色上（与主窗口左栏同层级）。
+			ui.Column().Style(
+				s.Width(settingsNavWidth), s.Shrink(0), s.Background(components.MicaColor),
+				s.Padding(components.SpaceXL, components.PadRowX, components.SpaceM, components.PadRowX), s.Gap(components.SpaceM),
+			).Children(func() {
+				ui.Row().Style(components.HRow, s.PaddingLeft(components.PadOptionX-components.PadRowX+components.SpaceXS)).Children(func() {
+					components.Icon(components.IconSettings, components.IconLg, components.TextColor)
+					components.Subtitle("设置")
+				})
 				settingsSidebar(m)
-				verticalRule()
+			})
+
+			// 右：分区内容（可滚动），右上角关闭。
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+				ui.Row().Style(components.HRow, s.Shrink(0), s.Padding(components.SpaceM, components.SpaceM, 0, components.PadPageX)).Children(func() {
+					ui.Spacer()
+					components.IconButton("关闭", components.IconDismiss, func() { m.CloseSettings() })
+				})
 				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-					ui.Column().Style(s.Padding(18, 22), s.Gap(14), s.MinWidth(0), s.Width(s.Fill)).Children(func() {
-						ui.Show(func() bool { return m.SettingsSection.Get() == SettingsModel }, func() {
-							settingsModelSection(m, a)
-						})
-						ui.Show(func() bool { return m.SettingsSection.Get() == SettingsApproval }, func() {
-							settingsApprovalSection(m, a)
-						})
-						ui.Show(func() bool { return m.SettingsSection.Get() == SettingsAbout }, func() {
-							settingsAboutSection(m, a)
-						})
+					ui.ZStack().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Stretch), s.Justify(s.Start)).Children(func() {
 						for _, item := range SettingsSections {
-							if item.Active {
-								continue
-							}
 							sec := item
 							ui.Show(func() bool { return m.SettingsSection.Get() == sec.Section }, func() {
-								settingsNextStageSection(sec)
+								ui.Column().Style(
+									s.Padding(0, components.PadPageX, components.Space3XL, components.PadPageX),
+									s.Gap(components.SpaceS), s.MinWidth(0), s.Width(s.Fill),
+									components.MotionAppear,
+								).Children(func() {
+									switch sec.Section {
+									case SettingsModel:
+										settingsModelSection(m, a)
+									case SettingsApproval:
+										settingsApprovalSection(m, a)
+									case SettingsAbout:
+										settingsAboutSection(m, a)
+									default:
+										settingsNextStageSection(sec)
+									}
+								})
 							})
 						}
 					})
@@ -274,88 +289,151 @@ func settingsDialog(m *Model, a Actions) {
 	})
 }
 
+// settingsSectionIcon 是分区导航与占位卡片的图标（装饰；可访问名是分区名）。
+func settingsSectionIcon(sec SettingsSection) components.IconName {
+	switch sec {
+	case SettingsModel:
+		return components.IconCloud
+	case SettingsApproval:
+		return components.IconShield
+	case SettingsSubagents:
+		return components.IconBranch
+	case SettingsSkills:
+		return components.IconSkill
+	case SettingsMemory:
+		return components.IconMemory
+	case SettingsExtensions:
+		return components.IconExtension
+	case SettingsAutomation:
+		return components.IconAutomation
+	case SettingsAbout:
+		return components.IconInfo
+	default:
+		return components.IconSettings
+	}
+}
+
 func settingsSidebar(m *Model) {
-	ui.Column().Style(
-		s.Width(196), s.Shrink(0), s.Background(components.SideColor),
-		s.Padding(12, 10), s.Gap(4),
-	).Children(func() {
+	ui.Column().Style(s.Gap(components.GapTight), s.MinWidth(0)).Children(func() {
 		for _, item := range SettingsSections {
 			sec := item
 			selected := func() bool { return m.SettingsSection.Get() == sec.Section }
 			ui.Button("").Label(sec.Label).Selected(selected).OnClick(func() {
 				m.SettingsSection.Set(sec.Section)
 			}).Style(
-				s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(6),
-				s.Padding(8, 10), s.Radius(components.RadiusSm), s.Width(s.Fill),
-				s.Background(s.Transparent), s.BorderWidth(0),
-				s.Hover(s.Background(components.HoverColor)),
-				s.When(selected, s.Background(components.PressedColor)),
+				components.ListRow,
+				s.Position(s.Relative), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(components.SpaceM),
+				s.MinHeight(components.NavItemHeight), s.Padding(0, components.PadRowX, 0, components.PadOptionX), s.Width(s.Fill),
+				s.When(selected, components.ListRowSelected),
 			).Children(func() {
+				components.SelectionIndicator(m.SettingsSection, selected)
+				tint := components.TextColor
+				if !sec.Active {
+					tint = components.Text3Color
+				}
+				components.NavigationIcon(settingsSectionIcon(sec.Section), selected, tint)
 				ui.Text(sec.Label).Style(
-					s.FontSize(13), s.FontWeight(s.Semibold),
-					s.TextColor(func() s.Color {
-						if !sec.Active {
-							return components.Text3Color
-						}
-						return components.TextColor
-					}),
-					s.Grow(1),
+					s.FontSize(components.FontSizeBody), s.TextColor(tint), s.Grow(1), s.SingleLine(true), s.MinWidth(0),
+					s.When(selected, s.FontWeight(s.Semibold)),
 				)
 				if !sec.Active {
-					ui.Text("下阶段").Style(s.FontSize(11), s.TextColor(components.Text3Color))
+					components.Tag("下阶段").Style(s.FontSize(components.FontSizeMonoSmall), s.TextColor(components.Text3Color))
 				}
 			})
 		}
 	})
 }
 
+// settingsPageTitle 是分区大标题 + 一句说明。
+func settingsPageTitle(title, desc string) {
+	ui.Column().Style(s.Gap(components.SpaceXS), s.PaddingBottom(components.SpaceS)).Children(func() {
+		components.Title(title)
+		if desc != "" {
+			ui.Text(desc).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody), s.TextColor(components.Text2Color))
+		}
+	})
+}
+
+// settingsGroupHeader 是 Windows 设置的分组小标题（BodyStrong），可带右侧操作。
+func settingsGroupHeader(title string, trailing func()) {
+	ui.Row().Style(components.HRow, s.PaddingTop(components.SpaceL), s.PaddingBottom(components.GapTight), s.MinHeight(components.ControlHeight+components.SpaceL)).Children(func() {
+		components.BodyStrong(title)
+		if trailing != nil {
+			ui.Spacer()
+			trailing()
+		}
+	})
+}
+
+// settingsCardWithBody 是常开的 SettingsCard：上面是标准设置行（图标 + 标题/说明 + 右侧小件），
+// 下面用分隔线隔出一块内容区（输入、列表、按钮）。与 Expander 同面同圆角，但内容常驻：
+// 只写密钥和模型目录必须一眼可见，不藏在折叠里。
+func settingsCardWithBody(icon components.IconName, header, desc string, trailing func(), body func()) {
+	ui.Column().Style(components.CardSurface, s.Gap(0), s.MinWidth(0), s.Shrink(0), s.Overflow(s.Clip)).Children(func() {
+		ui.Row().Style(components.HRow, s.Gap(components.SpaceL), s.Padding(components.SpaceM, components.PadCardX), s.MinHeight(64)).Children(func() {
+			components.Icon(icon, components.IconLg, components.TextColor)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(components.GapTight)).Children(func() {
+				components.BodyText(header)
+				if desc != "" {
+					components.Caption(desc)
+				}
+			})
+			if trailing != nil {
+				ui.Row().Style(components.HRow, s.Shrink(0)).Children(trailing)
+			}
+		})
+		ui.Column().Style(
+			s.Padding(components.SpaceM, components.PadCardX, components.PadCardY, components.PadCardX+components.IconLg+components.SpaceL),
+			s.Gap(components.SpaceS), s.MinWidth(0),
+			s.BorderWidth(1, 0, 0, 0), s.BorderColor(components.DividerColor),
+		).Children(body)
+	})
+}
+
 func settingsModelSection(m *Model, a Actions) {
 	st := func() SettingsState { return m.Settings.Get() }
+	saveConn := func(key *string) {
+		if a.OnSaveConnection != nil {
+			a.OnSaveConnection(m.SettingsProvider.Peek(), strings.TrimSpace(m.SettingsGatewayURL.Peek()), key)
+		}
+	}
 
-	ui.Text("模型连接").Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(components.TextColor))
-	components.Muted("配置服务商、网关地址与 API Key。API Key 只写不读，不会回显或写入日志。")
+	settingsPageTitle("模型连接", "服务商、网关地址与只写密钥；新任务和子代理默认使用这里选中的模型。")
 
-	// Status summary card (reflects server-returned state)
-	components.Card(func() {
-		ui.Row().Style(components.HRow).Children(func() {
-			ui.Text("当前默认模型：").Style(s.FontSize(13), s.TextColor(components.Text2Color))
-			ui.Text(func() string {
-				if cur := st().Model; cur != "" {
-					return cur
-				}
-				return "未选择"
-			}).Style(s.Font(components.FontMono), s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(components.TextColor))
-		})
-		ui.Row().Style(components.HRow).Children(func() {
-			ui.Text("密钥状态：").Style(s.FontSize(13), s.TextColor(components.Text2Color))
-			components.DynamicStatus(
-				func() string {
-					cur := st()
-					return CredentialPersistenceLabel(cur.APIKeyConfigured, cur.CredentialPersistence)
-				},
-				func() components.Tone {
-					cur := st()
-					return credentialTone(cur.APIKeyConfigured, cur.CredentialPersistence)
-				},
-			)
-		})
-	})
-
-	// Inline notices / errors (never clears inputs on error)
+	// 就地结果 / 错误（出错不清空输入）。
 	ui.Show(func() bool { return st().ModelError != "" }, func() {
-		inlineMessage(func() string { return st().ModelError }, components.ToneDanger)
+		inlineMessage(func() string { return st().ModelError }, components.ToneFailed)
 	})
 	ui.Show(func() bool { return st().ModelNotice != "" }, func() {
-		inlineMessage(func() string { return st().ModelNotice }, components.ToneSuccess)
+		inlineMessage(func() string { return st().ModelNotice }, components.ToneDone)
 	})
 
-	// Provider & Gateway URL
-	components.Card(func() {
-		components.SectionLabel("服务商与网关地址")
-		providerIDs := make([]string, 0, len(KnownProviders))
-		for _, p := range KnownProviders {
-			providerIDs = append(providerIDs, p.ID)
-		}
+	// ---- 连接 ----
+	settingsGroupHeader("连接", func() {
+		revert := components.Button("还原", func() {
+			cur := m.Settings.Peek()
+			if cur.Provider != "" {
+				m.SettingsProvider.Set(cur.Provider)
+			}
+			m.SettingsGatewayURL.Set(cur.GatewayURL)
+		})
+		revert.Tooltip("放弃未保存的服务商与地址修改")
+		revert.Disabled(func() bool {
+			cur := st()
+			return cur.Saving || (m.SettingsProvider.Get() == cur.Provider && m.SettingsGatewayURL.Get() == cur.GatewayURL)
+		})
+		save := components.ButtonOf(components.ButtonAccent, "保存连接", components.IconSave, func() {
+			// 只保存服务商与地址，保留现有密钥（api_key 省略）。
+			saveConn(nil)
+		})
+		save.Disabled(func() bool { return st().Saving })
+	})
+
+	providerIDs := make([]string, 0, len(KnownProviders))
+	for _, p := range KnownProviders {
+		providerIDs = append(providerIDs, p.ID)
+	}
+	components.SettingsCard(components.IconCloud, "模型服务商", "选中的服务商决定默认网关地址；保存连接只改服务商与地址，保留现有密钥。", func() {
 		ui.SelectNamed(m.SettingsProvider, func() []string {
 			cur := m.SettingsProvider.Get()
 			if cur != "" && !slices.Contains(providerIDs, cur) {
@@ -374,98 +452,111 @@ func settingsModelSection(m *Model, a Actions) {
 			if def := providerDefaultURL(nextProv); def != "" && isKnownDefaultURL(m.SettingsGatewayURL.Peek()) {
 				m.SettingsGatewayURL.Set(def)
 			}
-		}).Style(s.Width(s.Fill))
-
+		}).Style(s.Width(settingsControlWidth))
+	})
+	components.SettingsCard(components.IconGlobe, "网关地址", "OpenAI 兼容 /v1 接口；留空或换服务商时使用其官方地址。", func() {
 		ui.TextInput(m.SettingsGatewayURL).
 			Placeholder("https://api.openai.com/v1").
 			Label("网关地址").
-			Style(s.Width(s.Fill))
-
-		ui.Row().Style(components.HRow).Children(func() {
-			saveConn := components.PrimaryButton("保存连接", func() {
-				if a.OnSaveConnection != nil {
-					// Preserve existing key when saving provider/gateway only.
-					a.OnSaveConnection(m.SettingsProvider.Peek(), strings.TrimSpace(m.SettingsGatewayURL.Peek()), nil)
-				}
-			})
-			saveConn.Disabled(func() bool { return st().Saving })
-			components.Muted("仅保存服务商与地址，保留现有密钥。")
-		})
+			Style(s.Width(settingsControlWidth), s.Font(components.FontMono), s.FontSize(components.FontSizeCaption))
 	})
 
-	// Write-only API Key card with separated Save / Replace / Clear operations
-	components.Card(func() {
-		components.SectionLabel("API Key（只写不读）")
-		ui.TextInput(m.SettingsAPIKey).
-			Password(true).
-			Placeholder("输入 API Key（提交后清空，绝不回显）").
-			Label("API Key").
-			Style(s.Width(s.Fill))
-
-		ui.Row().Style(components.HRow).Children(func() {
-			// Save new key (when not configured) or Replace key (when already configured)
+	// 只写密钥：保持（不填，保存连接即保留）/ 替换（填入后替换）/ 清除。
+	settingsCardWithBody(components.IconKey, "API 密钥", "只写不读：保存后不会回显、不写日志；Windows 下用 DPAPI 加密保存。", func() {
+		components.DynamicStatusBadge(
+			func() string {
+				cur := st()
+				return CredentialPersistenceLabel(cur.APIKeyConfigured, cur.CredentialPersistence)
+			},
+			func() components.Tone {
+				cur := st()
+				return credentialTone(cur.APIKeyConfigured, cur.CredentialPersistence)
+			},
+		)
+	}, func() {
+		ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
+			ui.TextInput(m.SettingsAPIKey).
+				Password(true).
+				Placeholder("输入新的 API Key（提交后清空，绝不回显）").
+				Label("API Key").
+				Style(s.Grow(1), s.MinWidth(0))
+			// 未配置：保存密钥；已配置：替换密钥。两者都只在输入非空时可点。
 			ui.Show(func() bool { return !st().APIKeyConfigured }, func() {
-				btn := components.PrimaryButton("保存密钥", func() {
+				btn := components.ButtonOf(components.ButtonAccent, "保存密钥", components.IconKey, func() {
 					key := strings.TrimSpace(m.SettingsAPIKey.Peek())
-					if key == "" || a.OnSaveConnection == nil {
-						return
+					if key != "" {
+						saveConn(&key)
 					}
-					a.OnSaveConnection(m.SettingsProvider.Peek(), strings.TrimSpace(m.SettingsGatewayURL.Peek()), &key)
 				})
 				btn.Disabled(func() bool { return st().Saving || strings.TrimSpace(m.SettingsAPIKey.Get()) == "" })
 			}, func() {
-				btn := components.PrimaryButton("替换密钥", func() {
+				btn := components.ButtonOf(components.ButtonAccent, "替换密钥", components.IconKey, func() {
 					key := strings.TrimSpace(m.SettingsAPIKey.Peek())
-					if key == "" || a.OnSaveConnection == nil {
-						return
+					if key != "" {
+						saveConn(&key)
 					}
-					a.OnSaveConnection(m.SettingsProvider.Peek(), strings.TrimSpace(m.SettingsGatewayURL.Peek()), &key)
 				})
 				btn.Disabled(func() bool { return st().Saving || strings.TrimSpace(m.SettingsAPIKey.Get()) == "" })
 			})
-
-			clearBtn := components.Button("清除密钥", func() {
-				if a.OnSaveConnection != nil {
-					empty := ""
-					a.OnSaveConnection(m.SettingsProvider.Peek(), strings.TrimSpace(m.SettingsGatewayURL.Peek()), &empty)
-				}
+			clearBtn := components.DangerButton("清除密钥", func() {
+				empty := ""
+				saveConn(&empty)
 			})
 			clearBtn.Disabled(func() bool { return st().Saving || !st().APIKeyConfigured })
 		})
+		ui.Text(func() string {
+			if st().APIKeyConfigured {
+				return "保持：留空并点「保存连接」即保留现有密钥；替换：填入新密钥后点「替换密钥」；清除：删除已保存的密钥。"
+			}
+			return "填入密钥后点「保存密钥」；也可以先保存服务商与地址，稍后再填。"
+		}).Style(s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption), s.TextColor(components.Text3Color))
 	})
 
-	// Model catalog & manual verification
-	components.Card(func() {
-		ui.Row().Style(components.HRow).Children(func() {
-			components.SectionLabel("可用模型目录")
-			ui.Spacer()
-			refreshBtn := components.Button("刷新模型", func() {
-				if a.OnRefreshModels != nil {
-					a.OnRefreshModels()
-				}
-			})
-			refreshBtn.Disabled(func() bool { return st().RefreshingModels || st().Saving })
-		})
+	// ---- 模型 ----
+	settingsGroupHeader("模型", nil)
 
+	settingsCardWithBody(components.IconSparkle, "默认模型", "来自服务端模型目录；目录里没有时可手动填写并验证。", func() {
+		ui.Text(func() string {
+			if cur := st().Model; cur != "" {
+				return cur
+			}
+			return "未选择"
+		}).Style(s.Font(components.FontMono), s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.SingleLine(true))
+		refreshBtn := components.ButtonOf(components.ButtonStandard, "刷新模型", components.IconRefresh, func() {
+			if a.OnRefreshModels != nil {
+				a.OnRefreshModels()
+			}
+		})
+		refreshBtn.Disabled(func() bool { return st().RefreshingModels || st().Saving })
+	}, func() {
 		ui.Show(func() bool { return st().GatewayError != "" }, func() {
 			inlineMessage(func() string { return "网关提示：" + st().GatewayError }, components.ToneRunning)
+		})
+		ui.Show(func() bool { return st().RefreshingModels }, func() {
+			components.Status("正在刷新模型目录…", components.ToneRunning).Style(components.MotionAppear)
 		})
 
 		modelsMemo := ui.NewMemoFunc(func() []ModelOption { return m.Settings.Get().Models }, slices.Equal[[]ModelOption])
 		ui.Show(func() bool { return len(modelsMemo.Get()) == 0 }, func() {
 			components.Muted("暂无目录模型；请先保存连接并点击「刷新模型」，或在下方输入手动模型 ID 并验证。")
 		}, func() {
-			ui.Column().Style(s.Gap(4), s.MinWidth(0)).Children(func() {
+			ui.Column().Style(s.Gap(components.GapTight), s.MinWidth(0)).Children(func() {
 				ui.For(modelsMemo, func(item ModelOption) string { return item.ID }, func(item ModelOption) {
 					modelID := item.ID
 					isCurrent := func() bool { return m.Settings.Get().Model == modelID }
-					ui.Row().Style(components.HRow, s.Padding(4, 6), s.Radius(components.RadiusSm),
-						s.When(isCurrent, s.Background(components.PressedColor))).Children(func() {
-						ui.Text(modelID).Style(s.Font(components.FontMono), s.FontSize(13), s.TextColor(components.TextColor), s.Grow(1), s.SingleLine(true))
+					ui.Row().Style(components.HRow, s.Padding(components.PadRowY, components.PadRowX), s.Radius(components.RadiusSm), s.MinHeight(components.ControlHeight+components.PadRowY),
+						components.MotionStatus, s.Background(s.Transparent), s.When(isCurrent, s.Background(components.SubtleColor))).Children(func() {
+						components.DynamicGlyph(func() components.Tone {
+							if isCurrent() {
+								return components.ToneDone
+							}
+							return components.TonePending
+						}, components.GlyphSm)
+						ui.Text(modelID).Style(s.Font(components.FontMono), s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.Grow(1), s.SingleLine(true), s.MinWidth(0))
 						ui.Show(isCurrent, func() {
-							components.Badge("当前默认", components.ToneSuccess)
+							components.Badge("当前默认", components.ToneDone).Style(components.MotionAppear)
 						}, func() {
-							btn := components.Button("设为默认", func() {
+							btn := components.SubtleButton("设为默认", func() {
 								if a.OnSelectModel != nil {
 									a.OnSelectModel(modelID)
 								}
@@ -477,24 +568,22 @@ func settingsModelSection(m *Model, a Actions) {
 				})
 			})
 		})
+	})
 
-		components.Rule()
-		components.SectionLabel("手动模型 ID 与显式验证")
-		components.Muted("如果目标模型不在目录里，请先验证再设为默认。注意：验证会发起一次简短推理请求，可能消耗账号额度。")
-		ui.Row().Style(components.HRow).Children(func() {
+	settingsCardWithBody(components.IconCheck, "手动模型 ID 与显式验证", "目标模型不在目录里时，先验证再设为默认。", nil, func() {
+		ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
 			ui.TextInput(m.SettingsManualModel).
 				Placeholder("例如：gpt-4.1-mini 或 deepseek-chat").
 				Label("手动模型 ID").
-				Style(s.Grow(1), s.MinWidth(0))
-			verifyBtn := components.Button("验证模型", func() {
+				Style(s.Grow(1), s.MinWidth(0), s.Font(components.FontMono))
+			verifyBtn := components.ButtonOf(components.ButtonStandard, "验证模型", components.IconCheck, func() {
 				id := strings.TrimSpace(m.SettingsManualModel.Peek())
 				if id != "" && a.OnVerifyModel != nil {
 					a.OnVerifyModel(id)
 				}
 			})
 			verifyBtn.Disabled(func() bool { return st().VerifyingModel || strings.TrimSpace(m.SettingsManualModel.Get()) == "" })
-
-			useBtn := components.PrimaryButton("使用手动模型", func() {
+			useBtn := components.AccentButton("使用手动模型", func() {
 				id := strings.TrimSpace(m.SettingsManualModel.Peek())
 				if id != "" && a.OnSelectModel != nil {
 					a.OnSelectModel(id)
@@ -502,26 +591,37 @@ func settingsModelSection(m *Model, a Actions) {
 			})
 			useBtn.Disabled(func() bool { return st().Saving || strings.TrimSpace(m.SettingsManualModel.Get()) == "" })
 		})
-
-		ui.Show(func() bool { return st().VerifyDone }, func() {
-			ui.Row().Style(components.HRow).Children(func() {
-				components.DynamicStatus(
-					func() string {
-						cur := st()
-						if cur.VerifyOK {
-							return "验证通过（" + cur.VerifyModelID + "）：" + cur.VerifyMessage
-						}
-						return "验证未通过（" + cur.VerifyModelID + "）：" + cur.VerifyMessage
-					},
-					func() components.Tone {
-						if st().VerifyOK {
-							return components.ToneSuccess
-						}
-						return components.ToneDanger
-					},
-				)
-			})
+		// 额度提示：验证前就说清楚，不是失败后才说。
+		ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.Align(s.Start)).Children(func() {
+			components.Icon(components.IconInfo, components.IconSm, components.Text3Color).Style(s.MarginTop(2))
+			ui.Text("验证会发起一次简短推理请求，可能消耗账号额度。").Style(s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption), s.TextColor(components.Text3Color))
 		})
+		ui.Show(func() bool { return st().VerifyingModel }, func() {
+			components.Status("正在验证…", components.ToneRunning).Style(components.MotionAppear)
+		})
+	})
+
+	ui.Show(func() bool { return st().VerifyDone && !st().VerifyingModel }, func() {
+		components.DynamicInfoBar(
+			func() components.Tone {
+				if st().VerifyOK {
+					return components.ToneDone
+				}
+				return components.ToneFailed
+			},
+			func() string {
+				cur := st()
+				if cur.VerifyOK {
+					return "验证通过（" + cur.VerifyModelID + "）"
+				}
+				return "验证未通过（" + cur.VerifyModelID + "）"
+			},
+			components.InfoBarParts{Message: func() {
+				components.InfoMessage(func() string {
+					return st().VerifyMessage + " · 验证会发起一次简短推理请求，可能消耗账号额度。"
+				})
+			}},
+		)
 	})
 }
 
@@ -537,52 +637,85 @@ var approvalModeOptions = []approvalModeOption{
 	{Key: "yolo", Title: "自动放行（yolo）", Desc: "常规工具自动放行以减少打断；硬阻断规则与前台桌面接管仍受服务端保护。"},
 }
 
+// radioMark 是可选卡片左侧的单选圆：选中时强调色实心 + 白点（缩放出现），未选中是描边空心圆。
+// 形状本身区分选中与否，不只靠颜色。
+func radioMark(selected func() bool) {
+	ui.Box().Style(
+		s.Width(components.IconLg), s.Height(components.IconLg), s.Radius(components.RadiusPill), s.Shrink(0),
+		s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1),
+		components.MotionStatus,
+		s.Background(func() s.Color {
+			if selected() {
+				return components.AccentColor
+			}
+			return components.ControlFillColor
+		}),
+		s.BorderColor(func() s.Color {
+			if selected() {
+				return components.AccentColor
+			}
+			return components.StrokeStrongColor
+		}),
+	).Children(func() {
+		ui.Show(selected, func() {
+			ui.Box().Style(s.Width(components.SpaceS), s.Height(components.SpaceS), s.Radius(components.RadiusPill), s.Background(components.OnAccentColor),
+				ui.Animate(components.TrOption), s.Enter(s.Scale(0.2), s.Opacity(0)), s.Exit(s.Scale(0.2), s.Opacity(0)))
+		})
+	})
+}
+
 func settingsApprovalSection(m *Model, a Actions) {
 	st := func() SettingsState { return m.Settings.Get() }
 
-	ui.Text("审批模式").Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(components.TextColor))
-	components.Muted("设置工具执行的默认审批档位。所有修改均以服务端返回为准，硬阻断与前台接管策略由服务端强制执行。")
+	settingsPageTitle("审批", "决定工具调用何时停下来等你确认。以服务端返回为准，硬阻断与前台接管由服务端强制执行。")
 
 	ui.Show(func() bool { return st().ApprovalError != "" }, func() {
-		inlineMessage(func() string { return st().ApprovalError }, components.ToneDanger)
+		inlineMessage(func() string { return st().ApprovalError }, components.ToneFailed)
 	})
 	ui.Show(func() bool { return st().ApprovalNotice != "" }, func() {
-		inlineMessage(func() string { return st().ApprovalNotice }, components.ToneSuccess)
+		inlineMessage(func() string { return st().ApprovalNotice }, components.ToneDone)
 	})
 
-	components.Card(func() {
-		ui.Row().Style(components.HRow).Children(func() {
-			ui.Text("当前生效模式：").Style(s.FontSize(13), s.TextColor(components.Text2Color))
-			ui.Text(func() string { return approvalModeLabel(st().ApprovalMode) }).
-				Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(components.TextColor))
+	settingsGroupHeader("审批模式", func() {
+		ui.Show(func() bool { return st().SavingApproval }, func() {
+			components.Status("正在保存…", components.ToneRunning).Style(components.MotionAppear)
 		})
+		ui.Text(func() string { return "当前：" + approvalModeLabel(st().ApprovalMode) }).
+			Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
 	})
 
-	ui.Column().Style(s.Gap(8), s.MinWidth(0)).Children(func() {
+	ui.Column().Style(s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
 		for _, opt := range approvalModeOptions {
 			mode := opt
 			selected := func() bool { return st().ApprovalMode == mode.Key }
-			btn := ui.Button("").Label(mode.Title).Selected(selected).OnClick(func() {
-				if a.OnSetApprovalMode != nil {
+			ui.Button("").Label(mode.Title).Selected(selected).OnClick(func() {
+				if a.OnSetApprovalMode != nil && m.Settings.Peek().ApprovalMode != mode.Key {
 					a.OnSetApprovalMode(mode.Key)
 				}
 			}).Disabled(func() bool { return st().SavingApproval }).Style(
-				s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.Start), s.Gap(4),
-				s.Padding(12, 14), s.Radius(components.RadiusMd), s.Width(s.Fill),
-				s.Background(components.SurfaceColor), s.BorderWidth(1), s.BorderColor(components.LineColor),
-				s.Hover(s.Background(components.Surface2Color)),
-				s.When(selected, s.BorderColor(components.AccentColor), s.Background(components.AccentSoftColor)),
+				components.CardInteractive, ui.Animate(components.TrOption),
+				s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(components.SpaceL),
+				s.Padding(components.PadOptionY, components.PadCardX), s.Width(s.Fill), s.MinHeight(64),
+				s.When(selected, components.SelectedAccent),
 			).Children(func() {
-				ui.Row().Style(components.HRow).Children(func() {
-					ui.Text(mode.Title).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(components.TextColor))
-					ui.Show(selected, func() {
-						components.Badge("已生效", components.ToneSuccess)
+				radioMark(selected)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(components.GapTight), s.Align(s.Start)).Children(func() {
+					ui.Row().Style(components.HRow).Children(func() {
+						components.BodyStrong(mode.Title)
+						ui.Show(selected, func() {
+							components.Badge("已生效", components.ToneDone).Style(components.MotionAppear)
+						})
 					})
+					components.Caption(mode.Desc)
 				})
-				ui.Text(mode.Desc).Style(s.FontSize(12), s.TextColor(components.Text2Color))
 			})
-			_ = btn
 		}
+	})
+
+	settingsGroupHeader("说明", nil)
+	components.SettingsCard(components.IconBranch, "子代理审批", "子代理的写入、运行请求以「来源 子代理」出现在同一审批条，沿用这里的模式。", nil)
+	components.SettingsCard(components.IconLock, "永久授权与审计记录", "按项目撤销永久授权、查看审计记录将在下一阶段接入，本页不放假开关。", func() {
+		components.Status("下一阶段", components.TonePending)
 	})
 }
 
@@ -605,9 +738,13 @@ func approvalModeLabel(mode string) string {
 func settingsAboutSection(m *Model, a Actions) {
 	st := func() SettingsState { return m.Settings.Get() }
 
-	ui.Text("关于 AgentFusion").Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(components.TextColor))
+	ui.Row().Style(components.HRow, s.Gap(components.SpaceM)).Children(func() {
+		components.AppMark(components.Space4XL)
+		settingsPageTitle("关于 AgentFusion", "版本、内核、目录与模块就绪状态。更新只在你点「检查更新」时查询。")
+	})
 
-	components.Card(func() {
+	settingsGroupHeader("版本与目录", nil)
+	ui.Column().Style(components.CardSurface, s.Padding(components.PadCardY, components.PadCardX), s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
 		aboutRow("应用版本", func() string { return nonEmptyOrDash(st().Version) })
 		aboutRow("内核", func() string {
 			cur := st()
@@ -624,55 +761,15 @@ func settingsAboutSection(m *Model, a Actions) {
 		aboutRow("默认工作区", func() string { return nonEmptyOrDash(st().WorkspaceRoot) })
 	})
 
-	components.Card(func() {
-		components.SectionLabel("模块就绪状态（/api/health）")
-		wiringMemo := ui.NewMemoFunc(func() []ModuleStatus { return m.Settings.Get().Wiring }, slices.Equal[[]ModuleStatus])
-		ui.Show(func() bool { return len(wiringMemo.Get()) == 0 }, func() {
-			components.Muted("尚未加载模块状态。")
-		}, func() {
-			ui.Column().Style(s.Gap(4), s.MinWidth(0)).Children(func() {
-				ui.For(wiringMemo, func(ms ModuleStatus) string { return ms.Name }, func(ms ModuleStatus) {
-					ui.Row().Style(components.HRow).Children(func() {
-						tone := components.ToneSuccess
-						lbl := "就绪"
-						if !ms.OK {
-							tone = components.ToneDanger
-							lbl = "异常"
-						}
-						ui.Text(ms.Name).Style(s.Font(components.FontMono), s.FontSize(12), s.TextColor(components.TextColor), s.Width(140))
-						components.Status(lbl, tone)
-						if ms.Detail != "" {
-							ui.Text(ms.Detail).Style(s.FontSize(12), s.TextColor(components.Text2Color))
-						}
-					})
-				})
-			})
+	// 显式检查更新（从不自动弹出）。
+	settingsCardWithBody(components.IconRefresh, "版本更新", "仅在手动点击时查询官方发布页，不会自动弹窗或后台下载。", func() {
+		btn := components.Button("检查更新", func() {
+			if a.OnCheckUpdate != nil {
+				a.OnCheckUpdate()
+			}
 		})
-
-		errorsMemo := ui.NewMemoFunc(func() []string { return m.Settings.Get().Errors }, slices.Equal[[]string])
-		ui.Show(func() bool { return len(errorsMemo.Get()) > 0 }, func() {
-			components.Rule()
-			components.SectionLabel("模块错误")
-			ui.Column().Style(s.Gap(4), s.MinWidth(0)).Children(func() {
-				ui.For(errorsMemo, func(e string) string { return e }, func(e string) {
-					ui.Text(e).Selectable().Style(s.FontSize(12), s.TextColor(components.RedColor))
-				})
-			})
-		})
-	})
-
-	// Explicit update check only (never auto-pops)
-	components.Card(func() {
-		ui.Row().Style(components.HRow).Children(func() {
-			components.SectionLabel("版本更新")
-			ui.Spacer()
-			btn := components.Button("检查更新", func() {
-				if a.OnCheckUpdate != nil {
-					a.OnCheckUpdate()
-				}
-			})
-			btn.Disabled(func() bool { return st().CheckingUpdate })
-		})
+		btn.Disabled(func() bool { return st().CheckingUpdate })
+	}, func() {
 		ui.Text(func() string {
 			cur := st()
 			if cur.CheckingUpdate {
@@ -682,7 +779,7 @@ func settingsAboutSection(m *Model, a Actions) {
 				return "检查失败：" + cur.UpdateError
 			}
 			if !cur.UpdateChecked {
-				return "仅在手动点击「检查更新」时查询官方发布页，不会自动弹窗或后台下载。"
+				return "尚未检查。"
 			}
 			switch cur.UpdateStatus {
 			case "current":
@@ -694,30 +791,67 @@ func settingsAboutSection(m *Model, a Actions) {
 			default:
 				return "暂时无法获取发布版本信息。"
 			}
-		}).Style(s.FontSize(13), s.TextColor(components.Text2Color))
+		}).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text2Color), components.MotionStatus)
 		ui.Show(func() bool { return st().UpdateChecked && st().ReleaseURL != "" }, func() {
 			ui.Dynamic(func() {
 				if u := st().ReleaseURL; u != "" {
-					ui.Link("打开发布页", u).Style(s.FontSize(13))
+					ui.Link("打开发布页", u).Style(s.FontSize(components.FontSizeBody))
 				}
+			})
+		})
+	})
+
+	settingsGroupHeader("模块就绪状态", nil)
+	ui.Column().Style(components.CardSurface, s.Padding(components.PadCardY, components.PadCardX), s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
+		wiringMemo := ui.NewMemoFunc(func() []ModuleStatus { return m.Settings.Get().Wiring }, slices.Equal[[]ModuleStatus])
+		ui.Show(func() bool { return len(wiringMemo.Get()) == 0 }, func() {
+			components.Muted("尚未加载模块状态（/api/health）。")
+		}, func() {
+			ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0)).Children(func() {
+				ui.For(wiringMemo, func(ms ModuleStatus) string { return ms.Name }, func(ms ModuleStatus) {
+					ui.Row().Style(components.HRow).Children(func() {
+						tone := components.ToneDone
+						lbl := "就绪"
+						if !ms.OK {
+							tone = components.ToneFailed
+							lbl = "异常"
+						}
+						ui.Text(ms.Name).Style(s.Font(components.FontMono), s.FontSize(components.FontSizeCaption), s.TextColor(components.TextColor), s.Width(settingsModuleNameWidth))
+						components.Status(lbl, tone)
+						if ms.Detail != "" {
+							ui.Text(ms.Detail).Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
+						}
+					})
+				})
+			})
+		})
+
+		errorsMemo := ui.NewMemoFunc(func() []string { return m.Settings.Get().Errors }, slices.Equal[[]string])
+		ui.Show(func() bool { return len(errorsMemo.Get()) > 0 }, func() {
+			components.Rule()
+			components.SectionLabel("模块错误")
+			ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0)).Children(func() {
+				ui.For(errorsMemo, func(e string) string { return e }, func(e string) {
+					ui.Text(e).Selectable().Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.RedColor))
+				})
 			})
 		})
 	})
 }
 
+// settingsNextStageSection 是尚未接通后端的分区：只说明状态与计划，不放任何假开关。
 func settingsNextStageSection(sec SettingsSectionItem) {
-	ui.Text(sec.Label).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextColor(components.TextColor))
-	components.Card(func() {
-		components.Status("下一阶段", components.ToneMuted)
-		ui.Text(sec.Summary).Style(s.FontSize(14), s.TextColor(components.Text2Color))
-		components.Muted("本阶段只交付真实接通后端的设置项（模型连接、审批、关于），不放置假开关。")
+	settingsPageTitle(sec.Label, "")
+	components.SettingsCard(settingsSectionIcon(sec.Section), sec.Label, sec.Summary, func() {
+		components.Status("下一阶段", components.TonePending)
 	})
+	components.Muted("本阶段只交付真实接通后端的设置项（模型连接、审批、关于），不放置假开关。")
 }
 
 func aboutRow(label string, value func() string) {
-	ui.Row().Style(components.HRow).Children(func() {
-		ui.Text(label).Style(s.FontSize(13), s.TextColor(components.Text3Color), s.Width(110), s.Shrink(0))
-		ui.Text(value).Selectable().Style(s.Font(components.FontMono), s.FontSize(13), s.TextColor(components.TextColor), s.Grow(1))
+	ui.Row().Style(components.HRow, s.Align(s.Start)).Children(func() {
+		ui.Text(label).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text3Color), s.Width(settingsLabelWidth), s.Shrink(0))
+		ui.Text(value).Selectable().Style(s.Font(components.FontMono), s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0))
 	})
 }
 
@@ -728,13 +862,16 @@ func nonEmptyOrDash(v string) string {
 	return v
 }
 
+// inlineMessage 是就地呈现的结果/错误：紧凑 InfoBar（状态浅底 + 形状 + 文字），出现时淡入上移。
 func inlineMessage(text func() string, tone components.Tone) {
 	ui.Row().Style(
-		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
-		s.Background(components.ToneSoft(tone)), s.Padding(8, 10),
-		s.Radius(components.RadiusSm), s.Shrink(0),
+		s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(components.PadRowX),
+		s.Background(components.ToneSoft(tone)), s.BorderWidth(1), s.BorderColor(components.ToneStroke(tone)),
+		s.Padding(components.PadRowX, components.PadOptionX),
+		s.Radius(components.RadiusControl), s.Shrink(0), components.MotionAppear,
 	).Children(func() {
-		components.Dot(tone)
-		ui.Text(text).Selectable().Style(s.FontSize(13), s.TextColor(components.ToneColor(tone)), s.Grow(1), s.MinWidth(0))
+		components.Glyph(tone, components.GlyphMd).Style(s.MarginTop(3))
+		ui.Text(text).Selectable().Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
+			s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0))
 	})
 }
