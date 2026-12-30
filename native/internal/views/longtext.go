@@ -92,7 +92,7 @@ func markdownChip(m *Model, draft *ui.Memo[messageDraft]) {
 			ui.Show(func() bool { return m.Markdown.Get() != "" }, func() {
 				components.IconButton("移除粘贴的长文本", components.IconDismiss, func() {
 					m.Markdown.Set("")
-				}).Tooltip("移除粘贴的长文本").Style(s.Width(chipHeight-2), s.Height(chipHeight-2))
+				}).Tooltip("移除粘贴的长文本").Style(s.Width(chipIconBox), s.Height(chipIconBox))
 			})
 		})
 		ui.Show(func() bool { return len(draft.Get().markdown) > maxMarkdownBytes }, func() {

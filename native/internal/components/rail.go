@@ -43,7 +43,7 @@ func RailRow(o RailOpts, content func()) ui.Element {
 }
 
 var foldTrigger = s.Of(
-	s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(SpaceXS+2), s.AlignSelf(s.Start),
+	s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(SpaceXSPlus), s.AlignSelf(s.Start),
 	s.MinHeight(ControlHeight-4), s.Padding(0, SpaceS), s.MarginLeft(-SpaceS), s.Radius(RadiusRow), s.MinWidth(0),
 	s.Background(s.Transparent), s.BorderWidth(0), s.Cursor(s.CursorPointer),
 	ui.Animate(TrInteractive),
@@ -59,7 +59,7 @@ func FoldRow(open *ui.Signal[bool], label string, summary func() string, onExpan
 		parts := ui.CollapsibleBase(open)
 		parts.Trigger.Label(label).Style(foldTrigger).Children(func() {
 			Icon(IconWrench, IconSm+2, MetaColor)
-			ui.Text(summary).Unselectable().Style(MetaText, s.FontSize(FontSizeBody-1), s.SingleLine(true), s.MinWidth(0))
+			ui.Text(summary).Unselectable().Style(MetaText, s.FontSize(FontSizeSmall), s.SingleLine(true), s.MinWidth(0))
 			Chevron(open)
 		})
 	})
@@ -98,11 +98,11 @@ var (
 		s.Pressed(s.Background(SubtlePressedColor)),
 	)
 	stepPanel = s.Of(
-		s.Padding(SpaceS, SpaceM-2), s.Radius(RadiusControl), s.Background(CodeBgColor),
-		s.MarginLeft(IconSm+2+SpaceS), s.MarginTop(2), s.MinWidth(0), s.Gap(SpaceXS),
+		s.Padding(SpaceS, SpaceSPlus), s.Radius(RadiusControl), s.Background(CodeBgColor),
+		s.MarginLeft(IconSm+2+SpaceS), s.MarginTop(Space2XS), s.MinWidth(0), s.Gap(SpaceXS),
 		MotionExpand,
 	)
-	stepLabel = s.Of(MetaText, s.FontSize(FontSizeBody-1), s.LineHeight(LineHeightBody), s.TextColor(Text2Color))
+	stepLabel = s.Of(MetaText, s.FontSize(FontSizeSmall), s.LineHeight(LineHeightBody), s.TextColor(Text2Color))
 )
 
 // StepRow 是一行步骤：单色图标 + 灰色动作 + 更浅的目标 + 行尾状态 / 耗时 + 箭头，单击展开详情
@@ -149,7 +149,7 @@ func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 
 // StepDetailText 是步骤详情里的一段可选取文字（代码等宽、弱色）。
 func StepDetailText(text string) ui.Element {
-	return ui.Text(text).Selectable().Style(s.Font(FontMono), s.FontSize(FontSizeMono), s.LineHeight(1.5), s.TextColor(Text2Color), s.MinWidth(0))
+	return ui.Text(text).Selectable().Style(s.Font(FontMono), s.FontSize(FontSizeMono), s.LineHeight(LineHeightPaper), s.TextColor(Text2Color), s.MinWidth(0))
 }
 
 // watchExpand 在 open 由假变真时调用 fn（挂载时已展开不算），用于让跟随列表暂停跟随。

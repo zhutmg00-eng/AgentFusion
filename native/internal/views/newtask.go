@@ -157,9 +157,9 @@ func newTaskPanel(m *Model, a Actions) {
 		ui.Column().Style(s.Position(s.Relative), s.Shrink(0), s.Gap(components.SpaceXL)).Children(func() {
 			const headingHeight, ambientHeight = 40, 400
 			ui.Column().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(headingHeight+components.SpaceXL-ambientHeight/2), s.Align(s.Center), components.MotionFade).IgnoreInput(true).Children(func() {
-				components.AmbientLight(components.AmbientLightOptions{Width: 900, Height: ambientHeight})
+				components.AmbientLight(components.AmbientLightOptions{Width: ambientWidth, Height: ambientHeight})
 			})
-			ui.Text("今天想做点什么？").Style(s.FontSize(components.FontSizeTitle), s.FontWeight(s.Bold), s.Height(headingHeight), s.LineHeight(1.4), s.AlignSelf(s.Center), s.TextColor(components.TextColor))
+			ui.Text("今天想做点什么？").Style(s.FontSize(components.FontSizeTitle), s.FontWeight(s.Bold), s.Height(headingHeight), s.LineHeight(components.LineHeightSnug), s.AlignSelf(s.Center), s.TextColor(components.TextColor))
 			ta = newTaskInputCard(m, a, submit, draft, canCreate)
 		})
 		ui.Show(func() bool { return m.NewTaskError.Get() != "" }, func() { inlineMessage(func() string { return m.NewTaskError.Get() }, components.ToneFailed) })

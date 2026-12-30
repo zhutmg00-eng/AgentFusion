@@ -38,15 +38,15 @@ var (
 	)
 	inlineTrigger = s.Of(
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(SpaceS),
-		s.Padding(6, SpaceS+2), s.Radius(RadiusSm), s.AlignSelf(s.Start), s.Shrink(0), s.MinWidth(0),
+		s.Padding(SpaceXSPlus, SpaceSPlus), s.Radius(RadiusSm), s.AlignSelf(s.Start), s.Shrink(0), s.MinWidth(0),
 		s.Background(s.Transparent), s.BorderWidth(0), s.Cursor(s.CursorPointer),
 		ui.Animate(TrInteractive),
 		s.Hover(s.Background(SubtleColor)),
 		s.Pressed(s.Background(SubtlePressedColor), s.Scale(PressScaleRow)),
 	)
 	inlinePanel = s.Of(
-		s.Padding(SpaceS+2, SpaceM+2), s.Gap(SpaceXS), s.Background(SubtleColor), s.Radius(RadiusSm),
-		s.MinWidth(0), s.MarginLeft(SpaceS+2),
+		s.Padding(SpaceSPlus, SpaceM+2), s.Gap(SpaceXS), s.Background(SubtleColor), s.Radius(RadiusSm),
+		s.MinWidth(0), s.MarginLeft(SpaceSPlus),
 		MotionExpand,
 	)
 )

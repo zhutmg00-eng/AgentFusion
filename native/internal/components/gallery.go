@@ -26,13 +26,19 @@ const (
 	PageMaxWidth = 1120
 	// EmptyIconBox 是空状态图标外圈的直径。
 	EmptyIconBox = 56
+	// EmptyTextMaxWidth 是空状态标题与说明的最大行宽（超出换行，保持居中块紧凑）。
+	EmptyTextMaxWidth = 420
+	// SettingsCardMinHeight 是设置卡片行的最小高度（Windows 设置应用的 64 DIP）。
+	SettingsCardMinHeight = 64
+	// badgePadY 是小标签的上下内边距。
+	badgePadY = 1
 )
 
 var (
 	// GalleryCard 是图库卡片的面：静止透明、无描边无阴影；悬停只铺一层极浅灰底，按下再深一档
 	// 并在位移动画开着时缩到 0.98（减少动效与降级第 3 档后只换色）。
 	GalleryCard = s.Of(
-		s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Gap(SpaceS+2),
+		s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Gap(SpaceSPlus),
 		s.Padding(GalleryCardPad), s.Radius(RadiusCard), s.Background(s.Transparent), s.BorderWidth(0),
 		s.MinWidth(0), s.Cursor(s.CursorPointer),
 		ui.Animate(TrInteractive),
@@ -47,7 +53,7 @@ var (
 	// GalleryPaper 是文字预览的「纸」：内容层色，放在预览区里，顶部与两侧留白、底部溢出被裁掉，
 	// 读起来像文档首屏。
 	GalleryPaper = s.Of(
-		s.Background(LayerColor), s.Radius(RadiusSm), s.Padding(SpaceS+2, SpaceM),
+		s.Background(LayerColor), s.Radius(RadiusSm), s.Padding(SpaceSPlus, SpaceM),
 		s.Gap(SpaceXS), s.MinWidth(0), s.Width(s.Fill), s.Grow(1), s.Overflow(s.Clip),
 	)
 	// GalleryName / GalleryMeta 是卡片名与名下的一行灰字。
@@ -59,7 +65,7 @@ var (
 
 	// searchFieldBox 是搜索框外壳：浅底、圆角 8、高 32；聚焦换成内容层底 + 浅色焦点细边。
 	searchFieldBox = s.Of(
-		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(SpaceXS+2), s.Height(ControlHeight), s.PaddingX(SpaceS+2),
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(SpaceXSPlus), s.Height(ControlHeight), s.PaddingX(SpaceSPlus),
 		s.Radius(RadiusControl), s.Background(WashColor), s.BorderWidth(1), s.BorderColor(s.Transparent), s.MinWidth(0),
 		ui.Animate(TrFocusHalo),
 		s.FocusWithin(s.Background(LayerColor), s.BorderColor(InputEdgeColor)),
@@ -125,10 +131,10 @@ func EmptyState(icon IconName, title, desc string, actions func()) ui.Element {
 		ui.Column().Style(s.Width(EmptyIconBox), s.Height(EmptyIconBox), s.Radius(RadiusPill), s.Background(WashColor), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
 			Icon(icon, IconLg+4, Text3Color)
 		})
-		ui.Column().Style(s.Align(s.Center), s.Gap(SpaceXS), s.MinWidth(0), s.MaxWidth(420)).Children(func() {
+		ui.Column().Style(s.Align(s.Center), s.Gap(SpaceXS), s.MinWidth(0), s.MaxWidth(EmptyTextMaxWidth)).Children(func() {
 			ui.Text(title).Style(styleBodyStrong, s.TextAlign(s.Center))
 			if desc != "" {
-				ui.Text(desc).Style(MetaText, s.TextAlign(s.Center), s.FontSize(FontSizeBody-1), s.LineHeight(LineHeightBody))
+				ui.Text(desc).Style(MetaText, s.TextAlign(s.Center), s.FontSize(FontSizeSmall), s.LineHeight(LineHeightBody))
 			}
 		})
 		if actions != nil {
@@ -144,7 +150,7 @@ func LoadingTiles(label string, n int) ui.Element {
 		ui.Text(label).Style(MetaText)
 		GalleryGrid(func() {
 			for i := 0; i < n; i++ {
-				ui.Column().Style(s.Padding(GalleryCardPad), s.Gap(SpaceS+2), s.MinWidth(0)).Children(func() {
+				ui.Column().Style(s.Padding(GalleryCardPad), s.Gap(SpaceSPlus), s.MinWidth(0)).Children(func() {
 					ui.Box().Style(GalleryTile)
 					ui.Box().Style(s.Height(10), s.Width(s.Percent(70)), s.Radius(RadiusXs), s.Background(WashColor))
 					ui.Box().Style(s.Height(8), s.Width(s.Percent(45)), s.Radius(RadiusXs), s.Background(WashColor))

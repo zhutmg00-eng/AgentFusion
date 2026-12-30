@@ -241,13 +241,13 @@ func chatTimeline(m *Model, a Actions) {
 					})
 				})
 			}, func() {
-				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(components.SpaceXSPlus)).Children(func() {
 					components.BodyStrong("这个对话还没有消息").Style(s.TextColor(components.Text2Color))
 					components.Muted("在下面写下要求，Enter 发送，Shift+Enter 换行。")
 				})
 			})
 		}, func() {
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(components.SpaceXSPlus)).Children(func() {
 				components.Muted("正在加载对话内容…")
 			})
 		})
@@ -340,7 +340,7 @@ func chatTextRow(m *Model, r chatRow) {
 		return l.BlockID == srcID && !l.Done
 	}
 	components.RailRow(components.RailOpts{Gap: components.SpaceM}, func() {
-		ui.Column().Style(s.Gap(6), s.MinWidth(0), s.Shrink(0)).Children(func() {
+		ui.Column().Style(s.Gap(components.SpaceXSPlus), s.MinWidth(0), s.Shrink(0)).Children(func() {
 			ui.Show(live, func() {
 				markdown.Stream(
 					func() string { return m.Live.Get().Text },

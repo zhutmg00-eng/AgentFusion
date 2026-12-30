@@ -88,6 +88,6 @@ func exitConfirmAlert(m *Model, a Actions) {
 
 // dialogPanel 是原生弹层面板：圆角 16、对话框阴影、宽 420，出现时由 MyGo Dialog 自带的淡入。
 var dialogPanel = s.Of(
-	s.Width(420), s.Padding(components.Space2XL), s.Gap(components.SpaceM),
+	s.Width(dialogWidth), s.Padding(components.Space2XL), s.Gap(components.SpaceM),
 	s.Radius(components.RadiusOverlay), s.Background(components.CardColor), components.ShadowDialog,
 )

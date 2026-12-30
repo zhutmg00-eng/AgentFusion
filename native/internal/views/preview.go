@@ -94,7 +94,7 @@ type ArtifactPreviewState struct {
 // artifactPreviewDialog 是产物页与回顾引用的成果预览对话框（支持指定历史版本与来源会话跳转）。
 func artifactPreviewDialog(m *Model, a Actions) {
 	ui.Dialog(m.ArtifactPreviewOpen, func(panel ui.Element) {
-		panel.Label("产物预览").Style(dialogPanel, s.Width(760), s.Height(560))
+		panel.Label("产物预览").Style(dialogPanel, s.Width(previewDialogWidth), s.Height(previewDialogHeight))
 		source := ui.NewSignal(0)
 		ui.Dynamic(func() {
 			p := m.ArtifactPreview.Get()
@@ -176,7 +176,7 @@ func previewDialog(m *Model, a Actions) func(string) {
 	var file FileItem
 	ui.Watch(m.Selected.Get, func(_, _ string) { open.Set(false) })
 	ui.Dialog(open, func(panel ui.Element) {
-		panel.Label("文件预览").Style(dialogPanel, s.Width(760), s.Height(540))
+		panel.Label("文件预览").Style(dialogPanel, s.Width(previewDialogWidth), s.Height(filePreviewDialogHeight))
 		source := ui.NewSignal(0)
 		sessionID := m.Selected.Peek()
 		// 异步 owner 在对话框体里建一次：标题行的版本标签与正文共用同一结果。

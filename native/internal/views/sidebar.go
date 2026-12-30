@@ -118,7 +118,7 @@ func (n navCtx) taskSelected(id string) bool {
 var navItemStyle = s.Of(
 	components.ListRow,
 	s.Position(s.Relative), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start),
-	s.Gap(components.SpaceS+2), s.MinHeight(components.NavRowHeight), s.Width(s.Fill), s.MinWidth(0),
+	s.Gap(components.SpaceSPlus), s.MinHeight(components.NavRowHeight), s.Width(s.Fill), s.MinWidth(0),
 	s.Padding(0, components.NavRowPadX), s.Radius(components.RadiusRow), s.Shrink(0),
 )
 
@@ -139,7 +139,7 @@ func (n navCtx) pane() {
 	m := n.m
 	ui.Column().Style(
 		s.Width(components.NavPaneWidth), s.Shrink(0), s.Background(s.Transparent), s.MinHeight(0),
-		s.Padding(components.SpaceXS, components.SpaceS+2, components.SpaceM, components.SpaceS+2), s.Gap(2),
+		s.Padding(components.SpaceXS, components.SpaceSPlus, components.SpaceM, components.SpaceSPlus), s.Gap(components.Space2XS),
 	).Hidden(n.hidden).Children(func() {
 		// 自然对话化 §01「把『新任务』改为『新对话』」：入口文案与面板标题一致。
 		n.navItem("新对话", components.IconAdd, n.newTaskSelected, n.newTask, func() {
@@ -157,8 +157,8 @@ func (n navCtx) pane() {
 		ui.Row().Style(components.HRow, s.Padding(components.SpaceL, 0, components.SpaceXS, components.NavRowPadX), s.Shrink(0)).Children(func() {
 			ui.Text("最近会话").Style(components.MetaText)
 			ui.Spacer()
-			projectFilter(m).Style(s.MaxWidth(140), s.BorderWidth(0), s.Background(s.Transparent),
-				s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.MinHeight(components.NavRowHeight-6))
+			projectFilter(m).Style(s.MaxWidth(projectFilterMaxWidth), s.BorderWidth(0), s.Background(s.Transparent),
+				s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.MinHeight(navSubRowHeight))
 		})
 
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(components.SpaceM)).Children(func() {
@@ -214,8 +214,8 @@ func projectFilter(m *Model) ui.Element {
 
 var groupHeaderStyle = s.Of(
 	components.ListRow,
-	s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(components.SpaceXS+2),
-	s.MinHeight(components.NavRowHeight-6), s.Padding(0, components.NavRowPadX), s.Width(s.Fill), s.Shrink(0),
+	s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(components.SpaceXSPlus),
+	s.MinHeight(navSubRowHeight), s.Padding(0, components.NavRowPadX), s.Width(s.Fill), s.Shrink(0),
 )
 
 // group 是一个可折叠分组：灰色小字标题 + 灰色计数 + 箭头（悬停才显眼），没有形状与彩色徽标。
@@ -243,7 +243,7 @@ func (n navCtx) group(g TaskGroup) {
 var taskRowStyle = s.Of(
 	components.ListRow,
 	s.Position(s.Relative), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start),
-	s.Gap(components.SpaceS+2), s.MinHeight(components.NavRowHeight), s.Width(s.Fill), s.MinWidth(0),
+	s.Gap(components.SpaceSPlus), s.MinHeight(components.NavRowHeight), s.Width(s.Fill), s.MinWidth(0),
 	s.Padding(0, components.NavRowPadX), s.Radius(components.RadiusRow),
 )
 
@@ -295,8 +295,8 @@ func (n navCtx) railItem(label func() string, selected func() bool, onClick func
 		icon()
 		if badge != nil {
 			// 灰色计数贴在右上角，托一层窗口底色，压在图标上也清楚。
-			ui.Box().Style(s.Position(s.Absolute), s.Top(1), s.Right(3), s.Radius(components.RadiusPill),
-				s.Background(components.MicaColor), s.PaddingX(2)).Children(badge)
+			ui.Box().Style(s.Position(s.Absolute), s.Top(badgeInsetTop), s.Right(badgeInset), s.Radius(components.RadiusPill),
+				s.Background(components.MicaColor), s.PaddingX(components.Space2XS)).Children(badge)
 		}
 	})
 }
@@ -319,11 +319,11 @@ func (n navCtx) rail() {
 				})
 			})
 		n.railArtifactsItem()
-		ui.Box().Style(s.Height(1), s.MarginX(components.SpaceS+2), s.MarginY(components.SpaceXS), s.Background(components.DividerColor), s.Shrink(0))
+		ui.Box().Style(s.Height(1), s.MarginX(components.SpaceSPlus), s.MarginY(components.SpaceXS), s.Background(components.DividerColor), s.Shrink(0))
 
 		ui.Show(func() bool { return len(n.shown.Get()) == 0 }, func() {
 			ui.Box().Style(s.AlignSelf(s.Center), s.Padding(components.SpaceS)).Label("还没有最近会话").Tooltip("还没有最近会话").Children(func() {
-				components.StatusDot(components.TonePending, components.DotSize+2)
+				components.StatusDot(components.TonePending, dotRingSize)
 			})
 		})
 		for _, g := range TaskGroups {
@@ -368,13 +368,13 @@ func (n navCtx) railGroup(g TaskGroup) {
 	}
 	label := func() string { return g.Title() + "（" + itoa(count()) + " 项）" }
 	anchor := n.railItem(label, selected, func() { open.Set(!open.Peek()) },
-		func() { components.StatusDot(g.Tone(), components.DotSize+2) },
+		func() { components.StatusDot(g.Tone(), dotRingSize) },
 		func() { components.MetaCount(count) },
 	).Expanded(open.Get)
 	ui.Popover(anchor, open, func(panel ui.Element) {
 		panel.Label(g.Title()).Style(s.MinWidth(components.NavPaneWidth-components.SpaceL), s.MaxWidth(components.NavPaneWidth+components.Space4XL),
-			s.Padding(components.SpaceXS+2), s.Gap(1), s.Radius(components.RadiusOverlay), components.ShadowFlyout)
-		ui.Row().Style(components.HRow, s.Padding(components.SpaceXS, components.SpaceS+2)).Children(func() {
+			s.Padding(components.SpaceXSPlus), s.Gap(1), s.Radius(components.RadiusOverlay), components.ShadowFlyout)
+		ui.Row().Style(components.HRow, s.Padding(components.SpaceXS, components.SpaceSPlus)).Children(func() {
 			ui.Text(g.Title()).Style(components.MetaText)
 		})
 		ui.For(items, func(item SessionSummary) string { return item.ID }, func(item SessionSummary) {

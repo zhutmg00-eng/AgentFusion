@@ -9,7 +9,7 @@ import (
 // theme.go / tone.go / motion.go 保持冻结，新增令牌集中在本文件，说明见 docs/DESIGN_TOKENS.md §表单。
 // 输入盒的聚焦规格（04-light-polish §02）也在这里：近/远两层柔光的几何与 2 DIP 键盘焦点环。
 
-// 内边距与间距：4 基准上的半档组合，命名后视图不再写 SpaceS+2 一类拼接。
+// 内边距与间距：4 基准上的半档组合，命名后视图不再写 SpaceSPlus 一类拼接。
 const (
 	// PadRowY / PadRowX 是紧凑行（资料胶囊、模型行）的内边距。
 	PadRowY = SpaceXS

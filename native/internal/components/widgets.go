@@ -25,8 +25,8 @@ var (
 	styleBodyLarge     = textStyle(FontSizeBodyLarge, LineHeightBodyLarge, TextColor, s.Semibold)
 	styleSubtitle      = textStyle(FontSizeSubtitle, LineHeightSubtitle, TextColor, s.Semibold)
 	styleTitle         = textStyle(FontSizeTitle, LineHeightTitle, TextColor, s.Semibold)
-	styleMono          = s.Of(s.Font(FontMono), s.FontSize(FontSizeMono), s.LineHeight(1.4), s.TextColor(Text3Color))
-	styleMonoSmall     = s.Of(s.Font(FontMono), s.FontSize(FontSizeMonoSmall), s.LineHeight(1.3), s.TextColor(Text3Color), s.NoWrap(true))
+	styleMono          = s.Of(s.Font(FontMono), s.FontSize(FontSizeMono), s.LineHeight(LineHeightSnug), s.TextColor(Text3Color))
+	styleMonoSmall     = s.Of(s.Font(FontMono), s.FontSize(FontSizeMonoSmall), s.LineHeight(LineHeightCompact), s.TextColor(Text3Color), s.NoWrap(true))
 )
 
 // 字阶属性包：给 ui.Text 直接叠加（文字是信号或需要再叠属性时用），取值与同名函数一致。
@@ -123,14 +123,14 @@ var (
 		s.Pressed(s.Background(AccentPressedColor), s.Scale(PressScale)),
 	)
 	buttonSubtle = s.Of(buttonBase,
-		s.PaddingX(SpaceS+2), s.Background(s.Transparent), s.BorderWidth(0),
+		s.PaddingX(SpaceSPlus), s.Background(s.Transparent), s.BorderWidth(0),
 		s.Hover(s.Background(SubtleColor)),
 		s.Pressed(s.Background(SubtlePressedColor), s.Scale(PressScale)),
 	)
 	// ui-polish-2：危险按钮去掉红描边，静止只是红字（与文字按钮同重量），悬停铺一层浅红底。
 	// 不可轻点靠文案与二次确认，不靠一圈红框。
 	buttonDanger = s.Of(buttonBase,
-		s.PaddingX(SpaceS+2), s.Background(s.Transparent), s.BorderWidth(0),
+		s.PaddingX(SpaceSPlus), s.Background(s.Transparent), s.BorderWidth(0),
 		s.Hover(s.Background(RedSoftColor)),
 		s.Pressed(s.Background(RedSoftColor), s.Scale(PressScale)),
 	)
@@ -223,14 +223,14 @@ func Badge(text string, tone Tone) ui.Element {
 		tint = ToneText(tone)
 	}
 	return ui.Badge(text).Style(
-		s.Padding(1, 8), s.Radius(RadiusSm), s.FontSize(FontSizeCaption), s.LineHeight(LineHeightCaption), s.FontWeight(s.Regular),
+		s.Padding(badgePadY, SpaceS), s.Radius(RadiusSm), s.FontSize(FontSizeCaption), s.LineHeight(LineHeightCaption), s.FontWeight(s.Regular),
 		s.Background(SubtleColor), s.TextColor(tint), MotionStatus,
 	)
 }
 
 // Tag 是中性小标签（方式、项目、「本地」）。
 func Tag(text string) ui.Element {
-	return ui.Text(text).Style(styleCaption, s.Background(SubtleColor), s.Padding(2, 8),
+	return ui.Text(text).Style(styleCaption, s.Background(SubtleColor), s.Padding(Space2XS, SpaceS),
 		s.Radius(RadiusPill), s.NoWrap(true), s.Shrink(0))
 }
 
@@ -239,7 +239,7 @@ func Tag(text string) ui.Element {
 func CountBadge(count func() int, tone Tone, strong bool) ui.Element {
 	b := ui.Text(func() string { return fmt.Sprintf("%d", count()) }).Style(
 		s.FontSize(FontSizeMonoSmall), s.LineHeight(1), s.FontWeight(s.Semibold),
-		s.MinWidth(18), s.Height(18), s.PaddingX(6), s.Radius(RadiusPill),
+		s.MinWidth(18), s.Height(18), s.PaddingX(SpaceXSPlus), s.Radius(RadiusPill),
 		s.TextAlign(s.Center), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.NoWrap(true),
 		MotionStatus,
 	).ContentTransition(ui.ContentTransition{Numeric: true, Animation: SpringBase})
@@ -306,11 +306,11 @@ func Panel(children func()) ui.Element {
 
 // SettingsCard 是 Windows 设置应用的一行：图标 + 标题/说明 + 右侧控件，最小高 64。
 func SettingsCard(icon IconName, header, desc string, trailing func()) ui.Element {
-	return ui.Row().Style(CardSurface, HRow, s.Gap(SpaceL), s.Padding(SpaceM, PadCardX), s.MinHeight(64)).Children(func() {
+	return ui.Row().Style(CardSurface, HRow, s.Gap(SpaceL), s.Padding(SpaceM, PadCardX), s.MinHeight(SettingsCardMinHeight)).Children(func() {
 		if icon != "" {
 			Icon(icon, IconLg, TextColor)
 		}
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(Space2XS)).Children(func() {
 			BodyText(header)
 			if desc != "" {
 				Caption(desc)
@@ -332,7 +332,7 @@ func Segmented(sel *ui.Signal[int], label string, options ...string) ui.Element 
 	parts := ui.SegmentedBase(sel)
 	tr := &ui.Transition{Animation: SpringBase, Match: segmentMatch{sel}, Pose: true, Position: true, Size: true, Opacity: true}
 	parts.Group.Label(label).Style(
-		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(2), s.Padding(3),
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(Space2XS), s.Padding(3),
 		s.Radius(RadiusPill), s.Background(SubtleColor), s.Shrink(0),
 	).Children(func() {
 		for i, opt := range options {
@@ -372,7 +372,7 @@ func SelectorBar(sel *ui.Signal[int], label string, options ...string) ui.Elemen
 		for i, opt := range options {
 			selected := func() bool { return sel.Get() == i }
 			parts.Segment().Label(opt).Style(
-				s.Direction(s.Vertical), s.Align(s.Center), s.Gap(SpaceXS), s.Padding(6, SpaceM, 0, SpaceM), s.Height(40),
+				s.Direction(s.Vertical), s.Align(s.Center), s.Gap(SpaceXS), s.Padding(SpaceXSPlus, SpaceM, 0, SpaceM), s.Height(40),
 				s.Radius(RadiusControl), s.Background(s.Transparent), s.BorderWidth(0), s.Cursor(s.CursorPointer),
 				ui.Animate(TrInteractive),
 				s.Hover(s.Background(SubtleColor)),

@@ -161,7 +161,7 @@ func recapCardBody(m *Model, a Actions, r *Recap) {
 			})
 		})
 		ui.Show(func() bool { return !collapsed.Get() }, func() {
-			ui.ScrollView().Style(s.MaxHeight(156), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+			ui.ScrollView().Style(s.MaxHeight(recapMaxHeight), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
 				ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0)).Children(func() {
 					for sec, items := range r.Sections {
 						for _, item := range items {
@@ -193,7 +193,7 @@ func recapCardBody(m *Model, a Actions, r *Recap) {
 
 func recapItemRow(a Actions, sec RecapSection, item RecapItem) {
 	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(components.SpaceM), s.MinWidth(0), s.PaddingY(components.SpaceXS)).Children(func() {
-		ui.Text(sec.String()).Style(s.FontSize(components.FontSizeBody), s.FontWeight(s.Bold), s.Width(52), s.Shrink(0), s.TextColor(components.TextColor), s.LineHeight(components.LineHeightReading))
+		ui.Text(sec.String()).Style(s.FontSize(components.FontSizeBody), s.FontWeight(s.Bold), s.Width(recapLabelWidth), s.Shrink(0), s.TextColor(components.TextColor), s.LineHeight(components.LineHeightReading))
 		text := item.Text
 		if sec == RecapNext && !item.User {
 			text = "建议：" + text
@@ -209,7 +209,7 @@ func recapItemRow(a Actions, sec RecapSection, item RecapItem) {
 		body := func() {
 			ui.Text(text).Style(s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightReading), s.TextColor(components.TextColor), s.MinWidth(0), s.Grow(1), s.Basis(0))
 			if item.ArtifactName != "" {
-				ui.Text(item.ArtifactName).Tooltip(item.ArtifactName).Style(components.MetaText, s.SingleLine(true), s.MaxWidth(160))
+				ui.Text(item.ArtifactName).Tooltip(item.ArtifactName).Style(components.MetaText, s.SingleLine(true), s.MaxWidth(chipTextMaxWidth))
 			}
 			if linked {
 				ui.Text("查看依据").Style(components.MetaText, s.TextColor(components.AccentTextColor), s.Shrink(0))
@@ -233,7 +233,7 @@ func reflectionPrompt(m *Model, a Actions) {
 			components.HRow, s.Gap(components.SpaceM), s.MinWidth(0), s.Shrink(0),
 			s.Padding(components.SpaceS, components.SpaceL), components.WashSurface, components.MotionAppear,
 		).Label("复盘候选").Children(func() {
-			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Column().Style(s.Gap(components.Space2XS), s.Grow(1), s.MinWidth(0)).Children(func() {
 				components.BodyStrong("任务复盘 · " + c.Title)
 				if c.Problem != "" {
 					ui.Text(c.Problem).Style(components.MetaText, s.MaxLines(2))

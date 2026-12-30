@@ -51,7 +51,7 @@ func artifactCard(m *ArtifactsModel, item ArtifactItem, a ArtifactsActions, o ar
 		}
 		ui.Button("").Label(item.Title).Tooltip(tip).OnClick(open).Style(components.GalleryCard, s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(components.GalleryTile).Children(func() { artifactTile(item) })
-			ui.Column().Style(s.Gap(2), s.MinWidth(0), s.Width(s.Fill), s.PaddingX(2)).Children(func() {
+			ui.Column().Style(s.Gap(components.Space2XS), s.MinWidth(0), s.Width(s.Fill), s.PaddingX(components.Space2XS)).Children(func() {
 				ui.Text(item.Title).Style(components.GalleryName)
 				if meta != "" {
 					ui.Text(meta).Style(components.GalleryMeta)
@@ -78,7 +78,7 @@ func artifactTile(item ArtifactItem) {
 					ui.Text(p.Head).Style(s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption), s.FontWeight(s.Semibold), s.TextColor(components.TextColor), s.SingleLine(true), s.MinWidth(0))
 				}
 				if p.Body != "" {
-					body := ui.Text(p.Body).Style(s.FontSize(components.FontSizeMonoSmall), s.LineHeight(1.5), s.TextColor(components.Text2Color), s.MinWidth(0), s.MaxLines(7))
+					body := ui.Text(p.Body).Style(s.FontSize(components.FontSizeMonoSmall), s.LineHeight(components.LineHeightPaper), s.TextColor(components.Text2Color), s.MinWidth(0), s.MaxLines(paperMaxLines))
 					if p.Mono {
 						body.Style(s.Font(components.FontMono), s.NoWrap(true))
 					}
@@ -100,12 +100,12 @@ func artifactRemoveButton(item ArtifactItem, a ArtifactsActions) {
 	confirm := ui.NewSignal(false)
 	ui.Button("").Label("移除").Tooltip("从项目产物移除 "+item.Title).OnClick(func() { confirm.Set(true) }).Style(
 		s.Position(s.Absolute), s.Top(components.GalleryCardPad+components.SpaceS), s.Right(components.GalleryCardPad+components.SpaceS),
-		s.Width(components.ControlHeight-4), s.Height(components.ControlHeight-4), s.Padding(0), s.Radius(components.RadiusPill),
+		s.Width(compactControlSize), s.Height(compactControlSize), s.Padding(0), s.Radius(components.RadiusPill),
 		s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(0),
 		s.Background(components.LayerColor), components.ShadowFlyout,
 		ui.Animate(components.TrInteractive), s.Hover(s.Background(components.CardHoverColor)),
 	).Children(func() {
-		components.Icon(components.IconTrash, components.IconSm+2, components.Text2Color)
+		components.Icon(components.IconTrash, iconCompact, components.Text2Color)
 	})
 	ui.Dialog(confirm, func(panel ui.Element) {
 		panel.Label("从项目产物移除").Style(dialogPanel)

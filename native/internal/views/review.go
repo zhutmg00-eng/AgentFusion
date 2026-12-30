@@ -180,7 +180,7 @@ func reviewBody(m *Model, a Actions, rs *reviewState, c *ui.Context) {
 	accepted := func() bool { d := detail(); return d != nil && d.State == StateAccepted }
 
 	// 与会话页共用元信息行，任务标题和状态在工具栏内。
-	ui.Column().Style(s.Gap(components.SpaceXS+2), s.Shrink(0), s.MinWidth(0),
+	ui.Column().Style(s.Gap(components.SpaceXSPlus), s.Shrink(0), s.MinWidth(0),
 		s.Padding(components.PadPanelY, components.Space2XL, components.SpaceS, components.Space2XL)).Children(func() {
 		taskMetadata(m)
 	})
@@ -206,7 +206,7 @@ func reviewBody(m *Model, a Actions, rs *reviewState, c *ui.Context) {
 				ui.Text("交付物保留在项目中，任务已移入「已完成」。").Style(components.MetaText)
 			})
 		}, func() {
-			ui.Column().Label("确认交付结果").Style(components.WashSurface, s.Padding(components.WashPadY, components.WashPadX, components.SpaceS+2, components.WashPadX),
+			ui.Column().Label("确认交付结果").Style(components.WashSurface, s.Padding(components.WashPadY, components.WashPadX, components.SpaceSPlus, components.WashPadX),
 				s.Gap(components.SpaceXS), components.MotionAppear).Children(func() {
 				components.BodyText("确认交付结果")
 				ui.Show(func() bool {
@@ -276,7 +276,7 @@ func verdictCard(m *Model) {
 	})
 	// ui-restraint：结论不是卡片，是直接排版的正文，上面一行「交付结论」+ 灰色计数。
 	ui.Column().Style(s.Padding(components.SpaceXS, 0, components.SpaceXS, 0), s.Gap(components.SpaceS), s.MinWidth(0), s.Shrink(0)).Label("交付结论").Children(func() {
-		ui.Row().Style(components.HRow, s.Gap(components.SpaceS+2)).Children(func() {
+		ui.Row().Style(components.HRow, s.Gap(components.SpaceSPlus)).Children(func() {
 			components.BodyLarge("交付结论").Style(s.FontWeight(s.Semibold), s.Grow(1))
 			ui.Text(stats.Get).Style(components.MetaText, s.NoWrap(true))
 		})
@@ -323,7 +323,7 @@ func previewCard(m *Model, rs *reviewState, a Actions) {
 	})
 
 	ui.Column().Style(components.CardSurface, s.Gap(0), s.MinWidth(0), s.Shrink(0), s.Overflow(s.Clip)).Label("交付物预览").Children(func() {
-		ui.Row().Style(components.HRow, s.Gap(components.SpaceM), s.Padding(components.SpaceS+2, components.SpaceM, components.SpaceS+2, components.SpaceL), s.MinWidth(0)).Children(func() {
+		ui.Row().Style(components.HRow, s.Gap(components.SpaceM), s.Padding(components.SpaceSPlus, components.SpaceM, components.SpaceSPlus, components.SpaceL), s.MinWidth(0)).Children(func() {
 			ui.Box().Style(s.Width(components.Space3XL), s.Height(components.Space3XL), s.Radius(components.RadiusControl),
 				s.Background(components.ToneSoft(components.ToneReview)), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0)).Children(func() {
 				ui.Icon(func() *ui.SVG {
@@ -367,7 +367,7 @@ func previewCard(m *Model, rs *reviewState, a Actions) {
 						}
 					}
 					return id
-				}).Label("选择交付物").Style(s.MaxWidth(160))
+				}).Label("选择交付物").Style(s.MaxWidth(compactSelectMaxWidth))
 			})
 			components.SelectorBar(rs.source, "预览方式", "渲染", "源文")
 		})
@@ -433,7 +433,7 @@ func recapCard(m *Model) {
 		ui.Show(func() bool { return len(steps.Get()) == 0 }, func() {
 			components.Muted(noData)
 		}, func() {
-			ui.Column().Style(s.Gap(components.SpaceXS+2), s.MinWidth(0)).Children(func() {
+			ui.Column().Style(s.Gap(components.SpaceXSPlus), s.MinWidth(0)).Children(func() {
 				ui.For(steps, func(b Block) string { return b.ID }, func(b Block) {
 					recapRow(b)
 				})

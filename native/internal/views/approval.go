@@ -58,8 +58,8 @@ func approvalBar(m *Model, a Actions) {
 
 	ui.Show(func() bool { return len(pending.Get()) > 0 }, func() {
 		ui.Column().Label("审批请求").Style(
-			components.WashSurface, s.Padding(components.WashPadY, components.WashPadX, components.SpaceS+2, components.WashPadX),
-			s.Gap(components.SpaceXS+2), s.Shrink(0), s.MinWidth(0), components.MotionAppear,
+			components.WashSurface, s.Padding(components.WashPadY, components.WashPadX, components.SpaceSPlus, components.WashPadX),
+			s.Gap(components.SpaceXSPlus), s.Shrink(0), s.MinWidth(0), components.MotionAppear,
 		).Children(func() {
 			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
 				components.Icon(components.IconWarn, components.IconMd, components.AmberColor)
@@ -158,7 +158,7 @@ func approvalPage(m *Model, ap Approval, a Actions) {
 		if ap.Detail != "" {
 			ui.Show(showDetail.Get, func() {
 				components.Mono(ap.Detail).Selectable().Style(
-					s.TextColor(components.Text2Color), s.Padding(components.SpaceS, components.SpaceM-2),
+					s.TextColor(components.Text2Color), s.Padding(components.SpaceS, components.SpaceSPlus),
 					s.Radius(components.RadiusControl), s.Background(components.CardColor), s.MinWidth(0),
 					components.MotionExpand,
 				)
@@ -176,8 +176,8 @@ func alwaysConfirmCard(m *Model, ap Approval, a Actions) {
 		s.Background(components.CardColor), s.BorderWidth(1), s.BorderColor(components.StrokeColor),
 		s.MarginTop(components.SpaceXS), s.MarginLeft(-(components.IconMd + components.SpaceS)), components.MotionAppear,
 	).Children(func() {
-		components.Icon(components.IconWarn, components.IconMd, components.RedColor).Style(s.MarginTop(2))
-		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(200), s.Gap(2)).Children(func() {
+		components.Icon(components.IconWarn, components.IconMd, components.RedColor).Style(s.MarginTop(components.Space2XS))
+		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(confirmTextMinWidth), s.Gap(components.Space2XS)).Children(func() {
 			components.BodyStrong("永久允许「" + approvalTitle(ap) + "」？")
 			ui.Text("之后所有会话的同类请求都不再询问，请确认该操作安全可信。").Style(components.MetaText)
 		})

@@ -130,7 +130,7 @@ func field(d *SessionDetail, pick func(*SessionDetail) string) string {
 
 // metaField 是「标签 + 值」的一小段元信息（同一档灰，值不加深），值绑定信号并按需截断。
 func metaField(label string, value func() string) {
-	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.MinWidth(0)).Children(func() {
+	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.SpaceXS), s.MinWidth(0)).Children(func() {
 		ui.Text(label).Style(components.MetaText)
 		ui.Text(value).Style(components.MetaText, s.SingleLine(true))
 	})

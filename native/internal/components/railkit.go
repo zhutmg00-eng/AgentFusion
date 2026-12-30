@@ -11,7 +11,7 @@ import (
 // 时间轴网格：耗时列 | 轨道列 | 内容。
 const (
 	// RailRowGap 是时间轴行与行之间的垂直间距（由行自己的底边距给出，轨道线不断）。
-	RailRowGap = SpaceS + 2
+	RailRowGap = SpaceSPlus
 )
 
 // 步进条。
@@ -25,7 +25,7 @@ const (
 // 并行车道。
 const (
 	// LaneGap 是车道卡之间的间距。
-	LaneGap = SpaceS + 2
+	LaneGap = SpaceSPlus
 	// LaneMax 是同时展开成车道的上限；超出时前 LaneMax-1 条成车道，其余进「+N」卡。
 	LaneMax = 3
 	// LaneCardMinW 是主行与展开网格的换列基准，三列含间距共 536 DIP。

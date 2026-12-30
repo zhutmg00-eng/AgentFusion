@@ -93,7 +93,7 @@ func fileList(items *ui.Memo[[]FileItem], a Actions) {
 	ui.Show(func() bool { return len(items.Get()) == 0 }, func() {
 		components.Muted(noData)
 	}, func() {
-		ui.Column().Style(s.Gap(2), s.MinWidth(0), s.MarginX(-components.SpaceS)).Children(func() {
+		ui.Column().Style(s.Gap(components.Space2XS), s.MinWidth(0), s.MarginX(-components.SpaceS)).Children(func() {
 			ui.For(items, func(f FileItem) string { return f.ID }, func(f FileItem) {
 				fileRow(f, a)
 			})
@@ -126,7 +126,7 @@ func usageBody(usage *ui.Memo[ContextUsage]) {
 	ui.Show(func() bool { return !usage.Get().HasData }, func() {
 		components.Muted(noData)
 	}, func() {
-		ui.Column().Style(s.Gap(components.SpaceS+2), s.MinWidth(0)).Children(func() {
+		ui.Column().Style(s.Gap(components.SpaceSPlus), s.MinWidth(0)).Children(func() {
 			ui.Row().Style(components.HRow).Children(func() {
 				components.BodyStrong(func() string {
 					if p := percent.Get(); p >= 0 {
@@ -236,8 +236,8 @@ func fileRow(f FileItem, a Actions) {
 		}
 	}).Style(
 		components.ListRow,
-		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.SpaceS+2),
-		s.Padding(components.SpaceS, components.SpaceS+2), s.Width(s.Fill), s.MinWidth(0),
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.SpaceSPlus),
+		s.Padding(components.SpaceS, components.SpaceSPlus), s.Width(s.Fill), s.MinWidth(0),
 		s.Justify(s.Start),
 	).Children(func() {
 		if f.Status == FileReady {

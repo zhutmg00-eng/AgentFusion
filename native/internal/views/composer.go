@@ -252,7 +252,7 @@ func sessionComposer(m *Model, a Actions) {
 		}
 	}
 
-	ui.Column().Style(s.Gap(components.SpaceXS+2), s.Shrink(0), s.MinWidth(0)).Children(func() {
+	ui.Column().Style(s.Gap(components.SpaceXSPlus), s.Shrink(0), s.MinWidth(0)).Children(func() {
 		composerSurface(&ta, func() {
 			ta = ui.TextArea(m.Draft).Lines(1, 6).Placeholder("继续这个话题…").OnPaste(m.pasteMarkdown).OnSubmit(submit)
 			ta.Label("补充要求")

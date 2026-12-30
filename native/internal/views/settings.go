@@ -167,7 +167,7 @@ func settingsGroupHeader(title string, trailing func()) {
 // 只写密钥和模型目录必须一眼可见，不藏在折叠里。
 func settingsCardWithBody(icon components.IconName, header, desc string, trailing func(), body func()) {
 	ui.Column().Style(components.CardSurface, s.Gap(0), s.MinWidth(0), s.Shrink(0), s.Overflow(s.Clip)).Children(func() {
-		ui.Row().Style(components.HRow, s.Gap(components.SpaceL), s.Padding(components.SpaceM, components.PadCardX), s.MinHeight(64)).Children(func() {
+		ui.Row().Style(components.HRow, s.Gap(components.SpaceL), s.Padding(components.SpaceM, components.PadCardX), s.MinHeight(components.SettingsCardMinHeight)).Children(func() {
 			components.Icon(icon, components.IconLg, components.TextColor)
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(components.GapTight)).Children(func() {
 				components.BodyText(header)
@@ -207,7 +207,7 @@ func inlineMessage(text func() string, tone components.Tone) {
 		s.Padding(components.PadRowX, components.PadOptionX),
 		s.Radius(components.RadiusControl), s.Shrink(0), components.MotionAppear,
 	).Children(func() {
-		components.Glyph(tone, components.GlyphMd).Style(s.MarginTop(3))
+		components.Glyph(tone, components.GlyphMd).Style(s.MarginTop(glyphBaselineNudge))
 		ui.Text(text).Selectable().Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
 			s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0))
 	})

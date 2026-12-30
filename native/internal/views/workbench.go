@@ -115,7 +115,7 @@ func center(m *Model, a Actions, compact *ui.Signal[bool]) {
 		ui.Column().Style(
 			s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0),
 			s.Padding(components.SpaceM, components.Space2XL, components.SpaceL, components.Space2XL), s.Gap(components.SpaceM),
-			s.MaxWidth(920), s.AlignSelf(s.Center),
+			s.MaxWidth(reviewMaxWidth), s.AlignSelf(s.Center),
 			s.Align(s.Stretch),
 		).Children(func() {
 			connectionBanners(m, a)

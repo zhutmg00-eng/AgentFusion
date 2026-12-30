@@ -71,7 +71,7 @@ func ArtifactsPage(m *ArtifactsModel, a ArtifactsActions) func() {
 					ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Baseline), s.Gap(components.SpaceM), s.MinWidth(0)).Children(func() {
 						components.Title("产物")
 						ui.Show(hasAny, func() {
-							ui.Text(func() string { return artifactsSummary(m.Groups.Get(), pool.Get()) }).Style(components.MetaText, s.FontSize(components.FontSizeBody-1))
+							ui.Text(func() string { return artifactsSummary(m.Groups.Get(), pool.Get()) }).Style(components.MetaText, s.FontSize(components.FontSizeSmall))
 						})
 					})
 					// 搜索 + 分组方式。没有任何成果时都不显示（空态只有一句说明）。
@@ -130,7 +130,7 @@ func artifactsHomeBody(m *ArtifactsModel, a ArtifactsActions, matched *ui.Memo[[
 					label := "查看全部"
 					ui.Button("").Label(label).Tooltip("查看 " + sec.Title + " 的全部成果").OnClick(func() { a.OnOpenProject(sec.ProjectID) }).
 						Style(artifactsLinkButton).Children(func() {
-						ui.Text(label).Style(s.FontSize(components.FontSizeCaption + 1))
+						ui.Text(label).Style(s.FontSize(components.FontSizeSmall))
 						components.Icon(components.IconChevR, components.IconSm, components.Text3Color)
 					})
 				} else if sec.More > 0 {
@@ -144,7 +144,7 @@ func artifactsHomeBody(m *ArtifactsModel, a ArtifactsActions, matched *ui.Memo[[
 
 // artifactsLinkButton 是分组标题行右侧的「查看全部 ›」：灰字文字按钮，悬停浅灰底。
 var artifactsLinkButton = s.Of(
-	s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(2), s.Height(components.ControlHeight-4), s.PaddingX(components.SpaceS),
+	s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.Space2XS), s.Height(compactControlSize), s.PaddingX(components.SpaceS),
 	s.Radius(components.RadiusControl), s.Background(s.Transparent), s.BorderWidth(0), s.TextColor(components.Text2Color), s.Shrink(0),
 	ui.Animate(components.TrInteractive), s.Hover(s.Background(components.SubtleColor), s.TextColor(components.TextColor)),
 )

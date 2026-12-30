@@ -112,7 +112,7 @@ func settingsSubagentsSection(m *Model, a Actions) {
 							s.TextColor(components.Text2Color), s.SingleLine(true),
 						).TooltipTruncated()
 						ui.Text(subagentModelLine(p)).Style(
-							s.Font(components.FontMono), s.FontSize(components.FontSizeMonoSmall), s.LineHeight(1.3),
+							s.Font(components.FontMono), s.FontSize(components.FontSizeMonoSmall), s.LineHeight(components.LineHeightCompact),
 							s.TextColor(components.Text2Color), s.SingleLine(true),
 						)
 					})

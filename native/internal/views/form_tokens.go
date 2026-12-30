@@ -40,6 +40,58 @@ const (
 	inboxMaxHeight         = 176
 	// chipHeight 是资料胶囊高度（= 控件高）。
 	chipHeight = components.ControlHeight
+	// chipIconBox 是胶囊里文件图标的方框边长（比胶囊矮 2 DIP，上下各留 1）。
+	chipIconBox = chipHeight - 2
+	// ambientWidth 是新对话输入盒后方环境光的宽度（高度见 newtask.go 的 ambientHeight）。
+	ambientWidth = 900
+
+	// 通用控件尺寸。
+	// compactControlSize 是行内小图标按钮 / 小控件的边长（比标准控件矮一档）。
+	compactControlSize = components.ControlHeight - 4
+	// iconCompact 是行内小图标按钮里的图标边长（IconSm 与 IconMd 之间）。
+	iconCompact = components.IconSm + 2
+	// dotRingSize 是图标栏「未开始」虚环的边长（比状态点大 2 DIP，避免虚线发糊）。
+	dotRingSize = components.DotSize + 2
+	// glyphBaselineNudge 让 14 DIP 状态形状与 14/20 正文首行中线对齐。
+	glyphBaselineNudge = 3
+	// badgeInset / badgeInsetTop 是图标栏计数角标距图标右上角的内缩。
+	badgeInset    = 3
+	badgeInsetTop = 1
+	// dialogWidth 是确认类弹窗（删除 / 重命名 / 退出）的宽度。
+	dialogWidth = 420
+	// previewDialogWidth / previewDialogHeight / filePreviewDialogHeight 是产物与文件预览弹窗尺寸。
+	previewDialogWidth      = 760
+	previewDialogHeight     = 560
+	filePreviewDialogHeight = 540
+	// confirmTextMinWidth 是行内二次确认卡文字列的最小宽度。
+	confirmTextMinWidth = 200
+
+	// 左栏。
+	// navSubRowHeight 是左栏「最近会话」标题行里筛选下拉的最小高度（比导航行矮 6 DIP）。
+	navSubRowHeight = components.NavRowHeight - 6
+	// projectFilterMaxWidth 是项目筛选下拉的最大宽度。
+	projectFilterMaxWidth = 140
+
+	// 设置。
+	// settingsShortFieldWidth / settingsPriceFieldWidth 是辅助模型的短字段与单价字段宽度。
+	settingsShortFieldWidth = 132
+	settingsPriceFieldWidth = 190
+
+	// 审阅与回顾。
+	// reviewMaxWidth 是审阅页正文的最大宽度。
+	reviewMaxWidth = 920
+	// compactSelectMaxWidth 是行内下拉（选择交付物）的最大宽度。
+	compactSelectMaxWidth = 160
+	// recapMaxHeight 是回顾卡展开后的最大高度（超出滚动）。
+	recapMaxHeight = 156
+	// recapLabelWidth 是回顾条目左侧区块名列宽。
+	recapLabelWidth = 52
+	// chipTextMaxWidth 是回顾条目里交付物名的最大宽度。
+	chipTextMaxWidth = 160
+
+	// 产物卡。
+	// paperMaxLines 是文字预览「纸片」最多显示的行数。
+	paperMaxLines = 7
 )
 
 // ---------- 动效 ----------

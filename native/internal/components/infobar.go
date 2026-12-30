@@ -59,7 +59,7 @@ func infoBar[V ui.StringValue](tone func() Tone, dynamic bool, title V, parts In
 	return box.Children(func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(SpaceM), s.MinWidth(0)).Children(func() {
 			icon()
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(Space2XS)).Children(func() {
 				if parts.Inline {
 					ui.Row().Style(HRow, s.Gap(SpaceS), s.Wrap(true), s.MinWidth(0)).Children(func() {
 						ui.Text(title).Style(styleBodyStrong, s.Shrink(0))
@@ -72,7 +72,7 @@ func infoBar[V ui.StringValue](tone func() Tone, dynamic bool, title V, parts In
 					})
 					return
 				}
-				ui.Row().Style(HRow, s.Gap(SpaceS+2), s.MinWidth(0)).Children(func() {
+				ui.Row().Style(HRow, s.Gap(SpaceSPlus), s.MinWidth(0)).Children(func() {
 					ui.Text(title).Style(styleBodyStrong, s.Shrink(0))
 					if parts.Trailing != nil {
 						parts.Trailing()

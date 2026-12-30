@@ -28,6 +28,16 @@ const (
 	Space4XL = 40
 )
 
+// 半档间距：只用于行内紧排（图标与字、标题与说明、紧凑行左右内边距），不用于区块之间。
+const (
+	// Space2XS 是标题与说明、计数与名字之间的发丝间距。
+	Space2XS = 2
+	// SpaceXSPlus 是图标与文字、点与字的行内间距（= QuietGap）。
+	SpaceXSPlus = 6
+	// SpaceSPlus 是列表行、浅底块内的紧凑间距（= NavRowPadX）。
+	SpaceSPlus = 10
+)
+
 // 卡片与面板的内边距：比 Win11 默认（12/16）略松，给中文正文留呼吸感。
 const (
 	PadCardY  = 16
@@ -83,6 +93,8 @@ const (
 	FontSizeMonoSmall = 11
 	// FontSizeReading 是 Markdown 正文的阅读字号（比界面正文大一号，长文更易读）。
 	FontSizeReading = 15
+	// FontSizeSmall 是比正文小一号的辅助字（工具条分段、卡片纸面正文）。
+	FontSizeSmall = 13
 
 	LineHeightCaption   = 16.0 / 12
 	LineHeightBody      = 20.0 / 14
@@ -90,9 +102,16 @@ const (
 	LineHeightSubtitle  = 28.0 / 20
 	LineHeightTitle     = 36.0 / 28
 	LineHeightReading   = 1.7
+	// LineHeightCompact / LineHeightSnug / LineHeightPaper 是多行说明、标题与纸面预览的行高。
+	LineHeightCompact = 1.3
+	LineHeightSnug    = 1.4
+	LineHeightPaper   = 1.5
 )
 
 // ---------- 颜色 ----------
+
+// MaskOpaqueColor 是遮罩渐变的「可见」端：遮罩只读 alpha，颜色本身不会显示（环境光的横竖淡出）。
+var MaskOpaqueColor = s.Hex("#000000")
 
 // 主色参照 Alma 的柔和蓝 #559CDC（用户决定，2026-12-30）。#559CDC 上白字只有 2.9:1，
 // 所以浅色主按钮加深到 #3478B8（白字 4.6:1）；暗色用亮一档的 #6AAEEA 配深蓝黑字（7.4:1）。

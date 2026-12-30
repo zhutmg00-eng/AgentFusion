@@ -125,7 +125,7 @@ func Lanes(subs func() []LaneSub, o LanesOpts) ui.Element {
 
 // joinRow 是汇合行：一行灰字「汇合 · 2/3 已返回，主代理等待其余子代理」，前面一个随状态换形的小圆点。
 func joinRow(tone func() Tone, o LanesOpts) {
-	ui.Row().Style(HRow, s.Gap(QuietGap), s.MinWidth(0), s.PaddingTop(2)).Children(func() {
+	ui.Row().Style(HRow, s.Gap(QuietGap), s.MinWidth(0), s.PaddingTop(Space2XS)).Children(func() {
 		DynamicStatusDot(tone, DotSize)
 		ui.Text(func() string {
 			if o.Join != nil {
@@ -156,7 +156,7 @@ var lanePanel = s.Of(
 
 // laneHead 是卡片首行：名字（半粗）+ 右侧小圆点与灰色状态文字。
 func laneHead(role func() string, status func() string, tone func() Tone) {
-	ui.Row().Style(HRow, s.Gap(SpaceXS+2), s.MinWidth(0)).Children(func() {
+	ui.Row().Style(HRow, s.Gap(SpaceXSPlus), s.MinWidth(0)).Children(func() {
 		ui.Text(role).Tooltip(role).Unselectable().Style(styleBodyStrong, s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 		ui.Spacer()
 		DynamicQuietStatus(status, tone)
@@ -216,7 +216,7 @@ func overflowCard(hidden *ui.Memo[[]LaneSub], more *ui.Signal[bool], onExpand fu
 		parts := ui.CollapsibleBase(more)
 		label := func() string { return "+" + strconv.Itoa(len(hidden.Get())) + " 个子代理" }
 		parts.Trigger.Label("更多子代理").Style(laneTrigger).Children(func() {
-			ui.Row().Style(HRow, s.Gap(SpaceXS+2), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(HRow, s.Gap(SpaceXSPlus), s.MinWidth(0)).Children(func() {
 				ui.Text(label).Unselectable().Style(styleBodyStrong, s.NoWrap(true)).
 					ContentTransition(ui.ContentTransition{Numeric: true, Animation: SpringBase})
 				ui.Spacer()
@@ -232,10 +232,10 @@ func overflowCard(hidden *ui.Memo[[]LaneSub], more *ui.Signal[bool], onExpand fu
 				ui.Text(func() string { return "已在下方展开 " + strconv.Itoa(len(hidden.Get())) + " 个子代理" }).Unselectable().
 					Style(MetaText, s.MinWidth(0), MotionAppear)
 			}, func() {
-				ui.Column().Style(s.Gap(SpaceXS+2), s.MinWidth(0), MotionExpand).Children(func() {
+				ui.Column().Style(s.Gap(SpaceXSPlus), s.MinWidth(0), MotionExpand).Children(func() {
 					ui.For(hidden, func(x LaneSub) string { return x.ID }, func(x LaneSub) {
 						ui.Column().Style(s.Gap(0), s.MinWidth(0), MotionLaneAppear).Children(func() {
-							ui.Row().Style(HRow, s.Gap(SpaceXS+2), s.MinWidth(0)).Children(func() {
+							ui.Row().Style(HRow, s.Gap(SpaceXSPlus), s.MinWidth(0)).Children(func() {
 								StatusDot(x.Tone, DotSize)
 								ui.Text(x.Role).Unselectable().Style(styleCaptionStrong, s.TextColor(TextColor), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 								ui.Text(x.Status).Unselectable().Style(MetaText, s.NoWrap(true))
@@ -243,7 +243,7 @@ func overflowCard(hidden *ui.Memo[[]LaneSub], more *ui.Signal[bool], onExpand fu
 								ui.Text(x.Elapsed).Unselectable().Style(styleMonoSmall, s.TextColor(MetaColor))
 							})
 							if x.Activity != "" {
-								ui.Text(x.Activity).Unselectable().Style(MetaText, s.MaxLines(1), s.MinWidth(0), s.PaddingLeft(DotSize+SpaceXS+2))
+								ui.Text(x.Activity).Unselectable().Style(MetaText, s.MaxLines(1), s.MinWidth(0), s.PaddingLeft(DotSize+SpaceXSPlus))
 							}
 						})
 					})

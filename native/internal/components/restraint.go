@@ -151,7 +151,7 @@ const (
 	// NavRowHeight 是左栏单行（入口与任务）的高度。
 	NavRowHeight = 32
 	// NavRowPadX 是左栏行的左右内边距。
-	NavRowPadX = SpaceS + 2
+	NavRowPadX = SpaceSPlus
 	// QuietGap 是「小圆点 + 灰字」之间的间距。
 	QuietGap = 6
 	// WashPadY / WashPadX 是浅底块（子代理行、审批卡）的内边距。
@@ -400,9 +400,6 @@ const (
 	AmbientHeight = 280
 )
 
-// maskBlack 只用 alpha 的遮罩色（横竖两个线性淡出的「可见」端）。
-var maskBlack = s.Hex("#000000")
-
 // ambientGlow 是椭圆的径向核心：中心（略偏左，光源方向）最亮，按圆衰减；
 // 椭圆形状由横竖两个线性淡出遮罩交集出来，保证近缘完全透明。
 var ambientGlow = ui.RadialGradient{
@@ -417,10 +414,10 @@ var ambientGlow = ui.RadialGradient{
 // ambientFadeH / ambientFadeV 是椭圆的水平 / 垂直淡出遮罩（两端透明）。
 var (
 	ambientFadeH = ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-		{Color: s.Transparent, At: 0}, {Color: maskBlack, At: 0.35}, {Color: maskBlack, At: 0.65}, {Color: s.Transparent, At: 1},
+		{Color: s.Transparent, At: 0}, {Color: MaskOpaqueColor, At: 0.35}, {Color: MaskOpaqueColor, At: 0.65}, {Color: s.Transparent, At: 1},
 	}}
 	ambientFadeV = ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: s.Transparent, At: 0}, {Color: maskBlack, At: 0.35}, {Color: maskBlack, At: 0.65}, {Color: s.Transparent, At: 1},
+		{Color: s.Transparent, At: 0}, {Color: MaskOpaqueColor, At: 0.35}, {Color: MaskOpaqueColor, At: 0.65}, {Color: s.Transparent, At: 1},
 	}}
 )
 

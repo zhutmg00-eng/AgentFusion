@@ -216,7 +216,7 @@ func settingsModelSection(m *Model, a Actions) {
 		})
 		// 额度提示：验证前就说清楚，不是失败后才说。
 		ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.Align(s.Start)).Children(func() {
-			components.Icon(components.IconInfo, components.IconSm, components.Text3Color).Style(s.MarginTop(2))
+			components.Icon(components.IconInfo, components.IconSm, components.Text3Color).Style(s.MarginTop(components.Space2XS))
 			ui.Text("验证会发起一次简短推理请求，可能消耗账号额度。").Style(s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption), s.TextColor(components.Text3Color))
 		})
 		ui.Show(func() bool { return st().VerifyingModel }, func() {
@@ -297,7 +297,7 @@ func settingsModelSection(m *Model, a Actions) {
 		})
 		ui.Row().Style(s.Align(s.End), s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
 			field := func(value *ui.Signal[string], name, placeholder string) {
-				ui.Column().Style(s.Gap(components.SpaceXS), s.Width(132)).Children(func() {
+				ui.Column().Style(s.Gap(components.SpaceXS), s.Width(settingsShortFieldWidth)).Children(func() {
 					components.Caption(name)
 					ui.TextInput(value).Placeholder(placeholder).Label(name).Style(s.Width(s.Fill))
 				})
@@ -334,7 +334,7 @@ func settingsModelSection(m *Model, a Actions) {
 					label string
 					sig   *ui.Signal[string]
 				}{{"输入单价", m.SettingsAuxPriceInput}, {"输出单价", m.SettingsAuxPriceOutput}} {
-					ui.Column().Style(s.Width(190), s.Gap(components.SpaceXS)).Children(func() {
+					ui.Column().Style(s.Width(settingsPriceFieldWidth), s.Gap(components.SpaceXS)).Children(func() {
 						components.Caption(pair.label + "（美元/百万 tokens）")
 						ui.TextInput(pair.sig).Label(pair.label).Placeholder("免费请填 0").Style(s.Width(s.Fill))
 					})

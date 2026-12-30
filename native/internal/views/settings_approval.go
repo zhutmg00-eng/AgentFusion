@@ -79,7 +79,7 @@ func settingsApprovalSection(m *Model, a Actions) {
 			}).Disabled(func() bool { return st().SavingApproval }).Style(
 				components.CardInteractive, ui.Animate(components.TrOption),
 				s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(components.SpaceL),
-				s.Padding(components.PadOptionY, components.PadCardX), s.Width(s.Fill), s.MinHeight(64),
+				s.Padding(components.PadOptionY, components.PadCardX), s.Width(s.Fill), s.MinHeight(components.SettingsCardMinHeight),
 				s.When(selected, components.SelectedAccent),
 			).Children(func() {
 				radioMark(selected)
