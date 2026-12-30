@@ -417,11 +417,11 @@ type chatRow struct {
 	Key     string
 	Kind    chatRowKind
 	Row     TimelineRow // chatUser / chatText：分块行（跨块复制沿用 chunks.go）
-	Block   Block      // chatStep：步骤块
-	Steps   int        // chatFold：合并的已完成步骤数
-	Digest  string     // chatFold：步骤摘要（读取 2 · 运行 1）
-	FoldKey string     // chatFold：展开状态键（会话/回合）
-	Turn    int        // 所属回合序号（0 起）
+	Block   Block       // chatStep：步骤块
+	Steps   int         // chatFold：合并的已完成步骤数
+	Digest  string      // chatFold：步骤摘要（读取 2 · 运行 1）
+	FoldKey string      // chatFold：展开状态键（会话/回合）
+	Turn    int         // 所属回合序号（0 起）
 }
 
 func chatRowsEqual(a, b []chatRow) bool {
@@ -445,7 +445,11 @@ func chatRowsEqual(a, b []chatRow) bool {
 //     其余内容之前（单个完成步骤不值得折叠，照常显示为步骤行）；展开可见每个步骤的证据。
 //   - 未完成的步骤（运行中 / 等待 / 失败 / 停止）逐行显示——「展开当前动作」。
 //   - 助手正文按块排版：普通问答没有步骤也没有结论卡头，直接是正文。
-func BuildChatRows(d *SessionDetail, liveID string) []chatRow {
+//
+// open(foldKey) 返回某个合并行是否被用户展开：展开时在合并行之后插回每个已完成
+// 步骤的行（与旧时间轴折叠阶段同一套做法——步骤是列表里的独立行，按 open 插入，
+// 01-natural-dialog.md §03「完成步骤合并为已执行 N 个步骤，可查看证据」）。
+func BuildChatRows(d *SessionDetail, liveID string, open func(key string) bool) []chatRow {
 	if d == nil || len(d.Blocks) == 0 {
 		return nil
 	}
@@ -473,10 +477,21 @@ func BuildChatRows(d *SessionDetail, liveID string) []chatRow {
 		key := d.ID + "/turn/" + itoa(turn)
 		out = append(out, chatRow{
 			Key: "fold:" + key, Kind: chatFold, Turn: turn,
-			Steps:  len(doneIdx),
-			Digest: StepDigest(d.Blocks, doneIdx),
+			Steps:   len(doneIdx),
+			Digest:  StepDigest(d.Blocks, doneIdx),
 			FoldKey: key,
 		})
+		if open != nil && open(key) {
+			// 展开时把合并的步骤按原顺序插回合并行之后，证据（输入摘要与结果）随行可见。
+			for _, bi := range doneIdx {
+				b := d.Blocks[bi]
+				if rs := byBlock[b.ID]; len(rs) > 0 {
+					out = append(out, chatRow{Key: rs[0].Key, Kind: chatStep, Block: b, Row: rs[0], Turn: turn})
+				} else {
+					out = append(out, chatRow{Key: b.ID, Kind: chatStep, Block: b, Turn: turn})
+				}
+			}
+		}
 		doneIdx = doneIdx[:0]
 	}
 	for i, b := range d.Blocks {
@@ -523,7 +538,7 @@ func chatTimeline(m *Model, a Actions) {
 		return l.BlockID
 	})
 	items := ui.NewMemoFunc(func() []chatRow {
-		return BuildChatRows(m.Detail.Get(), liveActiveID.Get())
+		return BuildChatRows(m.Detail.Get(), liveActiveID.Get(), func(k string) bool { return folds.get(k).Get() })
 	}, chatRowsEqual)
 	rows := ui.NewMemoFunc(func() []TimelineRow {
 		its := items.Get()

@@ -319,6 +319,8 @@ func phaseMeta(p Phase, state TaskState) string {
 		meta = "失败"
 	case p.Current && state == StateStopped:
 		meta = "已停止"
+	case p.Current && state == StateIdle:
+		meta = "可继续输入"
 	case p.Current && p.ID == PhaseDelegate && p.Subagents > 0:
 		meta = itoa(p.SubagentsDone) + "/" + itoa(p.Subagents) + " 返回"
 	case p.Current:

@@ -141,7 +141,8 @@ func TestRootWorkbenchPhase(t *testing.T) {
 	pump(t, tt, "工作台出现", func() bool {
 		return tt.HasText("整理交付清单") && tt.HasText("新建任务")
 	})
-	for _, name := range []string{"新任务", "开始任务", "设置", "切换主题"} {
+	// 自然对话化：左栏入口「新任务」改「新对话」，新对话页主按钮是「发送」。
+	for _, name := range []string{"新对话", "发送", "设置", "切换主题"} {
 		if _, ok := tt.AccessNamed(name); !ok {
 			t.Errorf("工作台缺少可访问名称 %q", name)
 		}

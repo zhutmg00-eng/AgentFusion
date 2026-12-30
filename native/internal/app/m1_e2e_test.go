@@ -225,9 +225,11 @@ func TestM1EndToEndRealNodeAndMockGateway(t *testing.T) {
 		Inputs: []views.Attachment{att},
 	})
 
-	waitForLong(t, 8*time.Second, "新任务完成流式回复并进入 ready", func() bool {
+	// 普通问答（自然对话化 §03）：mock 网关只回正文、不交付产物，回合结束后服务端
+	// 回到中性的 idle——保留在最近会话、可直接继续输入，不进待验收。
+	waitForLong(t, 8*time.Second, "新任务完成流式回复并回到可继续输入", func() bool {
 		d := c1.Model().Current()
-		if d == nil || d.State != views.StateReady {
+		if d == nil || d.State != views.StateIdle {
 			return false
 		}
 		for _, b := range d.Blocks {
@@ -246,11 +248,12 @@ func TestM1EndToEndRealNodeAndMockGateway(t *testing.T) {
 		t.Fatalf("输入资料未随会话保存: %+v", c1.Model().Current().Inputs)
 	}
 
-	// Accept the completed session.
+	// 普通问答没有可验收的交付物：idle 会话上验收被服务端拒绝（409），
+	// 错误就地呈现，会话保持可继续输入。
 	c1.Actions().OnAccept()
-	waitForLong(t, 15*time.Second, "验收进入 accepted", func() bool {
+	waitForLong(t, 15*time.Second, "idle 会话验收被拒绝且会话不变", func() bool {
 		d := c1.Model().Current()
-		return d != nil && d.State == views.StateAccepted
+		return d != nil && d.State == views.StateIdle && c1.Model().SessionError.Peek() != ""
 	})
 
 	// ---------- Phase 2: Create a slow streaming task and Stop it mid-stream ----------
@@ -293,7 +296,7 @@ func TestM1EndToEndRealNodeAndMockGateway(t *testing.T) {
 
 	waitForLong(t, 15*time.Second, "重启后恢复历史会话列表", func() bool {
 		for _, s := range c2.Model().Sessions.Peek() {
-			if s.ID == sessionID && s.State == views.StateAccepted {
+			if s.ID == sessionID && s.State == views.StateIdle {
 				return true
 			}
 		}

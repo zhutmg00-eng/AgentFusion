@@ -41,6 +41,11 @@ const (
 	StateReady
 	// StateAccepted 是已验收，交付物保留。
 	StateAccepted
+	// StateIdle 是服务端 idle（01-natural-dialog.md §03）：成功的普通问答与多步执行
+	// 完成后回到的中性状态——保留在最近会话、可直接继续输入，不进待验收。
+	// 列表层无法区分它与用户主动停止（服务端同为 idle）；详情层由入口用最后回合
+	// 是否中止把「已停止」区分出来。追加在枚举末尾，避免重排既有状态的值。
+	StateIdle
 )
 
 // Label 是给用户看的状态文字。状态永远同时给出文字，颜色只是辅助。
@@ -56,6 +61,8 @@ func (s TaskState) Label() string {
 		return "待验收"
 	case StateAccepted:
 		return "已验收"
+	case StateIdle:
+		return "可继续输入"
 	default:
 		return "未知状态"
 	}
@@ -63,7 +70,7 @@ func (s TaskState) Label() string {
 
 // Tone 是状态的六态语义（docs/DESIGN_TOKENS.md §状态语义）：
 // 执行中=运行中（蓝），待验收=待验收（青），已验收=完成（绿），需要处理=失败（红），
-// 已停止=未开始（灰虚线环）。「等待审批」不是独立状态，由 SessionDetail.StatusTone 叠加为琥珀。
+// 已停止 / idle=未开始（灰虚线环）。「等待审批」不是独立状态，由 SessionDetail.StatusTone 叠加为琥珀。
 func (s TaskState) Tone() components.Tone {
 	switch s {
 	case StateRunning:
@@ -328,6 +335,11 @@ type SessionSummary struct {
 	ProjectName string
 	Mode        string
 	Model       string
+	// ReadOnly 是服务端广播的当前只读范围（"" / "turn" / "session" / "preset"；
+	// 01-natural-dialog.md §02「项目范围始终看得见」的透传，行尾标记的回显见集成 TODO）。
+	ReadOnly string
+	// ProjectUnavailable 是已绑定但不可用的项目目录路径（提示重新选择，不悄悄换目录）。
+	ProjectUnavailable string
 	// UpdatedAt 是已格式化的时间标签：模型不做时钟读取与格式化以外的 I/O。
 	UpdatedAt string
 }
@@ -346,6 +358,9 @@ type SessionDetail struct {
 	Approvals    []Approval
 	Usage        ContextUsage
 	UpdatedAt    string
+	// ReadOnly / ProjectUnavailable 同 SessionSummary：服务端 summary 字段的透传。
+	ReadOnly           string
+	ProjectUnavailable string
 	// Truncated 为真表示断线后部分实时内容缺失：不要拼出伪造的完整回答。
 	Truncated bool
 }

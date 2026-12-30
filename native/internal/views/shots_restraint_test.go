@@ -14,8 +14,12 @@ func TestShotsRestraint(t *testing.T) {
 			{
 				tt := openShell(t, missionModel(3), mode.dark, 1320, 860)
 				writeShot(t, tt, "after-session"+mode.suffix+".png")
-				if !tt.HasText("需要审批 · 写入项目文件") || !tt.HasText("汇合") || !tt.HasText("主代理结论") {
+				// 自然时间轴：审批卡仍在输入区上方；完成步骤合并成一行；不再有结论卡头。
+				if !tt.HasText("需要审批 · 写入项目文件") || !tt.HasText("已执行 6 个步骤") {
 					t.Errorf("会话缺内容: %q", tt.Texts())
+				}
+				if tt.HasText("主代理结论") {
+					t.Errorf("自然时间轴不应有「主代理结论」卡头: %q", tt.Texts())
 				}
 				tt.Close()
 			}

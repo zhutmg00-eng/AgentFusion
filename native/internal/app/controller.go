@@ -281,18 +281,24 @@ type fetchedSession struct {
 	ProjectID    string // "" = 未绑定项目
 	ActiveTurnID string // "" = 没有在跑的回合
 	UpdatedAt    string
-	Files        []client.File
+	// ReadOnly / ProjectUnavailable 是服务端 summary 的透传（01-natural-dialog.md
+	// §02/§03）：当前只读范围与不可用的项目目录路径。
+	ReadOnly           string
+	ProjectUnavailable string
+	Files              []client.File
 }
 
 // slimSession 把一次会话响应（列表行或全量快照）投影成驻留形态。
 func slimSession(s *client.Session) fetchedSession {
 	out := fetchedSession{
-		Title:       s.Title,
-		State:       s.State,
-		Busy:        s.Busy,
-		PresetLabel: s.PresetLabel,
-		UpdatedAt:   s.UpdatedAt,
-		Files:       append([]client.File(nil), s.Files...),
+		Title:              s.Title,
+		State:              s.State,
+		Busy:               s.Busy,
+		PresetLabel:        s.PresetLabel,
+		UpdatedAt:          s.UpdatedAt,
+		ReadOnly:           readOnlyWireValue(s.ReadOnly),
+		ProjectUnavailable: s.ProjectUnavailable,
+		Files:              append([]client.File(nil), s.Files...),
 	}
 	if s.Model != nil {
 		out.Model = *s.Model
@@ -1234,6 +1240,8 @@ func (c *Controller) viewSessionsLocked() []views.SessionSummary {
 		if fetched, ok := c.sessions[s.SessionID]; ok {
 			row.Mode = fetched.PresetLabel
 			row.Model = fetched.Model
+			row.ReadOnly = fetched.ReadOnly
+			row.ProjectUnavailable = fetched.ProjectUnavailable
 		}
 		out = append(out, row)
 	}
@@ -1266,6 +1274,8 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 		}
 		detail.Mode = fetched.PresetLabel
 		detail.Model = fetched.Model
+		detail.ReadOnly = fetched.ReadOnly
+		detail.ProjectUnavailable = fetched.ProjectUnavailable
 		if detail.ProjectName == "" && fetched.ProjectID != "" {
 			detail.ProjectName = names[fetched.ProjectID]
 		}
@@ -1273,6 +1283,18 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 		detail.UpdatedAt = timeLabel(fetched.UpdatedAt, time.Now())
 	}
 	detail.State = taskState(stateText)
+
+	// 消息块：只有当前会话的 state 消息属于这个会话。
+	if c.snap.CurrentSessionID == id {
+		for _, m := range c.snap.Messages {
+			detail.Blocks = append(detail.Blocks, messageBlocks(m)...)
+		}
+		// 服务端把用户主动停止也记成 idle：最后回合被中止的是「已停止」，
+		// 否则保持中性的可继续输入（01-natural-dialog.md §03）。
+		if detail.State == views.StateIdle && lastTurnAborted(c.snap.Messages) {
+			detail.State = views.StateStopped
+		}
+	}
 
 	// 待审批：以 state 的待办集合为准，用最近一次 /api/approvals 补全文。
 	// （调用方持有 c.mu，这里只读。）
@@ -1290,12 +1312,6 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 		detail.Usage = contextUsage(rep)
 	}
 
-	// 消息块：只有当前会话的 state 消息属于这个会话。
-	if c.snap.CurrentSessionID == id {
-		for _, m := range c.snap.Messages {
-			detail.Blocks = append(detail.Blocks, messageBlocks(m)...)
-		}
-	}
 	// 流式正文：取主代理（run_id 为空）的 live 回合，没有就取最后一个有正文的。
 	live := c.snap.LiveFor(id)
 	streamIdx := -1
@@ -1372,6 +1388,7 @@ func (c *Controller) pushStream(id, text string) {
 func (c *Controller) buildActions() views.Actions {
 	return views.Actions{
 		OnSubmit:                c.actionSubmit,
+		OnSubmitScoped:          c.actionSubmitScoped,
 		OnCreateTask:            c.actionCreateTask,
 		OnPickAttachments:       c.actionPickAttachments,
 		OnStop:                  c.actionStop,
@@ -1466,6 +1483,12 @@ func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 		RequestID:     reqID,
 		Inputs:        inputs,
 	}
+	// 只读范围（01-natural-dialog.md §02）：「会话只读」随创建写入 settings.read_only，
+	// 服务端持久化并在整段会话强制。TODO(集成)：「本轮只读」需消息接口接收 read_only
+	// （POST /api/sessions 的 settings 通道会把 turn 当成 session），路由补上前先不发送。
+	if req.ReadOnly == views.ReadOnlySession.String() {
+		payload.Settings = &client.CreateSessionSettings{ReadOnly: req.ReadOnly}
+	}
 
 	go func() {
 		defer c.submitting.Store(false)
@@ -1536,6 +1559,7 @@ func newTaskFingerprint(req views.NewTaskSubmit) string {
 	write(req.Preset)
 	write(req.ProjectID)
 	write(req.Title)
+	write(req.ReadOnly)
 	write(thinkingLevel(req.Effort))
 	for _, att := range req.Inputs {
 		write(att.Name)
@@ -1596,6 +1620,15 @@ func readBoundedFile(path string, limit int64) ([]byte, error) {
 	}
 	defer func() { _ = f.Close() }()
 	return io.ReadAll(io.LimitReader(f, limit))
+}
+
+// actionSubmitScoped 是带只读范围的提交（01-natural-dialog.md §02「用户对权限有最终控制」）。
+// 行为与 actionSubmit 一致；范围随消息上抛。TODO(集成)：POST /api/sessions/:id/messages
+// 尚未接收 read_only（src/api/server.js 未把 body 透传给 session.say，见 Lane C 集成 TODO），
+// 路由补上后把 scope.String()（"" / "turn" / "session"）放进请求体即可生效。
+func (c *Controller) actionSubmitScoped(text, markdown string, scope views.ReadOnlyScope) {
+	_ = scope
+	c.actionSubmit(text, markdown)
 }
 
 // actionSubmit 提交新任务或追问。运行中不重复提交；只有服务端受理成功后

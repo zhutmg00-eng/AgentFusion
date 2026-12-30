@@ -23,8 +23,8 @@ func TestNewTaskPanelPresetsAttachmentsAndDisableRules(t *testing.T) {
 	}, 1320, 860)
 	defer tt.Close()
 
-	// Empty selection enters New Task panel with accessible names.
-	for _, name := range []string{"新对话输入", "新任务项目", "只读范围", "添加资料", "发送"} {
+	// Empty selection enters the New Conversation panel with accessible names.
+	for _, name := range []string{"新对话输入", "新对话项目", "只读范围", "添加资料", "发送"} {
 		if _, ok := tt.AccessNamed(name); !ok {
 			t.Errorf("新任务面板缺少可访问名称 %q", name)
 		}

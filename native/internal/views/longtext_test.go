@@ -47,7 +47,8 @@ func TestLongPasteNewTaskAndFollowUp(t *testing.T) {
 		m := demoModel(StateReady)
 		label, mods := "补充要求", ui.Modifiers(0)
 		if newTask {
-			label, mods = "任务描述", ui.Ctrl
+			// 新对话页（自然对话化 §01）：AutoFocus 输入、Enter 发送，没有单独的「任务描述」框。
+			label, mods = "新对话输入", ui.Modifiers(0)
 			m.SelectSession("")
 			for _, name := range []string{"a.txt", "b.md", "c.json"} {
 				if err := m.AddAttachment(name, []byte("data")); err != nil {

@@ -162,7 +162,7 @@ func TestShots(t *testing.T) {
 				writeShot(t, tt, "05-settings-approval-"+mode.suffix+".png")
 				tt.Close()
 			}
-			// lane-forms：新任务页——大输入卡 + 资料胶囊 + 方式卡 + 右栏「等你处理」。
+			// lane-forms：新对话页——大输入卡 + 资料胶囊 + 右栏「等你处理」（方式卡已随预设迁移到技能移除）。
 			{
 				m := demoModel(StateRunning)
 				m.SetSessions([]SessionSummary{
@@ -176,12 +176,9 @@ func TestShots(t *testing.T) {
 				_ = m.AddAttachment("检查器抽屉草图.md", []byte("# 草图\n"+string(make([]byte, 2048))))
 				_ = m.AddAttachment("MYGO_SCREENS.md", []byte("# 验收\n"))
 				tt := openShell(t, m, mode.dark, 1320, 860)
-				if err := tt.Click("文档交付"); err != nil {
-					t.Fatalf("选方式: %v", err)
-				}
 				writeShot(t, tt, "forms-newtask-"+mode.suffix+".png")
 				if !tt.HasText("等你处理") || !tt.HasText("去审批") || !tt.HasText("去验收") || !tt.HasText("需要处理") {
-					t.Errorf("新任务页缺「等你处理」: %q", tt.Texts())
+					t.Errorf("新对话页缺「等你处理」: %q", tt.Texts())
 				}
 				tt.Close()
 				// 宽窗：「等你处理」独立成右栏。

@@ -142,13 +142,13 @@ func TestWorkbenchLayouts(t *testing.T) {
 			if tt.HasText("AgentFusion") || !tt.HasText(titleFirst) {
 				t.Fatalf("缺少关键文本: %q", tt.Texts())
 			}
-			for _, name := range []string{"新任务", "停止", "发送", "切换主题", "设置"} {
+			for _, name := range []string{"新对话", "停止", "发送", "切换主题", "设置"} {
 				if _, ok := tt.AccessNamed(name); !ok {
 					t.Errorf("缺少可访问名称 %q", name)
 				}
 			}
-			if _, ok := tt.AccessByRole(ui.RoleButton, "新任务"); !ok {
-				t.Error("新任务不是按钮角色")
+			if _, ok := tt.AccessByRole(ui.RoleButton, "新对话"); !ok {
+				t.Error("新对话不是按钮角色")
 			}
 			// 状态用文字给出，不只靠颜色。
 			if !tt.HasText("等待审批") {

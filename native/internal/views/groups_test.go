@@ -92,6 +92,29 @@ func TestTaskGroupMeta(t *testing.T) {
 	}
 }
 
+// TestRowTrailingNote：会话行尾唯一优先状态，顺序 待审批 > 异常 > 运行中 > 未读 > 时间；
+// 未接线未读计数时传 false，行尾回落到前几档。
+func TestRowTrailingNote(t *testing.T) {
+	cases := []struct {
+		name   string
+		item   SessionSummary
+		unread bool
+		want   string
+	}{
+		{"待审批压过时间", SessionSummary{Approvals: 2, UpdatedAt: "10:24"}, false, "待审批 2"},
+		{"异常压过运行与时间", SessionSummary{State: StateNeedsAttention, UpdatedAt: "昨天"}, false, "需要处理"},
+		{"运行中压过时间", SessionSummary{State: StateRunning, UpdatedAt: "10:24"}, false, "运行中"},
+		{"未读压过时间", SessionSummary{State: StateIdle, UpdatedAt: "周一"}, true, "未读"},
+		{"都不命中给时间", SessionSummary{State: StateIdle, UpdatedAt: "周一"}, false, "周一"},
+		{"全不命中为空", SessionSummary{State: StateIdle}, false, ""},
+	}
+	for _, c := range cases {
+		if got := RowTrailingNote(c.item, c.unread); got != c.want {
+			t.Errorf("%s: RowTrailingNote = %q，想要 %q", c.name, got, c.want)
+		}
+	}
+}
+
 // TestInboxSessions：「等你处理」= 待审批 → 失败 → 待验收，组内保持输入顺序；运行中/已完成不进。
 func TestInboxSessions(t *testing.T) {
 	ss := []SessionSummary{

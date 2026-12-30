@@ -36,16 +36,16 @@ func TestNavPaneGroups(t *testing.T) {
 	if !tt.HasText(reviewTitle2) {
 		t.Error("展开后组内任务没回来")
 	}
-	// Ctrl+N 开始新任务（与按钮同一个动作）。
+	// Ctrl+N 开始新对话（与按钮同一个动作）。
 	tt.Key(ui.Cmd, ui.KeyN)
 	if rec.newTasks != 1 {
-		t.Errorf("Ctrl+N 没有上抛新任务: %d", rec.newTasks)
+		t.Errorf("Ctrl+N 没有上抛新对话: %d", rec.newTasks)
 	}
-	if err := tt.Click("新任务"); err != nil {
+	if err := tt.Click("新对话"); err != nil {
 		t.Fatal(err)
 	}
 	if rec.newTasks != 2 {
-		t.Errorf("新任务按钮没有上抛: %d", rec.newTasks)
+		t.Errorf("新对话按钮没有上抛: %d", rec.newTasks)
 	}
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Errorf("未跟踪的读取: %v", u)
@@ -61,7 +61,7 @@ func TestNavCompactRail(t *testing.T) {
 	if tt.HasText(reviewTitle1) {
 		t.Error("图标栏不应显示任务标题")
 	}
-	for _, name := range []string{"新任务", "审阅队列（2 项）", "运行中（1 项）", "待验收（2 项）", "切换主题", "设置", "已连接"} {
+	for _, name := range []string{"新对话", "审阅队列（2 项）", "运行中（1 项）", "待验收（2 项）", "切换主题", "设置", "已连接"} {
 		if _, ok := tt.AccessNamed(name); !ok {
 			t.Errorf("图标栏缺可访问名 %q", name)
 		}

@@ -222,7 +222,7 @@ func TestM0ZoomLevels100To200(t *testing.T) {
 			if tt.HasText("AgentFusion") || !tt.HasText("缩放验收任务") {
 				t.Fatalf("缩放 %.0f%% 下核心文字缺失", z*100)
 			}
-			for _, name := range []string{"新任务", "设置", "发送"} {
+			for _, name := range []string{"新对话", "设置", "发送"} {
 				if _, ok := tt.AccessNamed(name); !ok {
 					t.Errorf("缩放 %.0f%% 下缺少可访问控件 %q", z*100, name)
 				}

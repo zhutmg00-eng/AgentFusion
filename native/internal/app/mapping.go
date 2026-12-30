@@ -56,6 +56,9 @@ func projectNameIndex(list []client.Project) map[string]string {
 //
 // 服务端：idle → queued → running → ready / attention / interrupted → accepted。
 // 「等待审批」不是状态，由 views.SessionDetail.StatusLabel 用待办数量显示。
+// idle 是中性状态（01-natural-dialog.md §03）：成功的普通问答与多步执行完成后回到
+// 「可继续输入」，不进待验收；用户主动停止也被服务端记成 idle，详情层用最后回合
+// 是否中止（lastTurnAborted）把「已停止」区分出来。
 func taskState(s string) views.TaskState {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "queued", "running":
@@ -66,10 +69,35 @@ func taskState(s string) views.TaskState {
 		return views.StateAccepted
 	case "attention", "interrupted":
 		return views.StateNeedsAttention
+	case "idle":
+		return views.StateIdle
 	default:
-		// idle 与未知状态：没有在跑、也没有交付物。
+		// 未知状态：没有在跑、也没有交付物，保守按已停止处理。
 		return views.StateStopped
 	}
+}
+
+// lastTurnAborted 报告最后一个助手回合是否被用户中止（持久消息 meta.aborted）。
+// 服务端把主动停止也记成 idle，据此在详情层显示「已停止」而不是中性文案。
+func lastTurnAborted(ms []state.Message) bool {
+	for i := len(ms) - 1; i >= 0; i-- {
+		if !strings.EqualFold(ms[i].Speaker, "assistant") {
+			continue
+		}
+		return parseMessageMeta(ms[i].Meta).Aborted
+	}
+	return false
+}
+
+// readOnlyWireValue 把 summary 的 read_only 字段归一成范围字符串：
+// wire 形态是 false / null 或 "turn" / "session" / "preset"，布尔与字符串混用，
+// 只有字符串形态是实际生效的范围。
+func readOnlyWireValue(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return ""
 }
 
 // sessionIDOf 取会话 id（服务端同时给 session_id 与 id）。
