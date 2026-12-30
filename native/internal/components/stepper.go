@@ -21,12 +21,11 @@ type StepperPhase struct {
 	Label string
 }
 
-// Stepper 是任务头下的单行步进条（高 StepperHeight = 40 DIP）：n 个阶段等分一行，
-// 每段是「节点 + 阶段名/说明 + 连接线」，连接线用 Grow 撑开，不量文字宽度。
+// Stepper 是任务头下的单行步进条（高 StepperHeight）：n 个阶段等分一行，每段是「节点 + 阶段名/说明 +
+// 连接线」。ui-restraint 克制版：单色——完成是灰色实心勾、当前是深色环 + 圆心、未开始是浅灰环与序号，
+// 只有失败用红色；当前阶段靠名字半粗与正文色强调；连接线是 1 DIP 灰实线；没有光晕、没有虚线。
 //
-// phase(i) 读信号：阶段变化时只重绘节点、过渡文字颜色、淡入/淡出连接线的实线层，
-// 不重建任何元素。当前节点的浅底光晕是一次性的放大淡入（MotionHalo），没有循环脉动，
-// 因此静止时零帧，减少动效时原地淡入。
+// phase(i) 读信号：阶段变化时只重绘节点、过渡文字颜色，不重建任何元素；没有任何循环动画，静止时零帧。
 func Stepper(n int, label string, phase func(i int) StepperPhase) ui.Element {
 	return ui.Row().Label(label).Style(
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(0), s.Width(s.Fill),
@@ -42,33 +41,33 @@ func stepperSegment(i int, last bool, phase func(int) StepperPhase) {
 	ph := ui.NewMemo(func() StepperPhase { return phase(i) })
 	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Grow(1), s.Basis(0), s.Gap(SpaceS), s.MinWidth(0)).
 		Children(func() {
-			// 节点：光晕（当前阶段才出现）+ 自绘形状。
-			ui.ZStack().Style(s.Width(StepperNode), s.Height(StepperNode), s.Shrink(0)).Children(func() {
-				ui.Show(func() bool { return ph.Get().Current }, func() {
-					ui.Box().Style(
-						s.Width(StepperNode), s.Height(StepperNode), s.Radius(RadiusPill),
-						s.Background(func() s.Color { return ToneSoft(ph.Get().Tone) }),
-						MotionHalo,
-					)
-				})
-				var node ui.Element
-				node = ui.Box().Style(s.Width(StepperNode), s.Height(StepperNode)).Draw(func(p *ui.Painter, r ui.Rect) {
-					drawStepperNode(p, r, i, ph.Peek())
-				})
-				ui.Effect(func() {
-					ph.Get()
-					node.Repaint()
-				})
+			var node ui.Element
+			node = ui.Box().Style(s.Width(StepperDot), s.Height(StepperDot), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
+				drawStepperNode(p, r, i, ph.Peek())
+			})
+			ui.Effect(func() {
+				ph.Get()
+				node.Repaint()
 			})
 			ui.Column().Style(s.Gap(0), s.Shrink(1), s.MinWidth(0)).Children(func() {
 				ui.Text(func() string { return ph.Get().Name }).Style(
-					styleBodyStrong, s.NoWrap(true), MotionStatus,
+					styleBody, s.NoWrap(true), MotionStatus,
+					s.FontWeight(func() s.Weight {
+						if ph.Get().Current {
+							return s.Semibold
+						}
+						return s.Regular
+					}),
 					s.TextColor(func() s.Color {
 						x := ph.Get()
-						if x.Tone == TonePending && !x.Current {
+						switch {
+						case x.Current:
+							return TextColor
+						case x.Tone == TonePending:
+							return MetaColor
+						default:
 							return Text2Color
 						}
-						return TextColor
 					}),
 				)
 				ui.Text(func() string {
@@ -77,65 +76,50 @@ func stepperSegment(i int, last bool, phase func(int) StepperPhase) {
 					}
 					return "—"
 				}).Style(
-					styleCaption, s.NoWrap(true), s.SingleLine(true), s.MinWidth(0), MotionStatus,
+					MetaText, s.NoWrap(true), s.SingleLine(true), s.MinWidth(0), MotionStatus,
 					s.TextColor(func() s.Color {
 						x := ph.Get()
-						if x.Current || x.Tone == ToneFailed {
-							return ToneText(x.Tone)
+						switch {
+						case x.Tone == ToneFailed:
+							return ToneText(ToneFailed)
+						case x.Current:
+							return Text2Color
+						default:
+							return MetaColor
 						}
-						return Text2Color
 					}),
 				)
 			})
 			if !last {
-				next := ui.NewMemo(func() StepperPhase { return phase(i + 1) })
-				// 连接线：底层是静态虚线，上层实线在下一阶段开始后淡入（颜色随状态过渡）。
-				ui.ZStack().Style(s.Grow(1), s.Height(RailLine), s.MinWidth(StepperConnectorMin), s.MarginRight(SpaceS), s.Align(s.Stretch)).
-					Draw(func(p *ui.Painter, r ui.Rect) {
-						y := r.Y + r.H/2
-						p.StrokePath((&ui.Path{}).MoveTo(r.X, y).LineTo(r.X+r.W, y).Dash(0, LaneDash, LaneDash), 1.5, StrokeStrongColor)
-					}).
-					Children(func() {
-						ui.Box().Style(
-							s.Width(s.Fill), s.Height(RailLine), s.Radius(RadiusPill), MotionFill,
-							s.Background(func() s.Color {
-								if x := next.Get(); x.Current {
-									return ToneLine(x.Tone)
-								}
-								return ToneLine(ToneDone)
-							}),
-							s.Opacity(func() float32 {
-								x := next.Get()
-								if x.Current || x.Tone != TonePending || x.Skipped {
-									return 1
-								}
-								return 0
-							}),
-						)
-					})
+				ui.Box().Style(s.Grow(1), s.Height(1), s.MinWidth(StepperConnectorMin), s.MarginRight(SpaceS), s.Background(DividerColor))
 			}
 		})
 }
 
-// drawStepperNode 画步进条节点：完成是实心勾、未开始/跳过是带序号的虚线环，其余（当前、
-// 待验收、失败）是缩小一号的状态形状（光晕作底）。
+// drawStepperNode 画步进条节点（单色）：完成是灰色实心勾，失败是红色实心 ×，当前是深色环 + 圆心，
+// 未开始 / 跳过是浅灰环与序号（跳过画「–」）。
 func drawStepperNode(p *ui.Painter, r ui.Rect, i int, x StepperPhase) {
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	g := float32(StepperGlyph)
+	rad := min(r.W, r.H) / 2
 	switch {
-	case x.Tone == ToneDone && !x.Current:
-		DrawGlyph(p, ui.Rect{X: cx - g/2, Y: cy - g/2, W: g, H: g}, ToneDone)
-	case x.Tone == TonePending && !x.Current:
-		rad := g/2 - 0.5
-		p.StrokePath((&ui.Path{}).Circle(cx, cy, rad).Dash(0, 2.5, 2.5), 1.4, NeutralColor)
+	case x.Tone == ToneFailed:
+		p.FillPath((&ui.Path{}).Circle(cx, cy, rad), RedColor)
+		k := rad * 0.36
+		p.StrokePath((&ui.Path{}).MoveTo(cx-k, cy-k).LineTo(cx+k, cy+k), 1.4, s.Palette.Surface)
+		p.StrokePath((&ui.Path{}).MoveTo(cx+k, cy-k).LineTo(cx-k, cy+k), 1.4, s.Palette.Surface)
+	case x.Current:
+		p.StrokePath((&ui.Path{}).Circle(cx, cy, rad-0.75), 1.5, TextColor)
+		p.FillPath((&ui.Path{}).Circle(cx, cy, rad*0.36), TextColor)
+	case x.Tone == TonePending:
+		p.StrokePath((&ui.Path{}).Circle(cx, cy, rad-0.6), 1.1, StrokeStrongColor)
 		num := strconv.Itoa(i + 1)
 		if x.Skipped {
 			num = "–"
 		}
-		l := p.ShapeText(num, s.Of(s.FontSize(FontSizeMonoSmall-1), s.Font(FontMono)), 0)
-		p.Text(l, cx-l.Width/2, cy-l.Height/2, Text2Color)
+		l := p.ShapeText(num, s.Of(s.FontSize(FontSizeMonoSmall-2), s.Font(FontLatin)), 0)
+		p.Text(l, cx-l.Width/2, cy-l.Height/2, MetaColor)
 	default:
-		k := g * 0.8
-		DrawGlyph(p, ui.Rect{X: cx - k/2, Y: cy - k/2, W: k, H: k}, x.Tone)
+		p.FillPath((&ui.Path{}).Circle(cx, cy, rad), NeutralColor)
+		drawCheck(p, cx, cy, rad, s.Palette.Surface)
 	}
 }

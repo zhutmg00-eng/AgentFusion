@@ -325,7 +325,7 @@ func sessionTimeline(m *Model, a Actions) {
 							list = ui.List(items, func(r railItem) string { return r.Key }, func(r railItem, _ ui.ListRow) {
 								railRow(m, r, folds, lanes, laneMore, hold)
 							}).FollowEnd().Label("消息时间线").
-								RowStyle(s.Padding(0, components.SpaceXS, 0, components.SpaceXS)).
+								RowStyle(s.Padding(0, components.SpaceS, 0, components.SpaceS)).
 								Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
 						})
 					// 上滚查历史时不抢回位置，在右下角提供「回到最新」入口。
@@ -376,10 +376,10 @@ func railRow(m *Model, r railItem, folds *foldSet, lanes *ui.Memo[map[PhaseID][]
 	case railUser:
 		components.RailRow(components.RailOpts{Head: r.Head, Tail: r.Tail}, func() {
 			ui.Column().Style(
-				components.CardSurface,
-				s.Padding(components.SpaceM, components.SpaceL), s.Gap(components.SpaceXS+2), s.Shrink(0),
+				components.WashSurface,
+				s.Padding(components.WashPadY, components.WashPadX), s.Gap(components.SpaceXS), s.Shrink(0),
 			).Children(func() {
-				ui.Text("我的要求").Unselectable().Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text3Color))
+				ui.Text("我的要求").Unselectable().Style(components.MetaText)
 				ui.Text(r.Row.Block.Body).Selectable().Style(s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightReading), s.TextColor(components.TextColor))
 			})
 		})
@@ -397,7 +397,6 @@ func railRow(m *Model, r railItem, folds *foldSet, lanes *ui.Memo[map[PhaseID][]
 		}
 		subs := func() []components.LaneSub { return lanes.Get()[phase] }
 		components.Lanes(subs, components.LanesOpts{
-			Waiting:  "主代理等待",
 			More:     more,
 			Tail:     r.Tail,
 			OnExpand: hold,
@@ -418,7 +417,8 @@ func railRow(m *Model, r railItem, folds *foldSet, lanes *ui.Memo[map[PhaseID][]
 	}
 }
 
-// conclusionRow 是主代理正文：阶段结论卡；最后一条流式正文按字揭示，封口后切为完成态。
+// conclusionRow 是主代理正文：直接排版的阶段结论（上方一行灰色「主代理结论 · 阶段」）；
+// 最后一条流式正文按字揭示，封口后切为完成态。
 func conclusionRow(m *Model, r railItem) {
 	b := r.Row.Block
 	srcID := r.Row.SourceBlockID
