@@ -46,7 +46,7 @@ import { DIRS } from "../config.js";
 import { createLogger } from "../log.js";
 import { getPluginManager } from "../plugins/index.js";
 import { createToolCallGate } from "../hooks.js";
-import { READ_ONLY_TASK_TOOLS, READ_ONLY_TOOLS } from "../toolsets.js";
+import { MUTATING_TOOLS, READ_ONLY_TASK_TOOLS, READ_ONLY_TOOLS } from "../toolsets.js";
 import { isDesktopForegroundTool, makeForegroundGrants, withDesktopForeground } from "../automation/desktop-consent.js";
 import { ENTRY_KINDS, KERNEL_TASK_DEFAULTS } from "../kernel/contracts.js";
 import { SessionStore } from "../kernel/session/store.js";
@@ -55,7 +55,8 @@ import { ToolRegistry } from "../kernel/tools/registry.js";
 import { ToolExecutor } from "../kernel/tools/executor.js";
 import { createBuiltinTools } from "../kernel/tools/builtins/index.js";
 import { TurnRunner } from "../kernel/turn/runner.js";
-import { buildSystemPrompt } from "../kernel/context/index.js";
+import { buildSystemPrompt, TokenBudget } from "../kernel/context/index.js";
+import { createTurnBudget } from "../kernel/context/compactor.js";
 import { canonicalizeToolSpecs, createKernelGuards } from "../kernel/guards/index.js";
 import { TaskManager } from "../kernel/task/manager.js";
 import { TaskStore } from "../kernel/task/store.js";
@@ -76,6 +77,108 @@ const KERNEL_THINKING_LEVELS = Object.freeze(["off", "minimal", "low", "medium",
  * the read-only pi JSONL.
  */
 const LEGACY_IMPORT_LIMIT = 40;
+
+/**
+ * H-10: context level (tokens) from which on the tool catalog stops growing.
+ * Below it the specs are byte-identical to the unpruned surface; at or above
+ * it, tools the thread has never seen are no longer expanded as specs but
+ * listed by name in `<tools_to_load>` for the model to load on request.
+ * Env override: `FUSION_LONG_THREAD_TOKENS`.
+ */
+export const LONG_THREAD_TOKENS = readPositiveEnv("FUSION_LONG_THREAD_TOKENS", 32_000);
+
+/**
+ * H-10: a tool "server" (every name sharing the `mcp__<server>__` prefix) with
+ * more tools than this is large: once the thread is long, only the tools the
+ * model explicitly named are expanded, the rest stay in `<tools_to_load>`.
+ * Env override: `FUSION_LARGE_SERVER_TOOLS`.
+ */
+export const LARGE_SERVER_TOOLS = readPositiveEnv("FUSION_LARGE_SERVER_TOOLS", 12);
+
+/** MCP tool naming convention of this repo: `mcp__<server>__<tool>`. */
+const MCP_TOOL_PREFIX = /^mcp__([A-Za-z0-9_.:-]+?)__/;
+
+/** @param {string} key @param {number} fallback @returns {number} */
+function readPositiveEnv(key, fallback) {
+  const raw = Number(process.env[key]);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
+}
+
+/**
+ * Group tool names by MCP server prefix. Names without the prefix get no group.
+ * @param {string[]} names
+ * @returns {Map<string, string[]>}
+ */
+function groupByServer(names) {
+  const groups = new Map();
+  for (const name of names) {
+    const match = MCP_TOOL_PREFIX.exec(String(name ?? ""));
+    if (!match) continue;
+    const list = groups.get(match[1]) || [];
+    list.push(name);
+    groups.set(match[1], list);
+  }
+  return groups;
+}
+
+/**
+ * H-10 pruning decision (pure): which specs to expand and which tools to
+ * list by name instead.
+ *
+ *  - `seen` (thread level, grows only): every tool the thread has already
+ *    been sent stays expanded — the catalog never shrinks.
+ *  - `named`: tools the model asked for (called / mentioned) are expanded
+ *    on the next request even when new.
+ *  - new tools (not seen, not named) are deferred to `<tools_to_load>`.
+ *  - a large server (> {@link LARGE_SERVER_TOOLS} tools) contributes only its
+ *    named tools when the thread is long; its other tools are deferred.
+ *
+ * @param {{ names: string[], seen: Set<string>, named: Set<string> }} input
+ * @returns {{ expanded: Set<string>, deferred: string[] }}
+ */
+export function pruneToolCatalog({ names, seen, named }) {
+  const seenSet = seen instanceof Set ? seen : new Set(seen || []);
+  const namedSet = named instanceof Set ? named : new Set(named || []);
+  const list = (Array.isArray(names) ? names : []).map(String);
+  const servers = groupByServer(list);
+  const large = new Set([...servers].filter(([, tools]) => tools.length > LARGE_SERVER_TOOLS).map(([server]) => server));
+  const expanded = new Set();
+  const deferred = [];
+  for (const name of list) {
+    const match = MCP_TOOL_PREFIX.exec(name);
+    const isLargeServerTool = match && large.has(match[1]);
+    // Only the explicitly named tools of a large server are expanded, even
+    // when the thread had seen them before (Alma: large servers send only
+    // what was pointed at).
+    if (isLargeServerTool ? namedSet.has(name) : (seenSet.has(name) || namedSet.has(name))) {
+      expanded.add(name);
+    } else {
+      deferred.push(name);
+    }
+  }
+  return { expanded, deferred };
+}
+
+/**
+ * The `<tools_to_load>` system-prompt block listing the deferred tools
+ * (name + first line of the description). Empty input → "".
+ * @param {Array<{ name: string, description?: string }>} tools
+ * @returns {string}
+ */
+export function toolsToLoadBlock(tools) {
+  const list = (Array.isArray(tools) ? tools : []).filter((tool) => tool && tool.name);
+  if (!list.length) return "";
+  const lines = list.map((tool) => {
+    const desc = String(tool.description ?? "").replace(/\s+/g, " ").trim();
+    const brief = desc.length > 90 ? `${desc.slice(0, 89)}…` : desc;
+    return `- ${tool.name}: ${brief}`.trimEnd();
+  });
+  return [
+    "# 按需加载的工具（tools_to_load）",
+    "上下文已较长，以下工具没有展开定义。需要时直接按名字调用它（或在回复中点名），下一次请求会带上它的完整定义；本线程已加载的工具不会移除。",
+    ...lines,
+  ].join("\n");
+}
 
 /**
  * P5 harness lanes: the three roles `SprintHarness` runs (`planner` →
@@ -331,6 +434,22 @@ class KernelBackend {
      * @type {{ key: string, registry: any, delegate: boolean, profiles: any[]|null, specs: any[] } | null}
      */
     this._registryCache = null;
+    /**
+     * H-10: tool names this thread has ever been sent (thread level — one
+     * backend = one kernel session). Grows only; never shrinks.
+     * @type {Set<string>}
+     */
+    this._seenToolNames = new Set();
+    /**
+     * H-10: tools the model explicitly named (called while deferred, or
+     * mentioned by name) — expanded on the next request.
+     * @type {Set<string>}
+     */
+    this._namedToolNames = new Set();
+    /** H-10: tools deferred on the latest request (for the `<tools_to_load>` block). @type {string[]} */
+    this._deferredToolNames = [];
+    /** H-10: identity-stable filtered specs while the prune decision is unchanged. @type {{ source: any[], signature: string, specs: any[] } | null} */
+    this._prunedSpecsCache = null;
     /** @type {any|null} TaskManager, built on demand for the parent's subagent tool. */
     this._taskManager = null;
     /** @type {TaskStore|null} Task store this backend opened (closed on dispose). */
@@ -441,6 +560,9 @@ class KernelBackend {
     this._listeners.clear();
     this._toolAllow = null;
     this._registryCache = null;
+    this._seenToolNames.clear();
+    this._namedToolNames.clear();
+    this._deferredToolNames = [];
     try {
       this._unsubscribeSession?.();
     } catch (err) {
@@ -610,13 +732,34 @@ class KernelBackend {
     }
   }
 
-  /** Tool names this backend may expose right now. */
+  /**
+   * Tool names this backend may expose right now.
+   *
+   * H-11 (b): the `allowed-tools` of the skills this thread has invoked are
+   * added to the result. They are a widening of the catalog (a skill brings
+   * its tools along), applied on top of the `_toolAllow` intersection; the
+   * caller's explicit `toolAllowlist` (child isolation) still wins, because
+   * `activeToolNames` already filtered the names it returns and a skill tool
+   * outside that list is only added when no allowlist is set.
+   */
   _allowedToolNames(custom) {
     const names = new Set();
     try {
       for (const name of this.runner.activeToolNames?.(custom) || []) names.add(String(name));
     } catch (err) {
       log.warn("kernel backend: activeToolNames failed", err?.message || err);
+    }
+    if (!this.runner.toolAllowlist) {
+      try {
+        for (const name of this.runner.invokedSkillToolNames?.() || []) {
+          // A read-only runner is a hard constraint (preset: write/edit/bash/
+          // powershell stay blocked) — a skill's declaration cannot lift it.
+          if (this.runner.readOnly && MUTATING_TOOLS.includes(name)) continue;
+          names.add(String(name));
+        }
+      } catch (err) {
+        log.debug("kernel backend: invokedSkillToolNames failed", err?.message || err);
+      }
     }
     if (this._toolAllow) {
       for (const name of [...names]) {
@@ -674,7 +817,33 @@ class KernelBackend {
       // the budget's tools-JSON memo (budget.js) keys on.
       specs: canonicalizeToolSpecs(composed.registry.specs()),
     };
+    // H-10 × H-11: a tool a freshly invoked skill declares was asked for by
+    // name (the model called the skill to get it). Treat it as "named" so the
+    // pruning layer expands it on this very request instead of listing it in
+    // `<tools_to_load>` and costing a round-trip. Same constraint set as
+    // `_allowedToolNames` (allowlist / read-only), read from the same source.
+    this._noteInvokedSkillToolsAsNamed();
     return composed.registry;
+  }
+
+  /**
+   * H-10 × H-11: mark the allowed-tools of every invoked skill as "named".
+   * Mirrors `_allowedToolNames` (a caller allowlist is a hard boundary; a
+   * read-only runner keeps mutating tools out) so the two never disagree.
+   */
+  _noteInvokedSkillToolsAsNamed() {
+    if (this.runner.toolAllowlist) return;
+    let names = [];
+    try {
+      names = [...(this.runner.invokedSkillToolNames?.() || [])];
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const clean = String(name);
+      if (this.runner.readOnly && MUTATING_TOOLS.includes(clean)) continue;
+      this._namedToolNames.add(clean);
+    }
   }
 
   /**
@@ -688,6 +857,12 @@ class KernelBackend {
    */
   _registryCacheKey(cwd) {
     const runner = this.runner;
+    let skillTools = "";
+    try {
+      skillTools = [...(runner.invokedSkillToolNames?.() || [])].sort().join(",");
+    } catch {
+      skillTools = "";
+    }
     return JSON.stringify({
       cwd: String(cwd ?? ""),
       disabledToolsets: Array.isArray(runner.disabledToolsets) ? [...runner.disabledToolsets] : [],
@@ -695,6 +870,8 @@ class KernelBackend {
       allowSubagents: runner.allowSubagents === true,
       toolAllow: this._toolAllow ? [...this._toolAllow].sort().join(",") : "",
       toolAllowlist: Array.isArray(runner.toolAllowlist) ? [...runner.toolAllowlist].sort().join(",") : "",
+      // H-11 (b): a freshly invoked skill can widen the surface.
+      skillTools,
     });
   }
 
@@ -737,6 +914,149 @@ class KernelBackend {
     const cached = this._registryCache;
     if (cached && cached.registry === registry) return cached.specs;
     return canonicalizeToolSpecs(registry.specs());
+  }
+
+  /**
+   * H-10: context water level (tokens) of the request about to be sent,
+   * measured the way the compactor measures it — `max(heuristic estimate,
+   * provider-reported prompt tokens of the last assistant message)`, with the
+   * same model budget (`createTurnBudget`). Reuses the kernel's own token
+   * estimator / budget measurement instead of a second heuristic.
+   *
+   * An injectable `runner.contextTokens()` (sync, → number) wins when present,
+   * so callers / tests can pin the level without a stored history.
+   * @param {{ system: string, messages: any[], tools: any[] }} request
+   * @returns {number} effective tokens (0 when nothing is known)
+   */
+  _contextTokens({ system, messages, tools }) {
+    if (typeof this.runner.contextTokens === "function") {
+      try {
+        const injected = Number(this.runner.contextTokens());
+        if (Number.isFinite(injected) && injected >= 0) return injected;
+      } catch (err) {
+        log.debug("kernel backend: contextTokens failed", err?.message || err);
+      }
+    }
+    let budget;
+    try {
+      budget = createTurnBudget(this.model || this._currentModel());
+    } catch {
+      budget = new TokenBudget({ contextWindow: 0 });
+    }
+    // Same lookup as the compactor: usage of the latest assistant message on
+    // this branch, for this model, with the estimate it was measured against.
+    let lastUsage = null;
+    try {
+      const snapshot = this.kernelSession.modelSnapshot?.();
+      const previous = snapshot?.branch?.findLast?.((entry) => entry.payload?.message?.role === "assistant");
+      const message = previous?.payload?.message;
+      const modelId = String(this.model?.id ?? "");
+      if (message?.usage && (!modelId || message.model === modelId)) {
+        lastUsage = { ...message.usage, promptEstimate: message.promptEstimate };
+      }
+    } catch {
+      lastUsage = null;
+    }
+    try {
+      return budget.measure({ system, messages, tools, lastUsage }).effectiveTokens;
+    } catch (err) {
+      log.debug("kernel backend: context measurement failed", err?.message || err);
+      return 0;
+    }
+  }
+
+  /**
+   * H-10 pruning layer over the canonical specs (called per step from
+   * `toolSpecs()`). Below {@link LONG_THREAD_TOKENS} the canonical array is
+   * returned **as is** — same object, byte-identical JSON — so the prompt
+   * prefix cannot move. At or above it:
+   *  - tools this thread has already seen stay expanded (grow-only catalog);
+   *  - new tools are not expanded; they go to `<tools_to_load>`;
+   *  - tools the model named since (called / mentioned) are expanded again;
+   *  - a large MCP server (> {@link LARGE_SERVER_TOOLS}) expands only the
+   *    tools that were named.
+   * The registry itself is untouched: a deferred tool still executes when
+   * the model calls it by name (that call is what loads it).
+   * @param {any[]} specs canonical specs of the full registry
+   * @param {{ system: string, messages: any[] }} request
+   * @returns {any[]}
+   */
+  _prunedToolSpecs(specs, system = "") {
+    const list = Array.isArray(specs) ? specs : [];
+    const seen = this._seenToolNames;
+    const named = this._namedToolNames;
+    const firstSight = seen.size === 0;
+    const names = list.map((spec) => String(spec?.name ?? ""));
+    if (firstSight) {
+      // First request of the thread: the whole surface becomes "seen".
+      for (const name of names) seen.add(name);
+    }
+    let messages = [];
+    try {
+      messages = this.kernelSession.modelSnapshot?.()?.messages ?? [];
+    } catch {
+      messages = [];
+    }
+    const level = this._contextTokens({ system, messages, tools: list });
+    const long = !firstSight && level >= LONG_THREAD_TOKENS;
+    if (!long) {
+      this._deferredToolNames = [];
+      return list;
+    }
+    const { expanded, deferred } = pruneToolCatalog({ names, seen, named });
+    // A tool the model named is now part of the thread's catalog for good.
+    for (const name of named) if (names.includes(name)) seen.add(name);
+    this._deferredToolNames = deferred;
+    if (!deferred.length) return list;
+    // Identity-stable filtered array while the decision is unchanged, so the
+    // budget's tools-JSON memo keeps hitting across steps of the same shape.
+    const signature = deferred.join("\n");
+    const cached = this._prunedSpecsCache;
+    if (cached && cached.source === list && cached.signature === signature) return cached.specs;
+    const filtered = list.filter((spec) => expanded.has(String(spec?.name ?? "")));
+    this._prunedSpecsCache = { source: list, signature, specs: filtered };
+    return filtered;
+  }
+
+  /**
+   * H-10: remember a tool the model named while it was deferred — a call
+   * to it (works: the registry still has it) or a mention of its exact name
+   * in a text segment. The next request expands its spec, for good.
+   * @param {string} name
+   */
+  _noteNamedTool(name) {
+    const clean = String(name ?? "").trim();
+    if (clean) this._namedToolNames.add(clean);
+  }
+
+  /** H-10 `<tools_to_load>` block for the tools deferred on the latest step ("" when none). */
+  _toolsToLoadBlock() {
+    if (!this._deferredToolNames.length) return "";
+    const registry = this._registryCache?.registry;
+    const tools = this._deferredToolNames.map((name) => {
+      const def = registry?.get?.(name);
+      return { name, description: def?.description ?? "" };
+    });
+    return toolsToLoadBlock(tools);
+  }
+
+  /**
+   * H-10: the model "names" a deferred tool by calling it (the registry still
+   * has it, so the call runs) or by writing its exact name in a text segment.
+   * Both mark it as named → expanded from the next request on.
+   * @param {Record<string, any>} event
+   */
+  _noteNamedToolFromEvent(event) {
+    if (!event || typeof event !== "object" || !this._deferredToolNames.length) return;
+    if (event.type === "tool_start") {
+      if (this._deferredToolNames.includes(String(event.tool ?? ""))) this._noteNamedTool(event.tool);
+      return;
+    }
+    if (event.type !== "text_segment") return;
+    const text = String(event.text ?? "");
+    for (const name of this._deferredToolNames) {
+      if (text.includes(name)) this._noteNamedTool(name);
+    }
   }
 
   _composeRegistry(cwd, gateway) {
@@ -919,6 +1239,34 @@ class KernelBackend {
     return manager;
   }
 
+  /**
+   * A read-through view of the backend's CURRENT registry (H-11 b). The tool
+   * executor of a turn is built once per prompt, but a skill invoked mid-turn
+   * recomposes the registry (`toolSpecs()` → `_buildRegistry`); the executor
+   * must resolve tool definitions against the same surface the model was
+   * just shown, or a freshly widened tool would be advertised yet rejected
+   * with "not available in this session". Only the registry's read API is
+   * forwarded — the executor never registers or unregisters.
+   * @param {() => any} current
+   */
+  _liveRegistry(current) {
+    const target = () => {
+      const registry = current();
+      return registry || new ToolRegistry();
+    };
+    return new Proxy({}, {
+      get(_self, property) {
+        const registry = target();
+        const value = registry[property];
+        // Bind to the real registry so its methods see their own state.
+        return typeof value === "function" ? value.bind(registry) : value;
+      },
+      has(_self, property) {
+        return property in target();
+      },
+    });
+  }
+
   /** Each turn has fresh loop state. Approval cache identity follows the task. */
   _makeToolExecutor({ registry, task }) {
     const runnerKey = task?.id || this.runner.runnerKey;
@@ -1003,11 +1351,29 @@ class KernelBackend {
     const gateway = this._gateway();
     const cwd = this.runner.cwd;
     const registry = this._buildRegistry(cwd, gateway);
-    // One specs array per prompt (per surface, thanks to the registry cache):
-    // the budget's tools-JSON memo and the KV prefix both win on identity.
-    const toolSpecs = this._canonicalToolSpecs(registry);
-    const tools = this._makeToolExecutor({ registry });
-    const systemPrompt = buildSystemPrompt([this.runner.buildSystemPrompt?.(), this.runner.buildAppendix?.()]);
+    const baseSystemPrompt = buildSystemPrompt([this.runner.buildSystemPrompt?.(), this.runner.buildAppendix?.()]);
+    // H-10: the step sees the canonical specs through the pruning layer —
+    // below the long-thread water line it IS that array (byte-identical), so
+    // the budget's tools-JSON memo and the KV prefix both win on identity;
+    // above it the deferred tools are listed in the system prompt instead.
+    //
+    // H-11 (b): resolved on EVERY call, not once per prompt. A skill invoked
+    // mid-turn widens the surface (its `allowed-tools`) and
+    // `HarnessRunner._recordSkillInvoke` drops the registry cache at
+    // `tool_end`; binding the closure to one array computed before
+    // `TurnRunner.run()` would keep the next step of the SAME turn on the
+    // old surface. `_buildRegistry` is keyed on the mutable inputs (incl.
+    // the invoked-skill tool names), so an unchanged surface still hands
+    // back the cached registry → the identical canonical specs array.
+    const toolSpecs = () => {
+      const current = this._buildRegistry(cwd, gateway);
+      return this._prunedToolSpecs(this._canonicalToolSpecs(current), baseSystemPrompt);
+    };
+    const systemPrompt = () => {
+      const extra = this._toolsToLoadBlock();
+      return extra ? buildSystemPrompt([baseSystemPrompt, extra]) : baseSystemPrompt;
+    };
+    const tools = this._makeToolExecutor({ registry: this._liveRegistry(() => this._registryCache?.registry || registry) });
 
     /* Context budget + compaction for this prompt (contract §P2-A.4). */
     const turnRunner = new TurnRunner({
@@ -1015,7 +1381,7 @@ class KernelBackend {
       gateway,
       tools,
       systemPrompt,
-      toolSpecs: () => toolSpecs,
+      toolSpecs,
       modelId: String(model.id || ""),
       thinkingLevel: this._thinkingLevel,
       contextModel: model,
@@ -1026,7 +1392,17 @@ class KernelBackend {
       const result = await turnRunner.run({
         input: String(text ?? ""),
         signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
-        onEvent: (event) => this._emit(event),
+        onEvent: (event) => {
+          this._noteNamedToolFromEvent(event);
+          // H-11 (b): record successful skill invocations at the source, so
+          // the thread-level set is filled whoever drives the backend.
+          try {
+            this.runner._recordSkillInvoke?.(event);
+          } catch {
+            /* recording must never break a turn */
+          }
+          this._emit(event);
+        },
       });
       this._lastAssistantText = result.text;
       return result;

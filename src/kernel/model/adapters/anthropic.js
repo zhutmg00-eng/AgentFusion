@@ -13,8 +13,11 @@
  */
 import { STOP_REASONS, emptyUsage } from "../../contracts.js";
 import { hasImage, inputMessages } from "../tool_images.js";
+import { applyAnthropicCacheBreakpoints } from "../../../engine/cache_optimizer.js";
 
 const ANTHROPIC_VERSION = "2023-06-01";
+/** Anthropic cache_control breakpoints: system tail + last 2 message turns (<= 4 total). */
+const ANTHROPIC_CACHE_HOSTS = Object.freeze(["api.anthropic.com"]);
 const EMPTY_SCHEMA = Object.freeze({ type: "object", properties: Object.freeze({}) });
 const SSE_FRAME_SEPARATOR = /\r\n\r\n|\n\n|\r\r/;
 /** Thinking budgets per kernel thinking level (contract §L1.3). */
@@ -59,6 +62,28 @@ function anthropicMessagesUrl(baseUrl) {
   const base = trimSlash(baseUrl);
   if (/\/v1$/.test(base)) return `${base}/messages`;
   return `${base}/v1/messages`;
+}
+
+/**
+ * Whether the model endpoint accepts `cache_control` breakpoints.
+ *
+ * Marking is opt-in for proxies and gateways (`model.cacheControl === true`):
+ * the production path sends every model through the local Magpie gateway, and a
+ * gateway that does not understand `cache_control` answers 400 — the same reason
+ * `openai_chat.js` restricts `prompt_cache_key` to OpenAI and loopback gateways.
+ * Direct Anthropic endpoints are marked unless explicitly disabled.
+ * @param {any} model
+ * @returns {boolean}
+ */
+function supportsCacheControl(model) {
+  if (!isPlainObject(model)) return false;
+  if (model.cacheControl === true) return true;
+  if (model.cacheControl === false) return false;
+  try {
+    return ANTHROPIC_CACHE_HOSTS.includes(new URL(String(model.baseUrl)).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
 }
 
 /* ---------------------------------------------------- request body building */
@@ -208,7 +233,12 @@ function buildAnthropicBody(model, request) {
   const tools = toAnthropicTools(request.tools);
   if (tools.length) body.tools = tools;
   if (thinking) body.thinking = thinking;
-  return body;
+  // Last line of defence: every request is rebuilt from kernel messages (which
+  // never carry cache_control), so re-marking here also keeps the breakpoints on
+  // the newest tail at every step of a tool loop — no stale markers can persist.
+  return supportsCacheControl(model)
+    ? applyAnthropicCacheBreakpoints(body, { retention: "short" })
+    : body;
 }
 
 /* ------------------------------------------------------------ usage mapping */

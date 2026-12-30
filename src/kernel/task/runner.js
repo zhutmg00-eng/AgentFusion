@@ -18,11 +18,19 @@
  *   - `runTask(taskId, { onRunner })` calls back with the TurnRunner as soon as it exists,
  *   - `activeRun(taskId)` returns `{ taskId, turnRunner, startedAt }` while the run is live.
  * `TaskManager` uses `activeRun()`.
+ *
+ * Final step (H-16, Alma `subagent.go:1014-1030` three-phase tail): the task
+ * runner tracks its own work-step counter through the executor and ends every
+ * run with  work → warn → report. On the report step the model sees no tools
+ * (TurnRunner's `finalReportPrompt` step), and a `tool_call` emitted there is
+ * refused without execution by the wrapped executor. Every run yields a
+ * structured report (`task.meta.report`, returned as `report`).
  */
 import { FINAL_REPORT_NUDGE, KERNEL_DEFAULTS, TASK_STATUS, emptyUsage, sumUsage } from "../contracts.js";
 import { KernelSession } from "../session/index.js";
 import { ToolRegistry, ToolExecutor } from "../tools/index.js";
 import { TurnRunner } from "../turn/index.js";
+import { buildFinalReport, createFinalStepPolicy } from "./final_step.js";
 import { resolveTaskProfile, resolveTaskToolNames, taskProfileSystemPrompt } from "./profiles.js";
 
 /**
@@ -64,6 +72,7 @@ export class TaskRunner {
    * @param {(event: any) => void} [options.onEvent]  Fallback event listener (events carry `taskId`).
    * @param {() => number} [options.now]
    * @param {Record<string, any>} [options.turnOptions]  Extra TurnRunner options (hooks are merged).
+   * @param {number} [options.finalStepWarnBefore]  H-16: working steps that carry the "last step ahead" banner (default 1).
    */
   constructor(options = {}) {
     const {
@@ -80,6 +89,7 @@ export class TaskRunner {
       now = () => Date.now(),
       turnOptions = {},
       resolveModel,
+      finalStepWarnBefore = 1,
     } = options || {};
 
     if (!store || typeof store.getTask !== "function") throw new Error("TaskRunner 需要 TaskStore");
@@ -107,6 +117,7 @@ export class TaskRunner {
     this.now = typeof now === "function" ? now : () => Date.now();
     this.resolveModel = resolveModel;
     this.turnOptions = turnOptions && typeof turnOptions === "object" ? turnOptions : {};
+    this.finalStepWarnBefore = Number.isFinite(finalStepWarnBefore) && finalStepWarnBefore >= 0 ? Math.floor(finalStepWarnBefore) : 1;
 
     /** @type {Map<string, { taskId: string, startedAt: number, turnRunner: any, promise: Promise<any>|null }>} */
     this._runs = new Map();
@@ -136,7 +147,7 @@ export class TaskRunner {
    * @param {AbortSignal} [opts.signal]
    * @param {(event: any) => void} [opts.onEvent]
    * @param {(turnRunner: TurnRunner) => void} [opts.onRunner]  Called once the TurnRunner exists.
-   * @returns {Promise<{ task: import("../contracts.js").TaskRecord, result: import("../contracts.js").TurnResult, profile: import("../contracts.js").TaskProfile }>}
+   * @returns {Promise<{ task: import("../contracts.js").TaskRecord, result: import("../contracts.js").TurnResult, profile: import("../contracts.js").TaskProfile, report?: Record<string, any> }>}
    */
   async runTask(taskId, opts = {}) {
     const id = String(taskId ?? "");
@@ -204,19 +215,26 @@ export class TaskRunner {
     const model = this.resolveModel?.(task.modelId);
     let specs = null;
 
+    /* H-16: work → warn → report. The policy counts work steps through the
+     * executor (one per batch actually executed), so it knows which step the
+     * next model request is for even though TurnRunner owns the loop. */
+    const finalStep = createFinalStepPolicy({ budget, warnBefore: this.finalStepWarnBefore, now });
+    const guardedExecutor = finalStep.wrapExecutor(executor);
+
     /** @type {TurnRunner} */
     const turnRunner = new TurnRunner({
       ...this.turnOptions,
       session,
       gateway: this.gateway,
-      tools: executor,
+      tools: guardedExecutor,
       systemPrompt: () => {
         const value = this.systemPrompt(task, profile);
-        return typeof value === "string" ? value : String(value ?? "");
+        return finalStep.promptFor(typeof value === "string" ? value : String(value ?? ""), finalStep.nextStep);
       },
       // 与 harness/_runPrompt 相同的 memo 策略：同一 registry 只取一次 specs 数组，
       // 让 budget 的 toolsJson identity memo 在委派任务的每一步都能命中。
-      toolSpecs: () => (specs ||= registry.specs()),
+      // 最后一步（report）不暴露任何工具：模型无法在该步发起工具调用。
+      toolSpecs: () => finalStep.toolsFor((specs ||= registry.specs()), finalStep.nextStep),
       modelId: model?.id || task.modelId || undefined,
       contextModel: model,
       thinkingLevel: task.thinkingLevel || this.thinkingLevel || null,
@@ -266,9 +284,12 @@ export class TaskRunner {
     }
 
     const usage = sumUsage(store.getTask(taskId)?.usage, result?.usage);
-    store.updateTask(taskId, { status, result: hasText ? text : null, error, usage });
+    /* H-16: structured final report (persisted on task.meta, returned as `report`).
+     * `task.result` stays the plain report text for existing consumers. */
+    const report = buildFinalReport({ result, task, profile, status, budget, policy: finalStep, now });
+    store.updateTask(taskId, { status, result: hasText ? text : null, error, usage, meta: { report } });
 
-    return { task: store.getTask(taskId), result, profile };
+    return { task: store.getTask(taskId), result, profile, report };
   }
 
   /** Step budget of a task (`task.maxSteps` or the kernel default). */

@@ -3,7 +3,9 @@
  *
  * Contract: docs/KERNEL_P1_CONTRACT.md §C. The pipeline order is fixed:
  *
- *   1. unknown tool          -> isError, durationMs 0 (never calls guard/execute)
+ *   1. unknown tool          -> isError, durationMs 0 (never calls guard/execute);
+ *                               the message carries a `Did you mean` hint when a
+ *                               registered name is close (H-9), otherwise the plain text
  *   2. arguments shape       -> `参数必须是对象`
  *   3. context completion    -> sessionId/cwd/meta + toolCallId + signal
  *   4. read-only policy      -> blocked, `当前会话为只读约束…`
@@ -128,6 +130,138 @@ function idOf(value) {
   return value === undefined || value === null ? "" : String(value);
 }
 
+/* ------------------------------------------------- unavailable-tool hints (H-9) */
+
+/** Max candidates listed in a "Did you mean" hint. */
+const MAX_TOOL_SUGGESTIONS = 3;
+
+/**
+ * Semantic families used only for suggestions (H-9): a name in the same
+ * family as the requested one is a candidate even when the strings are far
+ * apart (`shell` → `bash`). Mirrors the shell / search groups of
+ * `SPOOL_THRESHOLDS_BY_TOOL` in `guards/output_clamp.js` (H-8).
+ */
+const TOOL_FAMILIES = Object.freeze([
+  Object.freeze(["bash", "powershell", "shell", "sh", "zsh", "cmd", "terminal", "run_command", "execute_command", "run"]),
+  Object.freeze(["grep", "find", "glob", "search", "ripgrep", "rg", "ls", "dir", "web_search", "list_files"]),
+]);
+
+/** Last `__` / `:` / `.` segment of a lower-cased name, so `mcp__srv__shell` → `shell`. */
+function nameKey(name) {
+  const trimmed = name.trim().toLowerCase();
+  const segments = trimmed.split(/__|:|\./).filter(Boolean);
+  return segments.length ? segments[segments.length - 1] : "";
+}
+
+/** Index of the family holding `key`, or `-1`. */
+function familyOf(key) {
+  for (let i = 0; i < TOOL_FAMILIES.length; i += 1) if (TOOL_FAMILIES[i].includes(key)) return i;
+  return -1;
+}
+
+/**
+ * Levenshtein edit distance with a single rolling row (O(min(a,b)) memory).
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+function editDistance(a, b) {
+  if (a === b) return 0;
+  if (a.length === 0) return b.length;
+  if (b.length === 0) return a.length;
+  let shorter = a;
+  let longer = b;
+  if (shorter.length > longer.length) [shorter, longer] = [longer, shorter];
+  let previous = new Array(shorter.length + 1);
+  for (let j = 0; j <= shorter.length; j += 1) previous[j] = j;
+  for (let i = 1; i <= longer.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= shorter.length; j += 1) {
+      const cost = longer[i - 1] === shorter[j - 1] ? 0 : 1;
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
+    }
+    previous = current;
+  }
+  return previous[shorter.length];
+}
+
+/**
+ * Rank how close a registered tool name is to the name the model asked for.
+ * Higher is better; `0` means "not a candidate".
+ *
+ * Rules (case-insensitive, on the last `__`/`:`/`.` segment):
+ *   - exact match (ignoring case)  → 1.00
+ *   - one contains the other       → 0.60 .. 0.95 (longer overlap wins)
+ *   - edit distance ≤ 2            → 0.30 .. 0.80 (only for names ≥ 4 chars, so
+ *     short names such as `ls`/`cp` never match unrelated short typos)
+ *   - same semantic family         → 0.20 (`shell` → `bash` / `powershell`)
+ *
+ * @param {string} wanted lower-cased requested name key
+ * @param {string} candidate lower-cased registered name key
+ * @returns {number}
+ */
+function nameSimilarity(wanted, candidate) {
+  if (wanted === candidate) return 1;
+  const shortest = Math.min(wanted.length, candidate.length);
+  if (shortest >= 3 && (wanted.includes(candidate) || candidate.includes(wanted))) {
+    return 0.6 + (0.35 * shortest) / Math.max(wanted.length, candidate.length);
+  }
+  if (shortest >= 4) {
+    const distance = editDistance(wanted, candidate);
+    if (distance <= 2) return 0.8 - 0.25 * distance;
+  }
+  const family = familyOf(wanted);
+  if (family >= 0 && family === familyOf(candidate)) return 0.2;
+  return 0;
+}
+
+/**
+ * Up to {@link MAX_TOOL_SUGGESTIONS} registered names close to `name`,
+ * best first. The requested name itself (byte-identical) is never suggested —
+ * that case only arises when it is registered but filtered out.
+ *
+ * @param {string} name the unavailable tool name
+ * @param {Iterable<string>} names registered (or allowed) tool names
+ * @returns {string[]}
+ */
+export function suggestToolNames(name, names) {
+  if (typeof name !== "string" || !name.trim() || !names || typeof names[Symbol.iterator] !== "function") return [];
+  const wanted = nameKey(name);
+  if (!wanted) return [];
+  const scored = [];
+  const seen = new Set();
+  for (const raw of names) {
+    if (typeof raw !== "string") continue;
+    if (raw === name) continue;
+    const key = nameKey(raw);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const score = nameSimilarity(wanted, key);
+    if (score > 0) scored.push({ name: raw, score });
+  }
+  scored.sort((a, b) => b.score - a.score || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return scored.slice(0, MAX_TOOL_SUGGESTIONS).map((item) => item.name);
+}
+
+/**
+ * Wrap the original error text with a "Did you mean" hint when something in
+ * `names` looks close enough; otherwise the original text is returned
+ * unchanged (H-9 acceptance: an unrelated name keeps the plain message).
+ *
+ * The original prefix is kept so downstream matchers (`/未知工具：x/`) still
+ * recognise the message.
+ *
+ * @param {string} original e.g. `未知工具：shell`
+ * @param {string} name the unavailable tool name
+ * @param {Iterable<string>} names registered (or allowed) tool names
+ * @returns {string}
+ */
+export function unavailableToolMessage(original, name, names) {
+  const candidates = suggestToolNames(name, names);
+  if (candidates.length === 0) return original;
+  return `${original} Tool "${name}" is not available in this session. Did you mean: ${candidates.join(", ")}?`;
+}
+
 export class ToolExecutor {
   /**
    * @param {object} options
@@ -160,20 +294,24 @@ export class ToolExecutor {
    * Run one tool call through the full pipeline. Never throws for expected
    * failures — they come back as `{ isError: true }` results.
    *
-   * @param {{ name: string, args?: Record<string, any>, callId?: string, signal?: AbortSignal, context?: Record<string, any> }} call
+   * @param {{ name: string, args?: Record<string, any>, callId?: string, signal?: AbortSignal, context?: Record<string, any>, suggestNames?: Iterable<string> }} call
+   *   `suggestNames` (internal, used by `executeBatch`) restricts "Did you mean"
+   *   candidates to names that pass the batch's allow/deny filter.
    * @returns {Promise<KernelToolResult>}
    */
-  async execute({ name, args = {}, callId, signal, context = {} } = {}) {
+  async execute({ name, args = {}, callId, signal, context = {}, suggestNames } = {}) {
     const toolCallId = idOf(callId);
     const toolName = typeof name === "string" ? name : name === undefined || name === null ? "" : String(name);
 
     /* 1. unknown tool ------------------------------------------------ */
     const tool = this.registry.get(name);
     if (!tool) {
+      // H-9: point the model at the closest registered names (plain text when nothing is close).
+      const names = suggestNames ?? (typeof this.registry.names === "function" ? this.registry.names() : []);
       return {
         toolCallId,
         toolName,
-        content: [textBlock(`未知工具：${toolName}`)],
+        content: [textBlock(unavailableToolMessage(`未知工具：${toolName}`, toolName, names))],
         recovery: recovery("unavailable"),
         isError: true,
         durationMs: 0,
@@ -303,7 +441,8 @@ export class ToolExecutor {
    * Execute a batch of tool calls. Results come back in input order.
    *
    * - `allow` / `deny` filter the batch (same semantics as `registry.list`:
-   *   allow keeps only listed names, deny always wins) -> `工具不可用：<name>`.
+   *   allow keeps only listed names, deny always wins) -> `工具不可用：<name>`
+   *   (+ a `Did you mean` hint when an allowed name is close, H-9).
    * - Consecutive `concurrency: "safe"` calls run in parallel (Promise.all);
    *   `exclusive` (and the default) run one at a time.
    * - One failing or denied call never affects the others.
@@ -319,6 +458,11 @@ export class ToolExecutor {
     const allowSet = toNameSet(allow);
     const denySet = toNameSet(deny);
     const contextIn = context && typeof context === "object" ? context : {};
+
+    // H-9: for calls filtered out by allow/deny, suggest only names that pass the same filter.
+    const callableNames = typeof this.registry.names === "function"
+      ? this.registry.names().filter((n) => !(denySet && denySet.has(n)) && !(allowSet && !allowSet.has(n)))
+      : [];
 
     /** @type {Array<{ kind: 'unavailable'|'run', name: string, call: any, safe: boolean }>} */
     const plan = calls.map((call) => {
@@ -339,7 +483,7 @@ export class ToolExecutor {
         results[index] = {
           toolCallId: idOf(item.call?.id),
           toolName: item.name,
-          content: [textBlock(`工具不可用：${item.name}`)],
+          content: [textBlock(unavailableToolMessage(`工具不可用：${item.name}`, item.name, callableNames))],
           recovery: recovery("unavailable"),
           isError: true,
           blocked: true,
@@ -355,14 +499,14 @@ export class ToolExecutor {
           run.push(next);
           next += 1;
         }
-        const chunk = await Promise.all(run.map((i) => this.#runCall(plan[i].call, plan[i].name, signal, contextIn)));
+        const chunk = await Promise.all(run.map((i) => this.#runCall(plan[i].call, plan[i].name, signal, contextIn, callableNames)));
         run.forEach((i, offset) => {
           results[i] = chunk[offset];
         });
         index = next;
         continue;
       }
-      results[index] = await this.#runCall(item.call, item.name, signal, contextIn);
+      results[index] = await this.#runCall(item.call, item.name, signal, contextIn, callableNames);
       index += 1;
     }
     return results;
@@ -373,8 +517,9 @@ export class ToolExecutor {
   /**
    * Run one call of a batch, honouring an aborted signal and isolating throws.
    * @private
+   * @param {Iterable<string>|undefined} suggestNames names eligible as "Did you mean" candidates
    */
-  async #runCall(call, name, signal, context) {
+  async #runCall(call, name, signal, context, suggestNames) {
     const toolCallId = idOf(call?.id);
     if (signal?.aborted) {
       return {
@@ -387,7 +532,7 @@ export class ToolExecutor {
       };
     }
     try {
-      return await this.execute({ name, args: call?.args, callId: call?.id, signal, context });
+      return await this.execute({ name, args: call?.args, callId: call?.id, signal, context, suggestNames });
     } catch (err) {
       const message = err && err.message !== undefined ? err.message : String(err);
       return {

@@ -21,7 +21,7 @@ export const COMMON_GUIDE = `# 工具与交付
 - 当前工作区（cwd）就是绑定的项目目录；相对路径相对它解析。
 - 读文件优先用 read/grep/find/ls；修改用 edit/write；需要真实执行构建、测试或脚本时用已授权的终端工具（Windows 优先 powershell；需要 Bash 语法时用 bash）。
 - 任务附件与交付物在任务文件空间里，用 task_file_list 查看、task_file_read 按 file_id 读取、task_file_save 保存（返回 file_id）。引用文件时用 file_id 或明确路径。
-- 技能用 skill_list / skill_invoke 查看和加载。
+- 技能索引见下方「可用技能」；需要某个技能的完整步骤时用 skill_invoke 按名字加载（skill_list 可再看一遍清单）。
 - 需要跨回合记住事实时用 memory 工具（session：本任务；global：所有任务）。
 - 不要编造工具结果。工具失败或未获批准时如实说明原因与下一步建议。`;
 
@@ -103,6 +103,49 @@ export const HARNESS_PRESETS = Object.freeze({
 });
 
 export const DEFAULT_PRESET_KEY = "collaborate";
+
+/** Heading of the skills index block (`<available_skills>`), H-11 (a). */
+export const SKILLS_INDEX_TITLE = "# 可用技能";
+/** One-line description cap per skill (Alma `<available_skills>`: ≤90 chars). */
+export const SKILLS_INDEX_DESC_CHARS = 90;
+
+/** Collapse whitespace/newlines to single spaces (a skill description is one line in the index). */
+function oneLine(text) {
+  return String(text ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** First line of a description, capped at {@link SKILLS_INDEX_DESC_CHARS} with an ellipsis. */
+function describeSkill(skill) {
+  const firstLine = oneLine(String(skill?.description ?? "").split(/\r?\n/)[0]);
+  if (firstLine.length <= SKILLS_INDEX_DESC_CHARS) return firstLine;
+  return `${firstLine.slice(0, SKILLS_INDEX_DESC_CHARS - 1)}…`;
+}
+
+/**
+ * Render the skills index for the system prompt (H-11 a): one line per skill,
+ * `- name: description` (description = first line, ≤90 chars), **sorted by
+ * name** so the block is a stable prefix no matter which directory order the
+ * scanner produced. Pure: the list is passed in (the harness scans the skill
+ * directories), never read from disk here. Returns "" for an empty list so
+ * callers can drop the section entirely.
+ * @param {Array<{ name: string, description?: string }>} skills
+ * @returns {string}
+ */
+export function skillsIndexBlock(skills) {
+  const byName = new Map();
+  for (const skill of Array.isArray(skills) ? skills : []) {
+    const name = String(skill?.name ?? "").trim();
+    // Duplicate names (two dirs with the same skill) collapse to one line:
+    // the scanner already prefers the first hit, so keep that one here too.
+    if (!name || byName.has(name)) continue;
+    byName.set(name, describeSkill(skill));
+  }
+  const list = [...byName].map(([name, description]) => ({ name, description }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  if (!list.length) return "";
+  const lines = list.map((skill) => `- ${skill.name}: ${skill.description}`.trimEnd());
+  return [SKILLS_INDEX_TITLE, ...lines].join("\n");
+}
 
 /** Validate a preset key; unknown falls back to undefined. */
 export function getPreset(key) {

@@ -23,6 +23,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { runModelStep } from "./model_step.js";
 import { createFailureTracker, prepareToolBatch } from "./tool_batch.js";
 import { recoveryText } from "../tools/recovery.js";
+import { createTruncationTracker, detectTruncatedToolCall, TRUNCATED_TOOL_CALL_PROMPT, TRUNCATED_TOOL_CALL_STOP_PROMPT } from "./truncated_tool_call.js";
+import { createEventLoopLagMonitor } from "./retry_policy.js";
 
 /** Synthetic user message appended after a length-truncated reply. */
 const AUTO_CONTINUE_PROMPT = "请从上次中断处继续。";
@@ -33,6 +35,18 @@ const ANNOUNCE_NUDGE_PROMPT =
 
 /** Max characters kept in TurnToolCallRecord.args_preview. */
 const ARGS_PREVIEW_CHARS = 800;
+
+/**
+ * H-15: default inactivity timeout — a model stream that emits no event for
+ * this long is aborted (ms). Overridable per runner (`inactivityTimeoutMs`)
+ * or through `FUSION_KERNEL_INACTIVITY_TIMEOUT_MS`. Lives here rather than
+ * in `contracts.KERNEL_DEFAULTS` because the constant belongs to the turn
+ * loop's stream handling, which is the only consumer.
+ */
+export const DEFAULT_INACTIVITY_TIMEOUT_MS = (() => {
+  const raw = Number(process.env.FUSION_KERNEL_INACTIVITY_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 120_000;
+})();
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -171,6 +185,7 @@ export class TurnRunner {
    * @param {number} [options.maxAnnouncedContinues]
    * @param {number} [options.maxRetries]
    * @param {number} [options.retryDelayMs]
+   * @param {number} [options.inactivityTimeoutMs] H-15: abort a model step whose stream stays silent this long (0 disables).
    * @param {() => number} [options.now]
    * @param {(ms: number) => Promise<void>} [options.sleep]
    * @param {{ onBeforeModel?: Function, onStepEnd?: Function }} [options.hooks]
@@ -189,6 +204,7 @@ export class TurnRunner {
       maxAnnouncedContinues = KERNEL_DEFAULTS.maxAnnouncedContinues,
       maxRetries = KERNEL_DEFAULTS.maxRetries,
       retryDelayMs = KERNEL_DEFAULTS.retryDelayMs,
+      inactivityTimeoutMs = DEFAULT_INACTIVITY_TIMEOUT_MS,
       now = () => Date.now(),
       sleep = (ms, signal) => delay(ms, undefined, { signal }).catch((err) => {
         if (!signal.aborted) throw err;
@@ -220,6 +236,7 @@ export class TurnRunner {
       : KERNEL_DEFAULTS.maxAnnouncedContinues;
     this.maxRetries = Number.isFinite(maxRetries) ? maxRetries : KERNEL_DEFAULTS.maxRetries;
     this.retryDelayMs = Number.isFinite(retryDelayMs) ? retryDelayMs : KERNEL_DEFAULTS.retryDelayMs;
+    this.inactivityTimeoutMs = Number.isFinite(inactivityTimeoutMs) ? Math.max(0, inactivityTimeoutMs) : DEFAULT_INACTIVITY_TIMEOUT_MS;
     this.now = typeof now === "function" ? now : () => Date.now();
     this.sleep = typeof sleep === "function" ? sleep : async () => {};
     this.hooks = isPlainObject(hooks) ? hooks : {};
@@ -319,6 +336,9 @@ export class TurnRunner {
 
     const turn = { steering: [], abort: (reason) => abortWith(reason) };
     this._active = turn;
+    // H-15 (c): local event-loop lag for the whole turn; sampled when a model
+    // step fails so a local stall is not blamed on the provider.
+    const lagMonitor = createEventLoopLagMonitor();
 
     const onExternalAbort = () => abortWith(signal?.reason);
     if (signal) {
@@ -345,6 +365,10 @@ export class TurnRunner {
     let autoContinueCount = 0;
     let announcedContinues = 0;
     let toolRepairs = 0;
+    // H-14: consecutive-truncation bookkeeping (reset by steering and by any
+    // non-truncated step). Distinct from `toolRepairs`, which is the generic
+    // per-turn budget for malformed batches.
+    const truncationTracker = createTruncationTracker();
     let repeatedFailure = false;
     let trackFailures = createFailureTracker();
     /** @type {"completed"|"max_steps"|"error"|"aborted"|null} */
@@ -356,6 +380,8 @@ export class TurnRunner {
         if (!text.trim()) continue;
         repeatedFailure = false;
         trackFailures = createFailureTracker();
+        // A user steer breaks the run of truncated calls too.
+        truncationTracker.reset();
         session.appendMessage({ role: "user", content: text, synthetic: true, timestamp: now() });
         emit({ type: "steered", text });
       }
@@ -503,6 +529,9 @@ export class TurnRunner {
           },
           maxRetries: this.maxRetries, retryDelayMs: this.retryDelayMs,
           sleep: this.sleep, now, emit, textDeltas,
+          // H-15 (b): a stream that goes silent is aborted like a user abort.
+          inactivityTimeoutMs: this.inactivityTimeoutMs, lagMonitor,
+          onInactivity: () => abortWith("model stream inactive"),
         });
         pendingImages.clear();
         if (isAborted() || step.aborted) {
@@ -528,12 +557,43 @@ export class TurnRunner {
           exit = "error";
           break;
         }
+        // H-14: is this a tool call cut off mid-arguments (output budget ran
+        // out: finish_reason=length, or argument JSON left open)? The existing
+        // repair path below already re-sends a malformed batch once; the
+        // tracker adds the *distinction* the generic path lacks — a confident
+        // truncation gets the targeted prompt, and the SAME cut-off call
+        // twice in a row stops the turn instead of burning more steps.
+        //
+        // Only the confident signals count towards "consecutive": an
+        // adapter `argumentsError` can be a structurally broken payload the
+        // generic repair handles fine, so it stays on the generic path and
+        // does not trip the stop rule (keeps "two different malformed batches
+        // → repaired → success" working).
+        const detection = detectTruncatedToolCall({ message: assistantMessage });
+        const truncated = detection.truncated && detection.reason !== "arguments_error";
+        // Non-truncated / non-confident steps reset the consecutive run.
+        const trunc = truncated
+          ? truncationTracker.record({ message: assistantMessage })
+          : (truncationTracker.reset(), { retry: false, consecutive: 0 });
 
         usageRaw = stepUsageRaw;
         usage = sumUsage(usage, stepUsage);
         steps += 1;
         if (prepared.error || (reporting && prepared.calls.length)) {
           emit({ type: "usage_sample", usage, stepUsage, model });
+          if (truncated && !trunc.retry) {
+            // H-14: the SAME oversized call was cut off twice in a row —
+            // re-sending it again cannot succeed. Stop, and tell the model to
+            // stop re-sending it.
+            error = prepared.error;
+            exit = "error";
+            session.appendMessage({
+              role: "user", synthetic: true, timestamp: now(),
+              content: `${prepared.error}。${TRUNCATED_TOOL_CALL_STOP_PROMPT}`,
+            });
+            emit({ type: "truncated_tool_call_stop", consecutive: trunc.consecutive, error: prepared.error });
+            break;
+          }
           if (reporting || steps >= this.maxSteps || toolRepairs >= KERNEL_DEFAULTS.maxToolRepairs) {
             error = repeatedFailure ? "相同工具调用连续失败" : reporting ? "max_steps" : prepared.error;
             exit = "error";
@@ -543,7 +603,9 @@ export class TurnRunner {
           emit({ type: "retry", attempt: toolRepairs, maxAttempts: KERNEL_DEFAULTS.maxToolRepairs, error: prepared.error });
           session.appendMessage({
             role: "user", synthetic: true, timestamp: now(),
-            content: prepared.error + "。本批工具均未执行，请缩小批次并重新发出完整调用。",
+            content: truncated
+              ? `${prepared.error}。本批工具均未执行。${TRUNCATED_TOOL_CALL_PROMPT}`
+              : prepared.error + "。本批工具均未执行，请缩小批次并重新发出完整调用。",
           });
           continue;
         }
@@ -762,6 +824,7 @@ export class TurnRunner {
       };
     } finally {
       if (signal) signal.removeEventListener("abort", onExternalAbort);
+      lagMonitor.dispose();
       if (this._active === turn) this._active = null;
     }
   }

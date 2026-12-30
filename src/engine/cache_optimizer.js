@@ -1166,6 +1166,11 @@ export function buildStableRoomAppendix({ roomId = null, readOnly = false } = {}
  * Create the pi inline extension that enforces dsh + Hermes + OpenCode cache discipline
  * on every outgoing provider request and tracks compaction boundaries.
  *
+ * pi-era leftover: the pi `before_provider_request` hook is gone and this factory has
+ * no production caller (only tests/cache_prefix_regression.test.mjs exercises it).
+ * The kernel path now applies `applyAnthropicCacheBreakpoints` directly in the
+ * anthropic adapter. Kept for the maintainers to decide; do not add new callers.
+ *
  * @param {{
  *   sessionKey?: string,
  *   modelId?: string,

@@ -206,6 +206,57 @@ function measuredPromptTokens(lastUsage) {
 }
 
 /**
+ * Re-arm threshold of a compaction suspension (anti-thrash debounce).
+ *
+ * After a compaction that still left the request above the threshold, the
+ * next compaction waits until the request has grown "enough" over the
+ * post-compaction baseline. Growth needed = the larger of
+ * `min(50k, 10% of the window)` and `25% of the baseline`; the resulting
+ * threshold is capped at 95% of the window so a suspension can never block
+ * the compaction that would otherwise be needed to stay inside the window.
+ *
+ * @param {{ baselineTokens: number, contextWindow: number }} suspension
+ * @returns {number} effectiveTokens at or above which the suspension lifts
+ */
+export function reArmThresholdTokens({ baselineTokens, contextWindow } = {}) {
+  const baseline = Number(baselineTokens);
+  const window = Number(contextWindow);
+  const safeBaseline = Number.isFinite(baseline) && baseline > 0 ? baseline : 0;
+  const safeWindow = Number.isFinite(window) && window > 0 ? window : 0;
+  const growth = Math.max(
+    Math.min(50_000, Math.floor(safeWindow * 0.1)),
+    Math.floor(safeBaseline * 0.25),
+  );
+  return Math.min(Math.floor(safeWindow * 0.95), safeBaseline + growth);
+}
+
+/**
+ * Decide whether a stored suspension still suppresses compaction for this
+ * measurement. The suspension lifts (re-arms) when:
+ *  - the context window changed (another model / tokenizer family),
+ *  - the request grew to {@link reArmThresholdTokens} over its baseline,
+ *  - or pressure structurally dropped to below `threshold - 10%`.
+ * @param {{ effectiveTokens: number, inputRatio: number, contextWindow: number }} measured
+ * @param {{ baselineTokens: number, contextWindow: number, threshold?: number }|null|undefined} suspension
+ * @param {number} threshold
+ * @returns {{ suspended: boolean, reArmed: boolean }}
+ */
+function suspensionState(measured, suspension, threshold) {
+  if (!suspension || typeof suspension !== "object") return { suspended: false, reArmed: false };
+  const baseline = Number(suspension.baselineTokens);
+  if (!Number.isFinite(baseline) || baseline <= 0) return { suspended: false, reArmed: false };
+  if (Number(suspension.contextWindow) !== measured.contextWindow) return { suspended: false, reArmed: true };
+  const dropped = Number.isFinite(threshold)
+    && measured.inputRatio < threshold - 0.1;
+  if (dropped || measured.effectiveTokens >= reArmThresholdTokens({
+    baselineTokens: baseline, contextWindow: measured.contextWindow,
+  })) {
+    return { suspended: false, reArmed: true };
+  }
+  return { suspended: true, reArmed: false };
+}
+
+/**
  * Token budget of one model + window (contract §P2-A.1).
  */
 export class TokenBudget {
@@ -245,13 +296,20 @@ export class TokenBudget {
    * token count are combined with `max()`, so an under-estimating heuristic can
    * never hide real usage.
    *
-   * @param {{ system?: string, messages?: any[], tools?: any[], lastUsage?: Partial<KernelUsage>|null, messagesTokens?: number }} [request]
+   * `suspension` (optional) is the session's stored compaction suspension
+   * `{ baselineTokens, contextWindow }` (see {@link reArmThresholdTokens}).
+   * While it is active it suppresses `shouldCompact` — `thresholdReached` still
+   * reports the raw `overBudget || inputRatio >= threshold` decision, and
+   * `suspended` / `reArmed` say whether the suspension held or lifted. Without
+   * a suspension the decision is exactly what it was before.
+   *
+   * @param {{ system?: string, messages?: any[], tools?: any[], lastUsage?: Partial<KernelUsage>|null, messagesTokens?: number, suspension?: { baselineTokens: number, contextWindow: number }|null }} [request]
    *   `messagesTokens` (optional) is a caller-guaranteed exact
    *   `Σ estimateMessageTokens(messages)` for the very same `messages` value;
    *   when present the per-message scan is skipped.
    * @returns {BudgetMeasurement}
    */
-  measure({ system = "", messages = [], tools = [], lastUsage = null, messagesTokens } = {}) {
+  measure({ system = "", messages = [], tools = [], lastUsage = null, messagesTokens, suspension = null } = {}) {
     const estimatedTokens = estimateRequestTokens({ system, messages, tools, messagesTokens });
     const measuredTokens = measuredPromptTokens(lastUsage);
     // On the same branch/model, account for additions since the measured
@@ -264,7 +322,11 @@ export class TokenBudget {
     const available = this.availableInputTokens;
     const overBudget = contextWindow > 0 && (available === 0 || effectiveTokens > available);
     const inputRatio = available > 0 ? effectiveTokens / available : Number(overBudget);
-    const shouldCompact = overBudget || (contextWindow > 0 && inputRatio >= this.threshold);
+    const thresholdReached = overBudget || (contextWindow > 0 && inputRatio >= this.threshold);
+    const { suspended, reArmed } = suspensionState(
+      { effectiveTokens, inputRatio, contextWindow }, suspension, this.threshold,
+    );
+    const shouldCompact = thresholdReached && !suspended;
     return {
       estimatedTokens,
       measuredTokens,
@@ -274,6 +336,9 @@ export class TokenBudget {
       ratio,
       inputRatio,
       overBudget,
+      thresholdReached,
+      suspended,
+      reArmed,
       shouldCompact,
     };
   }

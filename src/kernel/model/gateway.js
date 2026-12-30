@@ -11,6 +11,10 @@
  * wrong at runtime (adapter throws, abort, a stream that ends without a
  * terminal event) is reported as an `error` event instead.
  *
+ * H-17 `purpose`: every request may carry `purpose` ("main" | "summary" |
+ * "title" | …). The gateway normalises it, forwards it to the adapter, stamps
+ * it on every usage record it emits and reports it through `onUsage`.
+ *
  * @typedef {import("../contracts.js").ModelRequest} ModelRequest
  * @typedef {import("../contracts.js").ModelStreamEvent} ModelStreamEvent
  */
@@ -18,6 +22,45 @@
 /** Terminal error event for an aborted request. */
 function abortedEvent() {
   return { type: "error", message: "aborted", retryable: false, code: "aborted" };
+}
+
+/** Purpose of a request when the caller does not say (the main conversation loop). @type {string} */
+export const DEFAULT_PURPOSE = "main";
+
+/**
+ * Normalise the `purpose` tag of a request (H-17): free-form, trimmed, lower-
+ * case snake_case ("main", "summary", "title", "compaction", "skill_select" …).
+ * Non-strings and blanks fall back to DEFAULT_PURPOSE.
+ * @param {any} purpose
+ * @returns {string}
+ */
+export function normalizePurpose(purpose) {
+  if (typeof purpose !== "string") return DEFAULT_PURPOSE;
+  const text = purpose.trim().toLowerCase().replace(/[\s.-]+/g, "_");
+  return text ? text.slice(0, 40) : DEFAULT_PURPOSE;
+}
+
+/**
+ * Stamp `purpose` onto a usage record (H-17).
+ *
+ * The gateway's contract (tests/kernel_model.test.mjs) is that `usage`
+ * events and `finish.message` reach the caller as the *same objects* the
+ * adapter produced, so the tag is written in place instead of cloning.
+ * Provider usage objects are per-request parses, never shared; a frozen or
+ * otherwise immutable record is returned untouched. `sumUsage()` ignores
+ * unknown keys, so the tag never leaks into turn totals.
+ * @param {any} usage
+ * @param {string} purpose
+ * @returns {any} the same object (or the input when it is not an object)
+ */
+function tagUsage(usage, purpose) {
+  if (!usage || typeof usage !== "object") return usage;
+  try {
+    if (usage.purpose !== purpose) usage.purpose = purpose;
+  } catch {
+    /* frozen / getter-only record: leave it alone */
+  }
+  return usage;
 }
 
 /**
@@ -73,15 +116,26 @@ export class ModelGateway {
    * @param {Object} [options]
    * @param {{ stream: (request: ModelRequest) => AsyncIterable<ModelStreamEvent>|Iterable<ModelStreamEvent> }} [options.adapter]
    * @param {string} [options.defaultModelId] Used when a request carries no `modelId`.
+   * @param {((record: { purpose: string, model: string|null, usage: any, request: ModelRequest }) => void)} [options.onUsage]
+   *   Usage-record sink (H-17): called once per finished request with the
+   *   request's `purpose`, the resolved model id and the provider usage.
+   *   Exceptions in the sink are swallowed.
    */
-  constructor({ adapter, defaultModelId = "" } = {}) {
+  constructor({ adapter, defaultModelId = "", onUsage = null } = {}) {
     this.adapter = adapter;
     this.defaultModelId = defaultModelId || "";
+    this.onUsage = typeof onUsage === "function" ? onUsage : null;
   }
 
   /**
    * Stream model events for one request. Always ends with a single `finish` or
    * a single `error` event; never throws for runtime failures.
+   *
+   * H-17: `request.purpose` (default "main") tags the call. It is forwarded to
+   * the adapter as `request.purpose`, written onto the usage record of every
+   * `usage` event and of `finish.message.usage` (the same objects the adapter
+   * produced, tagged in place), and handed to the `onUsage` sink with the last
+   * usage seen.
    * @param {ModelRequest} request
    * @returns {AsyncGenerator<ModelStreamEvent, void, void>}
    */
@@ -96,14 +150,27 @@ export class ModelGateway {
       return;
     }
 
-    // The adapter always sees a resolved model id; the caller's request is left untouched.
-    const forwarded = { ...request, modelId: request.modelId || this.defaultModelId };
+    const purpose = normalizePurpose(request.purpose);
+
+    // The adapter always sees a resolved model id and purpose; the caller's request is left untouched.
+    const forwarded = { ...request, modelId: request.modelId || this.defaultModelId, purpose };
+    const resolvedModel = forwarded.modelId || null;
 
     /** @type {Iterator<any>|AsyncIterator<any>|null} */
     let iterator = null;
     let terminated = false;
     /** @type {any} */
     let failure = null;
+    /** Last usage seen on the wire (usage events or the finish message). */
+    let lastUsage = null;
+    const recordUsage = () => {
+      if (!this.onUsage) return;
+      try {
+        this.onUsage({ purpose, model: resolvedModel, usage: lastUsage, request });
+      } catch {
+        /* usage sinks are best-effort */
+      }
+    };
 
     try {
       iterator = toAsyncIterator(this.adapter.stream(forwarded));
@@ -117,8 +184,26 @@ export class ModelGateway {
         if (signal?.aborted) break;
         const event = step?.value;
         if (!event || typeof event !== "object" || typeof event.type !== "string") continue;
+        if (event.type === "usage") {
+          if (event.usage && typeof event.usage === "object") {
+            lastUsage = tagUsage(event.usage, purpose);
+          }
+          yield event;
+          continue;
+        }
         if (event.type === "finish" || event.type === "error") {
           terminated = true;
+          if (event.type === "finish") {
+            const message = event.message;
+            // The message keeps its identity (it is the authoritative object); only
+            // its usage record gains the purpose tag.
+            if (message && typeof message === "object" && typeof message.usage === "object") {
+              lastUsage = tagUsage(message.usage, purpose);
+            } else if (message && typeof message === "object" && lastUsage && typeof lastUsage === "object") {
+              message.usage = tagUsage(lastUsage, purpose);
+            }
+            recordUsage();
+          }
           yield event;
           // Anything the adapter emits afterwards is deliberately ignored.
           break;
@@ -147,5 +232,20 @@ export class ModelGateway {
       return;
     }
     yield { type: "error", message: "model stream ended without finish", retryable: true };
+  }
+
+  /**
+   * `stream()` with the purpose passed positionally — for callers whose
+   * request object is built elsewhere (e.g. a compactor summarizer that
+   * reuses a cached request shape): `gateway.streamFor("summary", request)`.
+   * An explicit `request.purpose` wins over the positional one.
+   * @param {string} purpose
+   * @param {ModelRequest} request
+   * @returns {AsyncGenerator<ModelStreamEvent, void, void>}
+   */
+  streamFor(purpose, request) {
+    if (!request || typeof request !== "object") throw new TypeError("ModelRequest 必须是对象");
+    const explicit = typeof request.purpose === "string" && request.purpose.trim();
+    return this.stream(explicit ? request : { ...request, purpose });
   }
 }
