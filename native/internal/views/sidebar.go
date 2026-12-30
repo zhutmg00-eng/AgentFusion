@@ -24,9 +24,10 @@ func newNavState() *navState {
 	return ns
 }
 
-// navPane 是 NavigationView 左栏（PR4）：顶部「新任务」（Ctrl+N）与带计数的「审阅队列」入口，
-// 四个可折叠分组（需要我处理 / 运行中 / 待验收 / 已完成），选中项的强调色竖条在行间滑动。
-// 窗口窄于 NavCompactThreshold 时收成 56 DIP 图标栏：分组变成「形状 + 计数」按钮，点开弹出该组任务。
+// navPane 是左栏（PR4，ui-restraint 克制版）：顶部「新任务」（Ctrl+N）与「审阅队列」两条平实入口，
+// 四个可折叠分组（需要我处理 / 运行中 / 待验收 / 已完成）。分组标题是 12 号灰字 + 灰色计数；
+// 任务行单行：8 DIP 状态点 + 标题 + 右侧灰色时间或短状态；选中是灰色圆角底，没有竖条与彩色徽标。
+// 窗口窄于 NavCompactThreshold 时收成 56 DIP 图标栏：分组变成「小圆点 + 灰色计数」按钮，点开弹出该组任务。
 //
 // 本函数直接在 workbench 的视图体里调用（只运行一次），所以这里建的状态与 Ctrl+N 快捷键
 // 属于整个工作台；形态切换只重建 ui.Dynamic 里的部分。
@@ -71,15 +72,14 @@ func navPane(m *Model, a Actions, compact *ui.Signal[bool]) {
 		}
 	}
 	nav := navCtx{m: m, a: a, rs: rs, ns: ns, groups: groups, queueLen: queueLen, shown: shown,
-		newTask: newTask, selectTask: selectTask, indKey: m}
+		newTask: newTask, selectTask: selectTask}
 
 	// 两种形态都常驻、按阈值隐藏（Hidden 不占位、不接收输入、保留内容）：跨过阈值不重建整栏，
-	// 分组折叠与滚动位置也保留。两种形态的选中竖条用不同的共享身份，互不抢同一个共享元素。
+	// 分组折叠与滚动位置也保留。
 	pane := nav
 	pane.hidden = compact.Get
 	pane.pane()
 	rail := nav
-	rail.indKey = ns
 	rail.hidden = func() bool { return !compact.Get() }
 	rail.rail()
 }
@@ -95,8 +95,6 @@ type navCtx struct {
 	shown      *ui.Memo[[]SessionSummary]
 	newTask    func()
 	selectTask func(id string)
-	// indKey 是任务行选中竖条的共享身份；弹出层里的行用自己的 key，不和左栏的竖条抢同一个共享元素。
-	indKey any
 	// hidden 为真时整栏隐藏（展开态与图标栏二选一）。
 	hidden func() bool
 }
@@ -114,17 +112,16 @@ func (n navCtx) taskSelected(id string) bool {
 var navItemStyle = s.Of(
 	components.ListRow,
 	s.Position(s.Relative), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start),
-	s.Gap(components.SpaceM), s.MinHeight(components.NavItemHeight), s.Width(s.Fill), s.MinWidth(0),
-	s.Padding(0, components.SpaceS+2, 0, components.SpaceM+2), s.Radius(components.RadiusControl), s.Shrink(0),
+	s.Gap(components.SpaceS+2), s.MinHeight(components.NavRowHeight), s.Width(s.Fill), s.MinWidth(0),
+	s.Padding(0, components.NavRowPadX), s.Radius(components.RadiusRow), s.Shrink(0),
 )
 
-// navItem 是顶部固定入口（新任务、审阅队列、设置）：图标 + 文字 + 右侧附件，选中时 Subtle 底 + 竖条。
+// navItem 是顶部固定入口（新任务、审阅队列、设置）：单色图标 + 文字 + 右侧灰色附件，选中时灰色圆角底。
 func (n navCtx) navItem(label string, icon components.IconName, selected func() bool, onClick func(), trailing func()) ui.Element {
 	return ui.Button("").Label(label).OnClick(onClick).Selected(selected).Style(
 		navItemStyle, s.When(selected, components.ListRowSelected),
 	).Children(func() {
-		components.SelectionIndicator(n.indKey, selected)
-		components.Icon(icon, components.IconMd, components.TextColor)
+		components.Icon(icon, components.IconMd, components.Text2Color)
 		ui.Text(label).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 		if trailing != nil {
 			trailing()
@@ -136,28 +133,28 @@ func (n navCtx) pane() {
 	m := n.m
 	ui.Column().Style(
 		s.Width(components.NavPaneWidth), s.Shrink(0), s.Background(s.Transparent), s.MinHeight(0),
-		s.Padding(components.SpaceXS, components.SpaceS, components.SpaceM, components.SpaceS), s.Gap(2),
+		s.Padding(components.SpaceXS, components.SpaceS+2, components.SpaceM, components.SpaceS+2), s.Gap(2),
 	).Hidden(n.hidden).Children(func() {
 		n.navItem("新任务", components.IconAdd, n.newTaskSelected, n.newTask, func() {
-			components.Caption("Ctrl+N").Style(s.TextColor(components.Text3Color), s.NoWrap(true))
+			ui.Text("Ctrl+N").Style(components.MetaText, s.NoWrap(true))
 		}).KeyShortcuts(ui.Cmd, ui.KeyN)
 		n.navItem("审阅队列", components.IconReview, n.rs.open.Get, func() { openReview(m, n.a, n.rs) }, func() {
 			ui.Show(func() bool { return n.queueLen.Get() > 0 }, func() {
-				components.CountBadge(n.queueLen.Get, components.ToneReview, false).Style(components.MotionAppear)
+				components.MetaCount(n.queueLen.Get).Style(components.MotionAppear)
 			})
 		})
 
-		// 分组标题行：「任务」+ 项目筛选（原来的整行下拉缩到右侧）。
-		ui.Row().Style(components.HRow, s.Padding(components.SpaceS+2, components.SpaceXS, components.SpaceXS, components.SpaceM+2), s.Shrink(0)).Children(func() {
-			components.SectionLabel("任务")
+		// 分组标题行：灰色小字「任务」+ 项目筛选（无边框文字下拉）。
+		ui.Row().Style(components.HRow, s.Padding(components.SpaceL, 0, components.SpaceXS, components.NavRowPadX), s.Shrink(0)).Children(func() {
+			ui.Text("任务").Style(components.MetaText)
 			ui.Spacer()
-			components.Icon(components.IconFolder, components.IconMd, components.Text3Color)
-			projectFilter(m).Style(s.MaxWidth(140))
+			projectFilter(m).Style(s.MaxWidth(140), s.BorderWidth(0), s.Background(s.Transparent),
+				s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.MinHeight(components.NavRowHeight-6))
 		})
 
-		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(components.SpaceS+2)).Children(func() {
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(components.SpaceM)).Children(func() {
 			ui.Show(func() bool { return len(n.shown.Get()) == 0 }, func() {
-				components.Muted("还没有最近任务。").Style(s.Padding(components.SpaceXS, components.SpaceM+2))
+				components.Muted("还没有最近任务。").Style(s.Padding(components.SpaceXS, components.NavRowPadX))
 			})
 			for _, g := range TaskGroups {
 				ui.Show(func() bool { return len(n.groups[g].Get()) > 0 }, func() {
@@ -166,10 +163,9 @@ func (n navCtx) pane() {
 			}
 		})
 
-		components.Rule().Style(s.MarginY(components.SpaceXS))
-		ui.Row().Style(components.HRow, s.Padding(0, components.SpaceXS, 0, components.SpaceM+2), s.Shrink(0)).Children(func() {
-			// 连接状态：形状 + 文字，断线时是红色方块加文字，不只靠颜色。
-			components.DynamicStatus(
+		ui.Row().Style(components.HRow, s.Padding(components.SpaceS, 0, 0, components.NavRowPadX), s.Shrink(0)).Children(func() {
+			// 连接状态：小圆点 + 灰字，断线时是红点加「断开」文字，不只靠颜色。
+			components.DynamicQuietStatus(
 				func() string { return m.Conn.Get().Label() },
 				func() components.Tone { return m.Conn.Get().Tone() },
 			).Style(s.Grow(1), s.MinWidth(0))
@@ -208,25 +204,21 @@ func projectFilter(m *Model) ui.Element {
 
 var groupHeaderStyle = s.Of(
 	components.ListRow,
-	s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(components.SpaceS),
-	s.Padding(components.SpaceXS, components.SpaceS+2, components.SpaceXS, components.SpaceS), s.Width(s.Fill), s.Shrink(0),
+	s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(components.SpaceXS+2),
+	s.MinHeight(components.NavRowHeight-6), s.Padding(0, components.NavRowPadX), s.Width(s.Fill), s.Shrink(0),
 )
 
-// group 是一个可折叠分组：箭头 + 形状 + 标题 + 计数；只有「需要我处理」用琥珀标题与实底计数。
+// group 是一个可折叠分组：灰色小字标题 + 灰色计数 + 箭头（悬停才显眼），没有形状与彩色徽标。
 func (n navCtx) group(g TaskGroup) {
 	open := n.ns.groupOpen[g]
 	items := n.groups[g]
 	count := func() int { return len(items.Get()) }
-	titleColor := components.Text2Color
-	if g == GroupNeedsMe {
-		titleColor = components.ToneText(components.ToneNeedsMe)
-	}
 	ui.Column().Style(s.Gap(1), s.MinWidth(0), s.Shrink(0)).Children(func() {
 		ui.Button("").Label(g.Title()).Expanded(open.Get).OnClick(func() { open.Set(!open.Peek()) }).Style(groupHeaderStyle).Children(func() {
+			ui.Text(g.Title()).Style(components.MetaText, s.NoWrap(true))
+			components.MetaCount(count)
+			ui.Spacer()
 			components.Chevron(open)
-			components.Glyph(g.Tone(), components.GlyphSm)
-			ui.Text(g.Title()).Style(s.FontSize(components.FontSizeCaption), s.FontWeight(s.Semibold), s.TextColor(titleColor), s.Grow(1))
-			components.CountBadge(count, g.Tone(), g == GroupNeedsMe)
 		})
 		ui.Show(open.Get, func() {
 			ui.Column().Style(s.Gap(1), s.MinWidth(0), components.MotionExpand).Children(func() {
@@ -241,11 +233,26 @@ func (n navCtx) group(g TaskGroup) {
 var taskRowStyle = s.Of(
 	components.ListRow,
 	s.Position(s.Relative), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start),
-	s.Gap(components.SpaceS+2), s.MinHeight(components.NavTaskRowHeight), s.Width(s.Fill), s.MinWidth(0),
-	s.Padding(components.SpaceXS+2, components.SpaceS+2, components.SpaceXS+2, components.SpaceM+2), s.Radius(components.RadiusControl),
+	s.Gap(components.SpaceS+2), s.MinHeight(components.NavRowHeight), s.Width(s.Fill), s.MinWidth(0),
+	s.Padding(0, components.NavRowPadX), s.Radius(components.RadiusRow),
 )
 
-// taskRow 是分组里的一条任务：形状 + 标题 + 状态说明，右侧是审批数或更新时间。
+// rowTrailing 是任务行右侧的灰字：有时间标签就显示时间（3d、昨天、10:24）；
+// 否则只在需要用户动手时给一个短状态（待审批 N、需要处理），运行中等常态不写字。
+func rowTrailing(item SessionSummary) string {
+	switch {
+	case item.UpdatedAt != "":
+		return item.UpdatedAt
+	case item.Approvals > 0:
+		return "待审批 " + itoa(item.Approvals)
+	case item.State == StateNeedsAttention:
+		return item.State.Label()
+	}
+	return ""
+}
+
+// taskRow 是分组里的一条任务：8 DIP 状态点 + 标题 + 右侧灰字；完整状态说明在提示里
+// （分组标题本身就是状态文字，行内不再重复第二行）。
 func (n navCtx) taskRow(item SessionSummary, g TaskGroup) {
 	selected := func() bool { return n.taskSelected(item.ID) }
 	note := RowNote(item)
@@ -253,25 +260,21 @@ func (n navCtx) taskRow(item SessionSummary, g TaskGroup) {
 		note += " · " + item.ProjectName
 	}
 	tone := RowTone(item)
-	noteColor := components.Text2Color
-	if tone == components.ToneNeedsMe || tone == components.ToneFailed {
-		noteColor = components.ToneText(tone)
-	}
-	ui.Button("").Label(item.Title).OnClick(func() { n.selectTask(item.ID) }).Selected(selected).Style(
+	trailing := rowTrailing(item)
+	ui.Button("").Label(item.Title).Tooltip(item.Title+"\n"+note).OnClick(func() { n.selectTask(item.ID) }).Selected(selected).Style(
 		taskRowStyle, s.When(selected, components.ListRowSelected),
 	).Children(func() {
-		components.SelectionIndicator(n.indKey, selected)
-		components.Glyph(tone, components.GlyphMd)
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0), s.Align(s.Start)).Children(func() {
-			ui.Text(item.Title).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
-				s.TextColor(components.TextColor), s.SingleLine(true), s.Width(s.Fill))
-			ui.Text(note).Style(s.FontSize(components.FontSizeCaption), s.TextColor(noteColor), s.SingleLine(true), s.Width(s.Fill))
-		})
-		switch {
-		case item.Approvals > 0:
-			components.CountBadge(func() int { return item.Approvals }, components.ToneNeedsMe, true)
-		case g == GroupDone && item.UpdatedAt != "":
-			components.Caption(item.UpdatedAt).Style(s.TextColor(components.Text3Color), s.NoWrap(true))
+		components.StatusDot(tone, components.DotSize)
+		ui.Text(item.Title).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
+			s.SingleLine(true), s.Grow(1), s.MinWidth(0), components.MotionStatus,
+			s.TextColor(func() s.Color {
+				if selected() {
+					return components.TextColor
+				}
+				return components.Text2Color
+			}))
+		if trailing != "" {
+			ui.Text(trailing).Style(components.MetaText, s.NoWrap(true), s.Shrink(0))
 		}
 	})
 }
@@ -290,12 +293,11 @@ func (n navCtx) railItem(label func() string, selected func() bool, onClick func
 	return ui.Button("").Label(label).Tooltip(label).OnClick(onClick).Selected(selected).Style(
 		railItemStyle, s.When(selected, components.ListRowSelected),
 	).Children(func() {
-		components.SelectionIndicator(n.indKey, selected)
 		icon()
 		if badge != nil {
-			// 计数托在卡片色胶囊上，灰底计数压在图标上也清楚。
-			ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Radius(components.RadiusPill),
-				s.Background(components.CardColor), s.Padding(1)).Children(badge)
+			// 灰色计数贴在右上角，托一层窗口底色，压在图标上也清楚。
+			ui.Box().Style(s.Position(s.Absolute), s.Top(1), s.Right(3), s.Radius(components.RadiusPill),
+				s.Background(components.MicaColor), s.PaddingX(2)).Children(badge)
 		}
 	})
 }
@@ -314,14 +316,14 @@ func (n navCtx) rail() {
 			func() { components.Icon(components.IconReview, components.IconMd, components.TextColor) },
 			func() {
 				ui.Show(func() bool { return n.queueLen.Get() > 0 }, func() {
-					components.CountBadge(n.queueLen.Get, components.ToneReview, false).Style(components.MotionAppear)
+					components.MetaCount(n.queueLen.Get).Style(components.MotionAppear)
 				})
 			})
 		ui.Box().Style(s.Height(1), s.MarginX(components.SpaceS+2), s.MarginY(components.SpaceXS), s.Background(components.DividerColor), s.Shrink(0))
 
 		ui.Show(func() bool { return len(n.shown.Get()) == 0 }, func() {
 			ui.Box().Style(s.AlignSelf(s.Center), s.Padding(components.SpaceS)).Label("还没有最近任务").Tooltip("还没有最近任务").Children(func() {
-				components.Glyph(components.TonePending, components.GlyphMd)
+				components.StatusDot(components.TonePending, components.DotSize+2)
 			})
 		})
 		for _, g := range TaskGroups {
@@ -342,12 +344,12 @@ func (n navCtx) rail() {
 		ui.Box().Style(s.AlignSelf(s.Center), s.Padding(components.SpaceXS)).
 			Label(func() string { return m.Conn.Get().Label() }).Tooltip(func() string { return m.Conn.Get().Label() }).
 			Children(func() {
-				components.DynamicGlyph(func() components.Tone { return m.Conn.Get().Tone() }, components.GlyphSm)
+				components.DynamicStatusDot(func() components.Tone { return m.Conn.Get().Tone() }, components.DotSize)
 			})
 	})
 }
 
-// railGroup 是图标栏里的一个分组按钮：形状 + 计数；当前任务在该组时带竖条；点开弹出该组任务。
+// railGroup 是图标栏里的一个分组按钮：小圆点 + 灰色计数；当前任务在该组时是灰色选中底；点开弹出该组任务。
 func (n navCtx) railGroup(g TaskGroup) {
 	items := n.groups[g]
 	open := n.ns.flyout[g]
@@ -366,15 +368,14 @@ func (n navCtx) railGroup(g TaskGroup) {
 	}
 	label := func() string { return g.Title() + "（" + itoa(count()) + " 项）" }
 	anchor := n.railItem(label, selected, func() { open.Set(!open.Peek()) },
-		func() { components.Glyph(g.Tone(), components.GlyphMd) },
-		func() { components.CountBadge(count, g.Tone(), g == GroupNeedsMe) },
+		func() { components.StatusDot(g.Tone(), components.DotSize+2) },
+		func() { components.MetaCount(count) },
 	).Expanded(open.Get)
 	ui.Popover(anchor, open, func(panel ui.Element) {
 		panel.Label(g.Title()).Style(s.MinWidth(components.NavPaneWidth-components.SpaceL), s.MaxWidth(components.NavPaneWidth+components.Space4XL),
 			s.Padding(components.SpaceXS+2), s.Gap(1), s.Radius(components.RadiusOverlay), components.ShadowFlyout)
 		ui.Row().Style(components.HRow, s.Padding(components.SpaceXS, components.SpaceS+2)).Children(func() {
-			components.Glyph(g.Tone(), components.GlyphSm)
-			components.CaptionStrong(g.Title())
+			ui.Text(g.Title()).Style(components.MetaText)
 		})
 		ui.For(items, func(item SessionSummary) string { return item.ID }, func(item SessionSummary) {
 			n.taskRowIn(item, g, func() { open.Set(false) })
@@ -385,7 +386,6 @@ func (n navCtx) railGroup(g TaskGroup) {
 // taskRowIn 是弹出层里的任务行：选中后先关弹出层，再切换任务。
 func (n navCtx) taskRowIn(item SessionSummary, g TaskGroup, close func()) {
 	inner := n
-	inner.indKey = n.ns.flyout[g]
 	inner.selectTask = func(id string) {
 		close()
 		n.selectTask(id)

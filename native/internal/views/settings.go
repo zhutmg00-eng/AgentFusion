@@ -326,7 +326,6 @@ func settingsSidebar(m *Model) {
 				s.MinHeight(components.NavItemHeight), s.Padding(0, components.PadRowX, 0, components.PadOptionX), s.Width(s.Fill),
 				s.When(selected, components.ListRowSelected),
 			).Children(func() {
-				components.SelectionIndicator(m.SettingsSection, selected)
 				tint := components.TextColor
 				if !sec.Active {
 					tint = components.Text3Color
