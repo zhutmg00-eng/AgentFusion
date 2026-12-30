@@ -15,8 +15,6 @@ import (
 )
 
 const (
-	// MaxPromptChars matches POST /api/sessions validation (1–16000 characters).
-	MaxPromptChars = 16000
 	// MaxTitleChars matches server title truncation.
 	MaxTitleChars = 80
 	// MaxAttachments matches POST /api/sessions limit (at most 3 files).
@@ -56,6 +54,7 @@ type Attachment struct {
 // new-task panel.
 type NewTaskSubmit struct {
 	Prompt    string
+	Markdown  string
 	Preset    string
 	ProjectID string // "" means explicit unbind (project_id: null)
 	Title     string
@@ -117,18 +116,9 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 	// 更窄时收进主列底部，按卡片网格排布。
 	wide := ui.NewMemo(func() bool { return inboxBeside(c.Size().Get().Width, compact.Get()) })
 
-	promptLen := ui.NewMemo(func() int {
-		return utf8.RuneCountInString(strings.TrimSpace(m.Draft.Get()))
-	})
-	promptTooLong := ui.NewMemo(func() bool {
-		return promptLen.Get() > MaxPromptChars
-	})
+	draft := m.messageDraft()
 	canCreate := ui.NewMemo(func() bool {
-		n := promptLen.Get()
-		if n < 1 || n > MaxPromptChars {
-			return false
-		}
-		if m.NewTaskSubmitting.Get() {
+		if !draft.Get().valid() || m.NewTaskSubmitting.Get() {
 			return false
 		}
 		if m.Conn.Get().Offline() {
@@ -145,12 +135,10 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 		if ta != nil && ta.Composing() {
 			return
 		}
-		prompt := strings.TrimSpace(m.Draft.Peek())
-		if utf8.RuneCountInString(prompt) < 1 || utf8.RuneCountInString(prompt) > MaxPromptChars {
-			return
-		}
+		d := draft.Peek()
 		req := NewTaskSubmit{
-			Prompt:    prompt,
+			Prompt:    d.text,
+			Markdown:  d.markdown,
 			Preset:    m.NewTaskPreset.Peek(),
 			ProjectID: m.NewTaskProjectID.Peek(),
 			Title:     strings.TrimSpace(m.NewTaskTitle.Peek()),
@@ -162,7 +150,7 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 			return
 		}
 		if a.OnSubmit != nil {
-			a.OnSubmit(prompt)
+			a.OnSubmit(d.text, d.markdown)
 		}
 	}
 
@@ -183,7 +171,7 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 					inlineMessage(func() string { return m.NewTaskError.Get() }, components.ToneFailed)
 				})
 
-				ta = newTaskInputCard(m, a, submit, promptLen, promptTooLong, canCreate)
+				ta = newTaskInputCard(m, a, submit, draft, canCreate)
 
 				// 任务方式
 				ui.Row().Style(components.HRow, s.PaddingTop(components.SpaceL)).Children(func() {
@@ -220,7 +208,7 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 
 // newTaskInputCard 是新任务的大输入卡：可选标题、任务描述、资料胶囊、工具条（添加资料 / 项目 /
 // 思考强度 / 开始任务）。聚焦时与会话输入区同款强调光环。返回描述框，供提交时判断输入法组合。
-func newTaskInputCard(m *Model, a Actions, submit func(), promptLen *ui.Memo[int], promptTooLong, canCreate *ui.Memo[bool]) *ui.TextAreaElement {
+func newTaskInputCard(m *Model, a Actions, submit func(), draft *ui.Memo[messageDraft], canCreate *ui.Memo[bool]) *ui.TextAreaElement {
 	var ta *ui.TextAreaElement
 	ui.Column().Style(
 		components.InputSurface, s.Gap(0), s.MinWidth(0), s.Shrink(0),
@@ -236,7 +224,7 @@ func newTaskInputCard(m *Model, a Actions, submit func(), promptLen *ui.Memo[int
 		ta = ui.TextArea(m.Draft).
 			Lines(4, 10).
 			Placeholder("描述目标、约束和期望交付物…（Ctrl+Enter 开始任务）").
-			OnSubmit(submit)
+			OnPaste(m.pasteMarkdown).OnSubmit(submit)
 		ta.Label("任务描述")
 		ta.Style(
 			s.MinHeight(promptMinHeight), s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
@@ -245,27 +233,14 @@ func newTaskInputCard(m *Model, a Actions, submit func(), promptLen *ui.Memo[int
 			s.Width(s.Fill),
 		)
 
-		// 资料胶囊 + 计数（≤3 份，每份 ≤100 KB，txt/md/csv/json/yaml/yml/log）
-		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.SpaceS), s.Wrap(true),
-			s.Padding(0, components.SpaceL), s.MinWidth(0)).Children(func() {
-			ui.For(m.NewTaskInputs, func(att Attachment) string { return att.Name + ":" + itoa(att.Size) }, func(att Attachment) {
-				attachmentChip(m, att)
+		ui.Show(func() bool { return len(m.NewTaskInputs.Get()) > 0 || draft.Get().markdown != "" }, func() {
+			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.SpaceS), s.Wrap(true),
+				s.Padding(0, components.SpaceL), s.MinWidth(0)).Children(func() {
+				markdownChip(m, draft)
+				ui.For(m.NewTaskInputs, func(att Attachment) string { return att.Name + ":" + itoa(att.Size) }, func(att Attachment) {
+					attachmentChip(m, att)
+				})
 			})
-			ui.Textf("%d / 3 份 · 每份 ≤100 KB · TXT / MD / CSV / JSON / YAML / LOG", ui.NewMemo(func() int { return len(m.NewTaskInputs.Get()) })).
-				Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text3Color), s.MarginLeft(components.SpaceXS))
-			ui.Spacer()
-			ui.Text(func() string {
-				return fmt.Sprintf("%d / %d", promptLen.Get(), MaxPromptChars)
-			}).Style(s.Font(components.FontMono), s.FontSize(components.FontSizeMonoSmall), components.MotionStatus, s.TextColor(func() s.Color {
-				if promptTooLong.Get() {
-					return components.RedColor
-				}
-				return components.Text3Color
-			}))
-		})
-		ui.Show(promptTooLong, func() {
-			ui.Text("任务描述不能超过 16000 字符，请精简后再提交。").
-				Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.RedColor), s.Padding(components.SpaceXS, components.PadCardX, 0, components.PadCardX), components.MotionAppear)
 		})
 
 		// 工具条

@@ -106,7 +106,7 @@ export class HarnessSession {
   }
 
   get busy() {
-    return BUSY_STATES.has(this.state);
+    return this._savingMarkdown === true || BUSY_STATES.has(this.state);
   }
 
   get last_round_id() {
@@ -417,21 +417,40 @@ export class HarnessSession {
 
   /* ------------------------------------------------------------------ say */
 
-  async say({ speaker = "user", content, thinkingLevel } = {}) {
+  async say({ speaker = "user", content, markdown, thinkingLevel } = {}) {
     if (this._disposed) throw statusError("会话已关闭", 410);
     const text = String(content ?? "").trim();
-    if (!text) throw statusError("content is required", 400);
+    if (!text && !markdown) throw statusError("content is required", 400);
     if (this.busy) throw statusError("任务正在执行，请等当前回合结束", 409);
+    let instruction = text;
+    let display = text;
+    if (markdown) {
+      // Reserve this turn across the asynchronous file_saved notification.
+      this._savingMarkdown = true;
+      try {
+        const file = await this.fileSpace.save({
+          name: `inputs/${crypto.randomUUID()}/长文本.md`,
+          content: markdown, description: "输入的长文本", tags: ["input"], actor: "user",
+        });
+        if (this._disposed) throw statusError("会话已关闭", 410);
+        display = [text, `长文本.md · ${file.file_id}`].filter(Boolean).join("\n\n");
+        const purpose = text ? "这是本轮附带的资料。" : "这是本轮的完整用户输入。";
+        instruction = [text, `${purpose}请用 task_file_read 读取长文本.md（file_id: ${file.file_id}），按 next 分页读完再处理。`]
+          .filter(Boolean).join("\n\n");
+      } finally {
+        this._savingMarkdown = false;
+      }
+    }
     const message = this.store.appendHarnessMessage(this.session_id, {
       speaker,
-      content: text,
+      content: display,
       kind: speaker === "user" ? "user" : speaker,
     });
     this.messages.push(message);
     this.last_message_at = message.ts;
     this.updated_at = message.ts;
     void this._publish("message", { message });
-    this._enqueueTurn({ instruction: text, thinkingLevel });
+    this._enqueueTurn({ instruction, thinkingLevel });
     return { status: "accepted", session_id: this.session_id, message };
   }
 

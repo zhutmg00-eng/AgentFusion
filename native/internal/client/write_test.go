@@ -147,7 +147,7 @@ func TestSendMessage202And409(t *testing.T) {
 		}
 		writeJSON(w, 202, `{"status":"accepted","session_id":"s 1","message":{"seq":3,"speaker":"user","content":"继续"}}`)
 	})
-	res, err := c.SendMessage(context.Background(), "s 1", "继续", "low")
+	res, err := c.SendMessage(context.Background(), "s 1", "继续", "", "low")
 	if err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestSendMessage202And409(t *testing.T) {
 		t.Fatalf("请求体不对: %v", sent)
 	}
 
-	_, err = c.SendMessage(context.Background(), "s 1", "忙的时候发", "low")
+	_, err = c.SendMessage(context.Background(), "s 1", "忙的时候发", "", "low")
 	if err == nil {
 		t.Fatal("409 应该是错误")
 	}
@@ -323,7 +323,7 @@ func TestWriteMethodsRejectInvalidResponses(t *testing.T) {
 	if _, err := c.Projects(context.Background()); err == nil {
 		t.Fatal("非法 JSON 应是解码错误")
 	}
-	if _, err := c.SendMessage(context.Background(), "s1", "hi", ""); err == nil {
+	if _, err := c.SendMessage(context.Background(), "s1", "hi", "", ""); err == nil {
 		t.Fatal("非法 JSON 应是解码错误")
 	}
 	if _, err := c.DecideApproval(context.Background(), "a", DecisionDeny, ScopeOnce, "user"); err == nil {

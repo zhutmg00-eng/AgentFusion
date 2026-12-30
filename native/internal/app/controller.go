@@ -93,11 +93,35 @@ type API interface {
 	CreateSession(ctx context.Context, req client.CreateSessionRequest) (*client.Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
 	RenameSession(ctx context.Context, sessionID, title string) (*client.Session, error)
-	SendMessage(ctx context.Context, sessionID, content, thinkingLevel string) (*client.SendMessageResult, error)
+	SendMessage(ctx context.Context, sessionID, content, markdown, thinkingLevel string) (*client.SendMessageResult, error)
 	Abort(ctx context.Context, sessionID, turnID string) (*client.AbortResult, error)
 	Accept(ctx context.Context, sessionID string) (*client.Session, error)
 	DecideApproval(ctx context.Context, id, decision, scope, by string) (*client.ApprovalDecisionResult, error)
 	Events(ctx context.Context, lastEventID string) (*client.EventStream, error)
+
+	// Settings sections: Subagents / Skills / Memory / Extensions / Automation.
+	Agents(ctx context.Context) ([]client.SubagentProfile, error)
+	Skills(ctx context.Context) ([]client.SkillInfo, error)
+	SkillProposals(ctx context.Context) (*client.SkillProposalsResponse, error)
+	ReviewSkillProposal(ctx context.Context, id, decision string) error
+	AdoptSkillProposal(ctx context.Context, id string) error
+	Memory(ctx context.Context) (*client.MemoryResponse, error)
+	SearchMemory(ctx context.Context, query string) ([]client.MemoryEntry, error)
+	AddMemory(ctx context.Context, content string, pinned bool) (*client.MemoryEntry, error)
+	UpdateMemory(ctx context.Context, id string, content string, pinned bool) (*client.MemoryEntry, error)
+	DeleteMemory(ctx context.Context, id string) error
+	MCPStatus(ctx context.Context) (*client.MCPSnapshot, error)
+	PluginStatus(ctx context.Context) (*client.PluginSnapshot, error)
+	ReloadMCP(ctx context.Context) (*client.MCPSnapshot, error)
+	ReloadPlugins(ctx context.Context) (*client.PluginSnapshot, error)
+	AddMCPServer(ctx context.Context, name, command, args string) error
+	RemoveMCPServer(ctx context.Context, name string) error
+	SetMCPServerEnabled(ctx context.Context, name string, enable bool) error
+	InstallPlugin(ctx context.Context, sourceDir string) error
+	RemovePlugin(ctx context.Context, id string) error
+	AutomationStatus(ctx context.Context) (*client.AutomationStatus, error)
+	AutomationKill(ctx context.Context) (*client.AutomationStatus, error)
+	AutomationResume(ctx context.Context) (*client.AutomationStatus, error)
 }
 
 // Options configures a Controller. Everything external is injected here.
@@ -1347,28 +1371,49 @@ func (c *Controller) pushStream(id, text string) {
 
 func (c *Controller) buildActions() views.Actions {
 	return views.Actions{
-		OnSubmit:              c.actionSubmit,
-		OnCreateTask:          c.actionCreateTask,
-		OnPickAttachments:     c.actionPickAttachments,
-		OnStop:                c.actionStop,
-		OnAccept:              c.actionAccept,
-		OnDeleteSession:       c.actionDeleteSession,
-		OnRenameSession:       c.actionRenameSession,
-		OnApproval:            c.actionApproval,
-		OnNewTask:             c.actionNewTask,
-		OnSelectSession:       c.actionSelectSession,
-		OnRefresh:             c.actionRefresh,
-		OnOpenSettings:        c.actionOpenSettings,
-		OnOpenSettingsSection: c.actionOpenSettingsSection,
-		OnSaveConnection:      c.actionSaveConnection,
-		OnSelectModel:         c.actionSelectModel,
-		OnRefreshModels:       c.actionRefreshModels,
-		OnVerifyModel:         c.actionVerifyModel,
-		OnSetApprovalMode:     c.actionSetApprovalMode,
-		OnCheckUpdate:         c.actionCheckUpdate,
-		OnToggleTheme:         c.actionToggleTheme,
-		OnChangeEffort:        c.actionChangeEffort,
-		LoadPreview:           c.loadPreview,
+		OnSubmit:                c.actionSubmit,
+		OnCreateTask:            c.actionCreateTask,
+		OnPickAttachments:       c.actionPickAttachments,
+		OnStop:                  c.actionStop,
+		OnAccept:                c.actionAccept,
+		OnDeleteSession:         c.actionDeleteSession,
+		OnRenameSession:         c.actionRenameSession,
+		OnApproval:              c.actionApproval,
+		OnNewTask:               c.actionNewTask,
+		OnSelectSession:         c.actionSelectSession,
+		OnRefresh:               c.actionRefresh,
+		OnOpenSettings:          c.actionOpenSettings,
+		OnOpenSettingsSection:   c.actionOpenSettingsSection,
+		OnSaveConnection:        c.actionSaveConnection,
+		OnSelectModel:           c.actionSelectModel,
+		OnRefreshModels:         c.actionRefreshModels,
+		OnVerifyModel:           c.actionVerifyModel,
+		OnSetApprovalMode:       c.actionSetApprovalMode,
+		OnCheckUpdate:           c.actionCheckUpdate,
+		OnToggleTheme:           c.actionToggleTheme,
+		OnSelectSettingsSection: c.actionSelectSettingsSection,
+		OnRefreshSubagents:      c.actionRefreshSubagents,
+		OnRefreshSkills:         c.actionRefreshSkills,
+		OnReviewSkillProposal:   c.actionReviewSkillProposal,
+		OnAdoptSkillProposal:    c.actionAdoptSkillProposal,
+		OnRefreshMemory:         c.actionRefreshMemory,
+		OnSearchMemory:          c.actionSearchMemory,
+		OnAddMemory:             c.actionAddMemory,
+		OnUpdateMemory:          c.actionUpdateMemory,
+		OnDeleteMemory:          c.actionDeleteMemory,
+		OnRefreshExtensions:     c.actionRefreshExtensions,
+		OnReloadMCP:             c.actionReloadMCP,
+		OnReloadPlugins:         c.actionReloadPlugins,
+		OnAddMCPServer:          c.actionAddMCPServer,
+		OnRemoveMCPServer:       c.actionRemoveMCPServer,
+		OnToggleMCPServer:       c.actionToggleMCPServer,
+		OnInstallPlugin:         c.actionInstallPlugin,
+		OnRemovePlugin:          c.actionRemovePlugin,
+		OnRefreshAutomation:     c.actionRefreshAutomation,
+		OnAutomationKill:        c.actionAutomationKill,
+		OnAutomationResume:      c.actionAutomationResume,
+		OnChangeEffort:          c.actionChangeEffort,
+		LoadPreview:             c.loadPreview,
 	}
 }
 
@@ -1384,7 +1429,7 @@ func (c *Controller) actionChangeEffort(e views.Effort) {
 // reused if the user retries the exact same payload after a failure.
 func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 	req.Prompt = strings.TrimSpace(req.Prompt)
-	if req.Prompt == "" {
+	if req.Prompt == "" && req.Markdown == "" {
 		return
 	}
 	if !c.submitting.CompareAndSwap(false, true) {
@@ -1413,6 +1458,7 @@ func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 	}
 	payload := client.CreateSessionRequest{
 		Prompt:        req.Prompt,
+		Markdown:      req.Markdown,
 		Preset:        strings.TrimSpace(req.Preset),
 		Title:         strings.TrimSpace(req.Title),
 		ProjectID:     &client.ProjectRef{Value: strings.TrimSpace(req.ProjectID)},
@@ -1486,6 +1532,7 @@ func newTaskFingerprint(req views.NewTaskSubmit) string {
 		_, _ = fmt.Fprintf(h, "%d:%s|", len(s), s)
 	}
 	write(req.Prompt)
+	write(req.Markdown)
 	write(req.Preset)
 	write(req.ProjectID)
 	write(req.Title)
@@ -1553,9 +1600,9 @@ func readBoundedFile(path string, limit int64) ([]byte, error) {
 
 // actionSubmit 提交新任务或追问。运行中不重复提交；只有服务端受理成功后
 // 才清空草稿（MYGO_SCREENS §1）。
-func (c *Controller) actionSubmit(text string) {
+func (c *Controller) actionSubmit(text, markdown string) {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if text == "" && markdown == "" {
 		return
 	}
 	if d := c.model.Current(); d != nil && d.Running() {
@@ -1583,6 +1630,7 @@ func (c *Controller) actionSubmit(text string) {
 		if sel == "" {
 			sess, err := api.CreateSession(ctx, client.CreateSessionRequest{
 				Prompt:        text,
+				Markdown:      markdown,
 				ThinkingLevel: level,
 				RequestID:     newRequestID(),
 			})
@@ -1608,7 +1656,7 @@ func (c *Controller) actionSubmit(text string) {
 			c.publish()
 			return
 		}
-		if _, err := api.SendMessage(ctx, sel, text, level); err != nil {
+		if _, err := api.SendMessage(ctx, sel, text, markdown, level); err != nil {
 			// 409（运行中）或失败：保留草稿，刷新快照，绝不盲重试。
 			msg := friendlyError(err)
 			c.postToMain(func() { c.model.SessionError.Set(msg) })
@@ -1618,7 +1666,7 @@ func (c *Controller) actionSubmit(text string) {
 		}
 		c.postToMain(func() {
 			c.model.SessionError.Set("")
-			c.model.ClearDraft()
+			c.model.ClearSentDraft(sel, text, markdown)
 		})
 		c.markDirty()
 		c.publish()

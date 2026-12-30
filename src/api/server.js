@@ -46,7 +46,7 @@ import { HarnessManager } from "../harness/manager.js";
 import { HarnessSession } from "../harness/session.js";
 import { listPresets, getPreset, DEFAULT_PRESET_KEY } from "../harness/presets.js";
 import { listAgents, agentSummary } from "../harness/agents.js";
-import { resolveSessionFilePath } from "../harness/files.js";
+import { MAX_PAGED_READ_BYTES, resolveSessionFilePath } from "../harness/files.js";
 import { CONTEXT_EVENT_LIMIT, roomContextReport } from "../harness/context_monitor.js";
 import { bearerToken, isValidToken, tokensMatch } from "../desktop/protocol.js";
 
@@ -1674,12 +1674,21 @@ async function sessionFilePreview(app, sessionId, fileId) {
   };
 }
 
+// Long drafts use a separate slot so a full set of reference files still fits.
+// The client supplies the exact source text, never a file path.
+function invalidMarkdownInput(text) {
+  return text !== undefined && (typeof text !== "string" || !text.trim() ||
+    Buffer.byteLength(text, "utf8") > MAX_PAGED_READ_BYTES);
+}
+
 async function createHarnessSession(app, body = {}) {
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+  const markdown = body.markdown_input;
+  if (invalidMarkdownInput(markdown)) return { status: 400, body: { error: "长文本须为非空文本，最多 2 MB" } };
   const presetKey = body.preset === undefined || body.preset === null || body.preset === "" ? DEFAULT_PRESET_KEY : String(body.preset);
   const preset = getPreset(presetKey);
   if (!preset) return { status: 400, body: { error: "请选择有效的任务方式" } };
-  if (!prompt && body.allow_empty !== true) return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
+  if (!prompt && !markdown && body.allow_empty !== true) return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
   if (prompt.length > 16000) return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
   let thinkingLevel;
   try {
@@ -1710,17 +1719,25 @@ async function createHarnessSession(app, body = {}) {
   const sessionId = requestId
     ? `task-${requestId}`
     : (typeof body.session_id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(body.session_id) ? body.session_id : null);
-  if (sessionId) {
-    const existing = getSessionObject(app, sessionId);
-    if (existing) return { status: 200, body: existing.snapshot() };
+  const existing = sessionId && getSessionObject(app, sessionId);
+  // A file write may have failed after the session was created. Retry the
+  // original request only if no turn was ever accepted.
+  if (existing && requestId && markdown && !existing.messages.length) {
+    if (existing.state !== "attention" || existing.busy) {
+      return { status: 409, body: { error: "长文本正在提交，请稍后重试" } };
+    }
+    existing._persistState("idle", null);
+  } else if (existing) {
+    return { status: 200, body: existing.snapshot() };
   }
-  const firstLine = prompt.split(/\r?\n|[。！？!?]|\.(?=\s|$)/, 1)[0].trim();
+  const titleSource = prompt || markdown?.trim().slice(0, 256) || "";
+  const firstLine = titleSource.split(/\r?\n|[。！？!?]|\.(?=\s|$)/, 1)[0].trim();
   const title = (typeof body.title === "string" && body.title.trim())
     ? body.title.trim().slice(0, 80)
-    : Array.from(firstLine || prompt.replace(/\s+/g, " ") || preset.label).slice(0, 44).join("");
+    : Array.from(firstLine || titleSource.replace(/\s+/g, " ") || preset.label).slice(0, 44).join("");
   let session;
   try {
-    session = app.harness.create({
+    session = existing || app.harness.create({
       session_id: sessionId || undefined,
       title,
       preset: preset.key,
@@ -1738,10 +1755,11 @@ async function createHarnessSession(app, body = {}) {
     session._persistState("attention", `保存输入资料失败：${errorMessage(err)}`);
     return { status: 500, body: { error: errorMessage(err) } };
   }
-  if (prompt) {
+  if (prompt || markdown) {
     try {
-      await session.say({ speaker: "user", content: prompt, thinkingLevel });
+      await session.say({ speaker: "user", content: prompt, markdown, thinkingLevel });
     } catch (err) {
+      if (markdown && !session.busy && !session.messages.length) session._persistState("attention", errorMessage(err));
       return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
     }
   }
@@ -1925,7 +1943,8 @@ async function handleApi(app, req, res, url) {
     try { thinkingLevel = readChatEffort(body); }
     catch (err) { return sendJson(res, 400, { error: errorMessage(err) }); }
     try {
-      const result = await session.say({ speaker: "user", content: body.content, thinkingLevel });
+      if (invalidMarkdownInput(body.markdown_input)) return sendJson(res, 400, { error: "长文本须为非空文本，最多 2 MB" });
+      const result = await session.say({ speaker: "user", content: body.content, markdown: body.markdown_input, thinkingLevel });
       return sendJson(res, 202, { ...result, session: session.summary() });
     } catch (err) {
       return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });

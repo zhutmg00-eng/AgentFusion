@@ -18,7 +18,7 @@ func TestSessionComposerSendStopEffortAndIME(t *testing.T) {
 	)
 	m := demoModel(StateRunning)
 	tt := openTester(t, m, Actions{
-		OnSubmit:       func(text string) { submits = append(submits, text) },
+		OnSubmit:       func(text, markdown string) { submits = append(submits, text) },
 		OnStop:         func() { stops++ },
 		OnChangeEffort: func(e Effort) { efforts = append(efforts, e) },
 	}, 1320, 860)

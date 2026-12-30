@@ -81,15 +81,19 @@ func TestNewTaskPanelPresetsAttachmentsAndDisableRules(t *testing.T) {
 		t.Fatal("移除后「添加资料」应恢复可用")
 	}
 
-	// Over-limit prompt (> 16000 chars) -> submit disabled + error hint.
-	m.SetDraft(strings.Repeat("测", MaxPromptChars+1))
+	if tt.HasText("每份") || tt.HasText("16000") {
+		t.Fatal("输入框不应常驻附件说明或字符计数")
+	}
+	long := "  # 任务\r\n" + strings.Repeat("测", 16001) + "\n"
+	m.SetDraft(long)
 	tt.Advance(50 * time.Millisecond)
-	if btn, _ := tt.AccessByRole(ui.RoleButton, "开始任务"); !btn.Disabled {
-		t.Fatal("超过 16000 字符时应禁用提交")
+	if btn, _ := tt.AccessByRole(ui.RoleButton, "开始任务"); btn.Disabled || !tt.HasText("发送为长文本.md") {
+		t.Fatal("长文应能作为 Markdown 提交")
 	}
-	if !tt.HasText("不能超过 16000 字符") {
-		t.Fatal("超限时应显示提示")
+	if err := tt.Click("开始任务"); err != nil || len(created) != 1 || created[0].Prompt != "" || created[0].Markdown != long || len(created[0].Inputs) != 2 {
+		t.Fatal("长文需完整保留，并与普通资料一起提交")
 	}
+	created = nil
 
 	// Valid prompt + submitting state disables submit.
 	m.SetDraft("撰写 W3 发布说明")

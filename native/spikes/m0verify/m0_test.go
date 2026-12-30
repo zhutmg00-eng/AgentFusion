@@ -158,7 +158,7 @@ func TestM0IMECompositionEnterDoesNotSend(t *testing.T) {
 	tt := ui.NewTester(func() {
 		components.ApplyFluent(ui.Current(), false)
 		views.Workbench(m, views.Actions{
-			OnSubmit: func(text string) { submitted = append(submitted, text) },
+			OnSubmit: func(text, markdown string) { submitted = append(submitted, text) },
 		})()
 	}, 1320, 860)
 	defer tt.Close()

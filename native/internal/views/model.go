@@ -586,6 +586,9 @@ type Model struct {
 	// Draft 是输入框绑定的当前草稿文本；按会话保存的值在 Drafts 里。
 	Draft  *ui.Signal[string]
 	Drafts *Draft
+	// 长粘贴独立于输入框，切换任务时和正文一起保存。
+	Markdown       *ui.Signal[string]
+	markdownDrafts *Draft
 	// Effort 是本轮思考强度。
 	Effort *ui.Signal[Effort]
 	// Inspector 是检查器标签页下标（ui.Tabs 要求 *ui.Signal[int]）；
@@ -614,6 +617,18 @@ type Model struct {
 	SettingsGatewayURL  *ui.Signal[string]
 	SettingsManualModel *ui.Signal[string]
 
+	// Settings section inputs (pure user input; never populated from server state).
+	SettingsMemorySearch      *ui.Signal[string] // memory search box
+	SettingsMemoryDraft       *ui.Signal[string] // new memory entry textarea
+	SettingsMemoryEditID      *ui.Signal[string] // memory entry being edited ("" = none)
+	SettingsMemoryEditBody    *ui.Signal[string] // edit textarea
+	SettingsMCPName           *ui.Signal[string] // add-MCP-server name input
+	SettingsMCPCommand        *ui.Signal[string] // add-MCP-server command input
+	SettingsMCPArgs           *ui.Signal[string] // add-MCP-server args input (space-separated)
+	SettingsPluginDir         *ui.Signal[string] // install-plugin source dir input
+	SettingsMemoryPinDraft    *ui.Signal[bool]   // new-entry pinned toggle
+	SettingsAutomationConfirm *ui.Signal[bool]   // emergency-stop confirmation
+
 	// Session action dialogs and inline feedback.
 	SessionNotice         *ui.Signal[string]
 	SessionError          *ui.Signal[string]
@@ -640,41 +655,53 @@ func NewModelWithEffort(e Effort) *Model {
 
 func newModelWithEffort(e Effort) *Model {
 	return &Model{
-		Projects:              ui.NewSignalFunc[[]Project](nil, slices.Equal[[]Project]),
-		ProjectID:             ui.NewSignal(""),
-		Sessions:              ui.NewSignalFunc[[]SessionSummary](nil, slices.Equal[[]SessionSummary]),
-		Selected:              ui.NewSignal(""),
-		Detail:                ui.NewSignal[*SessionDetail](nil),
-		Conn:                  ui.NewSignal(ConnStarting),
-		ModelReady:            ui.NewSignal(false),
-		Draft:                 ui.NewSignal(""),
-		Drafts:                NewDraft(),
-		Effort:                ui.NewSignal(e),
-		Inspector:             ui.NewSignal(int(InspectorFiles)),
-		InspectorOpen:         ui.NewSignal(false),
-		Live:                  ui.NewSignal(Live{}),
-		Presets:               ui.NewSignalFunc[[]PresetOption](defaultPresetOptions(), slices.Equal[[]PresetOption]),
-		NewTaskPreset:         ui.NewSignal("collaborate"),
-		NewTaskProjectID:      ui.NewSignal(""),
-		NewTaskTitle:          ui.NewSignal(""),
-		NewTaskInputs:         ui.NewSignalFunc[[]Attachment](nil, slices.Equal[[]Attachment]),
-		NewTaskError:          ui.NewSignal(""),
-		NewTaskSubmitting:     ui.NewSignal(false),
-		SettingsOpen:          ui.NewSignal(false),
-		SettingsSection:       ui.NewSignal(SettingsModel),
-		Settings:              ui.NewSignalFunc(SettingsState{ApprovalMode: "smart"}, settingsStateEqual),
-		SettingsAPIKey:        ui.NewSignal(""),
-		SettingsProvider:      ui.NewSignal("custom"),
-		SettingsGatewayURL:    ui.NewSignal(""),
-		SettingsManualModel:   ui.NewSignal(""),
-		SessionNotice:         ui.NewSignal(""),
-		SessionError:          ui.NewSignal(""),
-		DeleteConfirmOpen:     ui.NewSignal(false),
-		RenameDialogOpen:      ui.NewSignal(false),
-		RenameDraft:           ui.NewSignal(""),
-		ApprovalAlwaysConfirm: ui.NewSignal[*Approval](nil),
-		ExitConfirmOpen:       ui.NewSignal(false),
-		details:               map[string]*SessionDetail{},
+		Projects:                  ui.NewSignalFunc[[]Project](nil, slices.Equal[[]Project]),
+		ProjectID:                 ui.NewSignal(""),
+		Sessions:                  ui.NewSignalFunc[[]SessionSummary](nil, slices.Equal[[]SessionSummary]),
+		Selected:                  ui.NewSignal(""),
+		Detail:                    ui.NewSignal[*SessionDetail](nil),
+		Conn:                      ui.NewSignal(ConnStarting),
+		ModelReady:                ui.NewSignal(false),
+		Draft:                     ui.NewSignal(""),
+		Drafts:                    NewDraft(),
+		Markdown:                  ui.NewSignal(""),
+		markdownDrafts:            NewDraft(),
+		Effort:                    ui.NewSignal(e),
+		Inspector:                 ui.NewSignal(int(InspectorFiles)),
+		InspectorOpen:             ui.NewSignal(false),
+		Live:                      ui.NewSignal(Live{}),
+		Presets:                   ui.NewSignalFunc[[]PresetOption](defaultPresetOptions(), slices.Equal[[]PresetOption]),
+		NewTaskPreset:             ui.NewSignal("collaborate"),
+		NewTaskProjectID:          ui.NewSignal(""),
+		NewTaskTitle:              ui.NewSignal(""),
+		NewTaskInputs:             ui.NewSignalFunc[[]Attachment](nil, slices.Equal[[]Attachment]),
+		NewTaskError:              ui.NewSignal(""),
+		NewTaskSubmitting:         ui.NewSignal(false),
+		SettingsOpen:              ui.NewSignal(false),
+		SettingsSection:           ui.NewSignal(SettingsModel),
+		Settings:                  ui.NewSignalFunc(SettingsState{ApprovalMode: "smart"}, settingsStateEqual),
+		SettingsAPIKey:            ui.NewSignal(""),
+		SettingsProvider:          ui.NewSignal("custom"),
+		SettingsGatewayURL:        ui.NewSignal(""),
+		SettingsManualModel:       ui.NewSignal(""),
+		SettingsMemorySearch:      ui.NewSignal(""),
+		SettingsMemoryDraft:       ui.NewSignal(""),
+		SettingsMemoryEditID:      ui.NewSignal(""),
+		SettingsMemoryEditBody:    ui.NewSignal(""),
+		SettingsMCPName:           ui.NewSignal(""),
+		SettingsMCPCommand:        ui.NewSignal(""),
+		SettingsMCPArgs:           ui.NewSignal(""),
+		SettingsPluginDir:         ui.NewSignal(""),
+		SettingsMemoryPinDraft:    ui.NewSignal(false),
+		SettingsAutomationConfirm: ui.NewSignal(false),
+		SessionNotice:             ui.NewSignal(""),
+		SessionError:              ui.NewSignal(""),
+		DeleteConfirmOpen:         ui.NewSignal(false),
+		RenameDialogOpen:          ui.NewSignal(false),
+		RenameDraft:               ui.NewSignal(""),
+		ApprovalAlwaysConfirm:     ui.NewSignal[*Approval](nil),
+		ExitConfirmOpen:           ui.NewSignal(false),
+		details:                   map[string]*SessionDetail{},
 	}
 }
 
@@ -716,8 +743,10 @@ func (m *Model) SelectSession(id string) bool {
 		return false
 	}
 	m.Drafts.Set(draftKey(cur), m.Draft.Peek())
+	m.markdownDrafts.Set(draftKey(cur), m.Markdown.Peek())
 	m.Selected.Set(id)
 	m.Draft.Set(m.Drafts.Get(draftKey(id)))
+	m.Markdown.Set(m.markdownDrafts.Get(draftKey(id)))
 	m.SessionNotice.Set("")
 	m.SessionError.Set("")
 	m.DeleteConfirmOpen.Set(false)
@@ -734,10 +763,12 @@ func (m *Model) SelectSession(id string) bool {
 func (m *Model) ForgetSession(id string) {
 	delete(m.details, id)
 	m.Drafts.Clear(id)
+	m.markdownDrafts.Clear(id)
 	if m.Selected.Peek() == id {
 		m.Selected.Set("")
 		m.Detail.Set(nil)
 		m.Draft.Set(m.Drafts.Get(NewTaskKey))
+		m.Markdown.Set(m.markdownDrafts.Get(NewTaskKey))
 	}
 }
 
@@ -796,8 +827,10 @@ func (m *Model) RemoveAttachment(idx int) {
 // confirmed session creation.
 func (m *Model) ClearNewTaskForm() {
 	m.Drafts.Clear(NewTaskKey)
+	m.markdownDrafts.Clear(NewTaskKey)
 	if m.Selected.Peek() == "" {
 		m.Draft.Set("")
+		m.Markdown.Set("")
 	}
 	m.NewTaskTitle.Set("")
 	m.NewTaskInputs.Set(nil)
@@ -809,6 +842,7 @@ func (m *Model) ClearNewTaskForm() {
 // the write-only API key field to blank.
 func (m *Model) OpenSettings(sec SettingsSection) {
 	m.SettingsAPIKey.Set("")
+	m.SettingsMemoryEditID.Set("")
 	m.SettingsSection.Set(sec)
 	m.SettingsOpen.Set(true)
 }
@@ -816,6 +850,8 @@ func (m *Model) OpenSettings(sec SettingsSection) {
 // CloseSettings closes the Settings dialog and clears any transient API key input.
 func (m *Model) CloseSettings() {
 	m.SettingsAPIKey.Set("")
+	m.SettingsMemoryEditID.Set("")
+	m.SettingsAutomationConfirm.Set(false)
 	m.SettingsOpen.Set(false)
 }
 
@@ -1003,7 +1039,9 @@ func (m *Model) SetDraft(text string) {
 // ClearDraft 清空当前草稿。只在服务端受理成功之后调用。
 func (m *Model) ClearDraft() {
 	m.Draft.Set("")
+	m.Markdown.Set("")
 	m.Drafts.Clear(draftKey(m.Selected.Peek()))
+	m.markdownDrafts.Clear(draftKey(m.Selected.Peek()))
 }
 
 // SetEffort 设置本轮思考强度。

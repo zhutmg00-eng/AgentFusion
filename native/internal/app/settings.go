@@ -46,6 +46,8 @@ func (c *Controller) actionOpenSettingsSection(sec views.SettingsSection) {
 		ctx, cancel := c.reqCtx()
 		defer cancel()
 		c.loadSettingsSnapshot(ctx, api, true)
+		// Opening Settings straight onto a wired section loads that section too.
+		c.prefetchSettingsSection(ctx, api, sec)
 	}()
 }
 

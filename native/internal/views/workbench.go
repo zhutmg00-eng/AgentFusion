@@ -21,7 +21,7 @@ import (
 type Actions struct {
 	// OnSubmit 提交追问（或在未提供 OnCreateTask 时提交新任务）。
 	// 只有服务端受理成功后，调用方才 ClearDraft。
-	OnSubmit func(text string)
+	OnSubmit func(text, markdown string)
 	// OnCreateTask 提交新任务表单（含预设、项目、标题、资料条、思考强度）。
 	OnCreateTask func(req NewTaskSubmit)
 	// OnPickAttachments 打开系统文件对话框选择并校验参考资料。
@@ -48,6 +48,8 @@ type Actions struct {
 	OnOpenSettings func()
 	// OnOpenSettingsSection 打开设置并定位到指定区。
 	OnOpenSettingsSection func(sec SettingsSection)
+	// OnSelectSettingsSection 在设置弹窗内切换分区（模型已切好，入口按需预取该区数据）。
+	OnSelectSettingsSection func(sec SettingsSection)
 	// OnSaveConnection 保存模型连接配置（apiKey==nil 保留现有密钥；"" 清除；非空写入/替换）。
 	OnSaveConnection func(provider, gatewayURL string, apiKey *string)
 	// OnSelectModel 设置默认模型（PUT /api/settings {model}）。
@@ -60,6 +62,32 @@ type Actions struct {
 	OnSetApprovalMode func(mode string)
 	// OnCheckUpdate 显式检查版本更新（GET /api/update/status）。
 	OnCheckUpdate func()
+
+	// Subagents
+	OnRefreshSubagents func() // GET /api/agents
+	// Skills
+	OnRefreshSkills       func()                    // GET /api/skills + /api/skills/proposals
+	OnReviewSkillProposal func(id, decision string) // POST /api/skills/proposals/:id/review {decision}
+	OnAdoptSkillProposal  func(id string)           // POST /api/skills/proposals/:id/adopt
+	// Memory
+	OnRefreshMemory func()                                       // GET /api/memory
+	OnSearchMemory  func(query string)                           // GET /api/memory/search?q=
+	OnAddMemory     func(content string, pinned bool)            // POST /api/memory
+	OnUpdateMemory  func(id string, content string, pinned bool) // PUT /api/memory/:id
+	OnDeleteMemory  func(id string)                              // DELETE /api/memory/:id
+	// Extensions
+	OnRefreshExtensions func()                           // GET /api/mcp + GET /api/plugins
+	OnReloadMCP         func()                           // POST /api/mcp/reload
+	OnReloadPlugins     func()                           // POST /api/plugins/reload
+	OnAddMCPServer      func(name, command, args string) // POST /api/mcp/servers
+	OnRemoveMCPServer   func(name string)                // DELETE /api/mcp/servers/:name
+	OnToggleMCPServer   func(name string, enable bool)   // POST /api/mcp/servers/:name/(connect|disconnect)
+	OnInstallPlugin     func(sourceDir string)           // POST /api/plugins/install
+	OnRemovePlugin      func(id string)                  // DELETE /api/plugins/:id
+	// Automation
+	OnRefreshAutomation func() // GET /api/automation/status?refresh=1
+	OnAutomationKill    func() // POST /api/automation/kill {stopped:true}
+	OnAutomationResume  func() // POST /api/automation/kill {stopped:false} 清除紧急停止
 	// OnToggleTheme 切换明暗主题。
 	OnToggleTheme func()
 	// OnOpenFile 打开检查器里的文件预览。

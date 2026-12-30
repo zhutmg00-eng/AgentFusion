@@ -190,13 +190,26 @@ func TestSettingsDialogWriteOnlyKeyApprovalAboutAndEscFocus(t *testing.T) {
 		t.Fatalf("点击检查更新后应触发一次检查: %d", checkedUpdates)
 	}
 
-	// Remaining 5 sections show explicit "下一阶段" without fake toggles.
+	// Skills / Memory are real sections now: they show their empty states, not "下一阶段".
 	if err := tt.Click("技能"); err != nil {
 		t.Fatalf("切换到技能区: %v", err)
 	}
 	tt.Advance(50 * time.Millisecond)
-	if !tt.HasText("下一阶段") {
-		t.Fatalf("未实现设置区必须标明下一阶段: %q", tt.Texts())
+	if tt.HasText("下一阶段") {
+		t.Fatalf("技能区已是真实分区，不应显示「下一阶段」: %q", tt.Texts())
+	}
+	if !tt.HasText("暂无已加载技能。") {
+		t.Fatalf("技能区应显示空态: %q", tt.Texts())
+	}
+	if err := tt.Click("记忆"); err != nil {
+		t.Fatalf("切换到记忆区: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if tt.HasText("下一阶段") {
+		t.Fatalf("记忆区已是真实分区，不应显示「下一阶段」: %q", tt.Texts())
+	}
+	if !tt.HasText("暂无记忆条目。") {
+		t.Fatalf("记忆区应显示空态: %q", tt.Texts())
 	}
 
 	// Press Escape: closes Settings dialog and restores focus to the opener button.

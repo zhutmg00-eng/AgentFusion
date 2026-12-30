@@ -46,6 +46,8 @@ Invoke-RestMethod 'http://127.0.0.1:8720/api/sessions' -Method Post -ContentType
 
 会话事件主题为 `session.<sessionId>.<kind>`（`created`、`message`、`state_changed`、`updated`、`turn_started`、`turn_completed`、`approval_requested`、`approval_resolved`、`file_saved`、`file_moved`、`file_removed`、`deleted`），线程为 `session:<sessionId>`。主代理与子代理的实测事件主题为 `harness.<main|run_id>.<kind>`（`request_usage`、`tool_invoked`、`tool_result`、`tool_blocked` 等），供上下文面板与用量统计使用。
 
+新建任务和追问都可传 `markdown_input`，内容为非空 UTF-8 文本，最多 2,000,000 字节。有此字段时可以省略 `prompt` 或 `content`。桌面端将超过 4,000 个 Unicode 字符的长文本放入该字段。服务端按轮次保存为独立的 `长文本.md` 输入文件，向代理提供文件 ID 和分页读取指令。长文本不占用 `inputs` 的三个名额。
+
 会话状态机为 `idle → queued → running → ready / attention / interrupted → accepted`；服务重启时停留在 `queued` / `running` 的会话会恢复为 `interrupted` 并保留已有消息与子代理结果。任务方式只配置同一个主代理 harness；`research` 会用 `subagent` 委派只读 `researcher` 子代理，不会因选择任务方式而自动开启联网权限。可选资料使用 `{name, content}` 结构，最多三份 UTF-8 文本，每份 100 KB。
 
 服务商设置支持 `provider`（见 [连接模型](OPERATIONS.md#连接模型)）、`gateway_url` 和仅可写的 `api_key`。省略 `api_key` 不会覆盖已存的密钥，传空字符串可清除当前连接的密钥。远端地址必须使用 HTTPS。设置返回 `api_key_configured` 与 `credential_persistence`，不返回密钥。如果目录没有目标模型，先运行显式验证，再写入 `model`。

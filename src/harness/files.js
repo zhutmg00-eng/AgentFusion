@@ -15,7 +15,7 @@ import { createLogger } from "../log.js";
 
 const log = createLogger("harness.files");
 const MAX_READ_BYTES = 200_000;
-const MAX_PAGED_READ_BYTES = 2_000_000;
+export const MAX_PAGED_READ_BYTES = 2_000_000;
 const MAX_SOURCE_COPY_BYTES = 50 * 1024 * 1024;
 const PAGE_CHARS = 6000;
 

@@ -20,8 +20,8 @@ type Project struct {
 
 // ProjectList is the GET /api/projects envelope.
 type ProjectList struct {
-	Projects        []Project       `json:"projects"`
-	ActiveProjectID *string         `json:"active_project_id"`
+	Projects        []Project `json:"projects"`
+	ActiveProjectID *string   `json:"active_project_id"`
 }
 
 // Projects performs GET /api/projects.
@@ -63,8 +63,9 @@ type Input struct {
 
 // CreateSessionRequest is the POST /api/sessions body (docs/API.md).
 type CreateSessionRequest struct {
-	// Prompt is the task description (1–16000 characters unless AllowEmpty).
-	Prompt string `json:"prompt,omitempty"`
+	// Prompt can be omitted for a Markdown-only task or when AllowEmpty is set.
+	Prompt   string `json:"prompt,omitempty"`
+	Markdown string `json:"markdown_input,omitempty"`
 	// Preset is the task mode; empty omits the field so the service uses its
 	// default preset.
 	Preset string `json:"preset,omitempty"`
@@ -105,11 +106,14 @@ type SendMessageResult struct {
 // SendMessage performs POST /api/sessions/:id/messages. A 202 means the
 // message was accepted; a 409 comes back as a *Error with KindConflict: the
 // caller keeps the draft and refreshes the snapshot instead of retrying.
-func (c *Client) SendMessage(ctx context.Context, sessionID, content, thinkingLevel string) (*SendMessageResult, error) {
+func (c *Client) SendMessage(ctx context.Context, sessionID, content, markdown, thinkingLevel string) (*SendMessageResult, error) {
 	if sessionID == "" {
 		return nil, &Error{Kind: KindInvalidRequest, Op: "POST /api/sessions", Err: errEmptySessionID}
 	}
 	payload := map[string]any{"content": content}
+	if markdown != "" {
+		payload["markdown_input"] = markdown
+	}
 	if thinkingLevel != "" {
 		payload["thinking_level"] = thinkingLevel
 	}

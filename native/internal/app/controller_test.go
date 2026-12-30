@@ -429,7 +429,7 @@ func TestSubmitCreatesSessionAndClearsDraft(t *testing.T) {
 
 	c.Model().SetDraft("整理新版交付清单")
 	c.Model().SetEffort(views.EffortHigh)
-	c.Actions().OnSubmit("整理新版交付清单")
+	c.Actions().OnSubmit("整理新版交付清单", "")
 
 	waitFor(t, "创建会话请求", func() bool {
 		return len(f.requestsWith("/api/sessions", http.MethodPost)) == 1
@@ -478,7 +478,9 @@ func TestSubmitConflictKeepsDraft(t *testing.T) {
 	before := len(f.requestsWith("/api/sessions/s1", http.MethodGet))
 
 	c.Model().SetDraft("再补一句")
-	c.Actions().OnSubmit("再补一句")
+	md := strings.Repeat("原文", 3000)
+	c.Model().Markdown.Set(md)
+	c.Actions().OnSubmit("再补一句", md)
 
 	waitFor(t, "发送请求", func() bool { return len(f.requestsWith("/messages", http.MethodPost)) == 1 })
 	waitFor(t, "409 后刷新快照", func() bool {
@@ -488,6 +490,9 @@ func TestSubmitConflictKeepsDraft(t *testing.T) {
 		t.Fatalf("409 后应保留草稿，得到 %q", got)
 	}
 	req := f.requestsWith("/messages", http.MethodPost)[0]
+	if c.Model().Markdown.Peek() != md || !strings.Contains(req.Body, `"markdown_input":"`+md+`"`) {
+		t.Fatal("追问应携带长文本，冲突后保留原文")
+	}
 	if !strings.Contains(req.Body, `"content":"再补一句"`) {
 		t.Fatalf("发送请求体 = %s", req.Body)
 	}

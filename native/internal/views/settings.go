@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -37,11 +38,11 @@ type SettingsSectionItem struct {
 var SettingsSections = []SettingsSectionItem{
 	{Section: SettingsModel, Label: "模型连接", Active: true, Summary: "服务商、网关地址、只写密钥与模型目录"},
 	{Section: SettingsApproval, Label: "审批", Active: true, Summary: "默认审批模式（智能 / 逐项 / 自动）"},
-	{Section: SettingsSubagents, Label: "子代理", Active: false, Summary: "子代理档案列表将在下一阶段接入"},
-	{Section: SettingsSkills, Label: "技能", Active: false, Summary: "技能与提案策展将在下一阶段接入"},
-	{Section: SettingsMemory, Label: "记忆", Active: false, Summary: "持久记忆查询与管理将在下一阶段接入"},
-	{Section: SettingsExtensions, Label: "扩展", Active: false, Summary: "MCP 与插件状态将在下一阶段接入"},
-	{Section: SettingsAutomation, Label: "桌面自动化", Active: false, Summary: "浏览器与桌面驱动控制将在下一阶段接入"},
+	{Section: SettingsSubagents, Label: "子代理", Active: true, Summary: "内置与自定义子代理档案：工具范围、只读标记、模型与思考强度"},
+	{Section: SettingsSkills, Label: "技能", Active: true, Summary: "已加载技能、来源路径与技能提案的审核采纳"},
+	{Section: SettingsMemory, Label: "记忆", Active: true, Summary: "持久记忆条目的检索、新增、置顶与删除"},
+	{Section: SettingsExtensions, Label: "扩展", Active: true, Summary: "MCP 服务器与插件的连接状态、工具数量和重载"},
+	{Section: SettingsAutomation, Label: "桌面自动化", Active: true, Summary: "浏览器与桌面驱动的可用状态、紧急停止与恢复"},
 	{Section: SettingsAbout, Label: "关于", Active: true, Summary: "版本、内核、目录、模块状态与更新检查"},
 }
 
@@ -156,6 +157,30 @@ type SettingsState struct {
 	CheckedAt      string
 	UpdateStale    bool
 	UpdateError    string
+
+	// Subagents / Skills / Memory / Extensions / Automation (wired sections)
+	Subagents        []SubagentProfile
+	SubagentsError   string
+	Skills           []SkillInfo
+	SkillsError      string
+	SkillProposals   []SkillProposal
+	SkillReport      *SkillReport
+	SkillsBusy       bool // any skills write in flight (review/adopt/scan)
+	SkillsNotice     string
+	MemoryEntries    []MemoryEntry
+	MemoryStats      *MemoryStats
+	MemoryError      string
+	MemoryBusy       bool // memory write in flight (add/edit/pin/delete)
+	MemoryNotice     string
+	MCP              *MCPSnapshot
+	Plugins          *PluginSnapshot
+	ExtensionsError  string
+	ExtensionsBusy   bool // mcp/plugin reload in flight
+	ExtensionsNotice string
+	Automation       *AutomationStatus
+	AutomationError  string
+	AutomationBusy   bool
+	AutomationNotice string
 }
 
 func settingsStateEqual(a, b SettingsState) bool {
@@ -195,7 +220,30 @@ func settingsStateEqual(a, b SettingsState) bool {
 		a.ReleaseURL == b.ReleaseURL &&
 		a.CheckedAt == b.CheckedAt &&
 		a.UpdateStale == b.UpdateStale &&
-		a.UpdateError == b.UpdateError
+		a.UpdateError == b.UpdateError &&
+		// Wired sections
+		slices.EqualFunc(a.Subagents, b.Subagents, subagentProfileEqual) &&
+		a.SubagentsError == b.SubagentsError &&
+		slices.Equal(a.Skills, b.Skills) &&
+		a.SkillsError == b.SkillsError &&
+		slices.EqualFunc(a.SkillProposals, b.SkillProposals, skillProposalEqual) &&
+		reflect.DeepEqual(a.SkillReport, b.SkillReport) &&
+		a.SkillsBusy == b.SkillsBusy &&
+		a.SkillsNotice == b.SkillsNotice &&
+		slices.EqualFunc(a.MemoryEntries, b.MemoryEntries, memoryEntryEqual) &&
+		reflect.DeepEqual(a.MemoryStats, b.MemoryStats) &&
+		a.MemoryError == b.MemoryError &&
+		a.MemoryBusy == b.MemoryBusy &&
+		a.MemoryNotice == b.MemoryNotice &&
+		reflect.DeepEqual(a.MCP, b.MCP) &&
+		reflect.DeepEqual(a.Plugins, b.Plugins) &&
+		a.ExtensionsError == b.ExtensionsError &&
+		a.ExtensionsBusy == b.ExtensionsBusy &&
+		a.ExtensionsNotice == b.ExtensionsNotice &&
+		reflect.DeepEqual(a.Automation, b.Automation) &&
+		a.AutomationError == b.AutomationError &&
+		a.AutomationBusy == b.AutomationBusy &&
+		a.AutomationNotice == b.AutomationNotice
 }
 
 // CredentialPersistenceLabel returns the plain Chinese description of the
@@ -250,7 +298,7 @@ func settingsDialog(m *Model, a Actions) {
 					components.Icon(components.IconSettings, components.IconLg, components.TextColor)
 					components.Subtitle("设置")
 				})
-				settingsSidebar(m)
+				settingsSidebar(m, a)
 			})
 
 			// 右：分区内容（可滚动），右上角关闭。
@@ -274,6 +322,16 @@ func settingsDialog(m *Model, a Actions) {
 										settingsModelSection(m, a)
 									case SettingsApproval:
 										settingsApprovalSection(m, a)
+									case SettingsSubagents:
+										settingsSubagentsSection(m, a)
+									case SettingsSkills:
+										settingsSkillsSection(m, a)
+									case SettingsMemory:
+										settingsMemorySection(m, a)
+									case SettingsExtensions:
+										settingsExtensionsSection(m, a)
+									case SettingsAutomation:
+										settingsAutomationSection(m, a)
 									case SettingsAbout:
 										settingsAboutSection(m, a)
 									default:
@@ -313,13 +371,18 @@ func settingsSectionIcon(sec SettingsSection) components.IconName {
 	}
 }
 
-func settingsSidebar(m *Model) {
+// settingsSidebar 是左侧分区导航。点击分区只切换选中项并通知入口
+// （OnSelectSettingsSection，由入口按需预取该区数据）；导航本身不发请求。
+func settingsSidebar(m *Model, a Actions) {
 	ui.Column().Style(s.Gap(components.GapTight), s.MinWidth(0)).Children(func() {
 		for _, item := range SettingsSections {
 			sec := item
 			selected := func() bool { return m.SettingsSection.Get() == sec.Section }
 			ui.Button("").Label(sec.Label).Selected(selected).OnClick(func() {
 				m.SettingsSection.Set(sec.Section)
+				if a.OnSelectSettingsSection != nil {
+					a.OnSelectSettingsSection(sec.Section)
+				}
 			}).Style(
 				components.ListRow,
 				s.Position(s.Relative), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(components.SpaceM),
@@ -838,7 +901,20 @@ func settingsAboutSection(m *Model, a Actions) {
 	})
 }
 
+// settingsSectionItem returns the navigation entry for sec (used by section
+// renderers to reuse the label/summary of their section).
+func settingsSectionItem(sec SettingsSection) SettingsSectionItem {
+	for _, item := range SettingsSections {
+		if item.Section == sec {
+			return item
+		}
+	}
+	return SettingsSectionItem{Section: sec, Label: "设置", Summary: ""}
+}
+
 // settingsNextStageSection 是尚未接通后端的分区：只说明状态与计划，不放任何假开关。
+// 五个已接通后端的分区各自有 settingsXSection 渲染器；在它们的真实界面落地之前，
+// 这些渲染器暂时回落到这里，因此界面上不会出现任何假数据或假开关。
 func settingsNextStageSection(sec SettingsSectionItem) {
 	settingsPageTitle(sec.Label, "")
 	components.SettingsCard(settingsSectionIcon(sec.Section), sec.Label, sec.Summary, func() {

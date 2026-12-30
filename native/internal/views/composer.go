@@ -22,20 +22,19 @@ import (
 //   - 视图不自己清空草稿：提交只上抛，等服务端受理后由调用方 ClearDraft。
 func sessionComposer(m *Model, a Actions) {
 	running := ui.NewMemo(func() bool { return m.Detail.Get().Running() })
+	draft := m.messageDraft()
 	canSubmit := ui.NewMemo(func() bool {
-		return !running.Get() && strings.TrimSpace(m.Draft.Get()) != ""
+		return !running.Get() && draft.Get().valid()
 	})
 
+	var ta *ui.TextAreaElement
 	submit := func() {
-		if running.Peek() {
-			return
-		}
-		text := strings.TrimSpace(m.Draft.Peek())
-		if text == "" {
+		if !canSubmit.Peek() || (ta != nil && ta.Composing()) {
 			return
 		}
 		if a.OnSubmit != nil {
-			a.OnSubmit(text)
+			d := draft.Peek()
+			a.OnSubmit(d.text, d.markdown)
 		}
 	}
 	stop := func() {
@@ -50,8 +49,7 @@ func sessionComposer(m *Model, a Actions) {
 			s.Padding(components.SpaceS+2, components.SpaceS+2, components.SpaceS, components.SpaceL),
 			s.Gap(components.SpaceXS), s.Shrink(0), s.MinWidth(0),
 		).Children(func() {
-			var ta *ui.TextAreaElement
-			ta = ui.TextArea(m.Draft).Lines(1, 6).Placeholder("补充要求，Enter 发送…").OnSubmit(submit)
+			ta = ui.TextArea(m.Draft).Lines(1, 6).Placeholder("补充要求，Enter 发送…").OnPaste(m.pasteMarkdown).OnSubmit(submit)
 			ta.Label("补充要求")
 			ta.OnTextKey(func(k ui.TextKey) bool {
 				// 会话里 Enter 发送、Shift+Enter 换行；组合输入期间不发送（MYGO_SCREENS §1）。
@@ -71,6 +69,7 @@ func sessionComposer(m *Model, a Actions) {
 				s.BorderWidth(0), s.Width(s.Fill),
 			)
 
+			markdownChip(m, draft)
 			ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.MinWidth(0)).Children(func() {
 				ui.Text("强度").Style(components.MetaText, s.NoWrap(true), s.MarginRight(components.SpaceXS))
 				effortSegmented(m, a, "本轮思考强度").Tooltip(func() string { return m.Effort.Get().Hint() })

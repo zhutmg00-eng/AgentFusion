@@ -24,7 +24,7 @@ type recorder struct {
 
 func (r *recorder) actions() Actions {
 	return Actions{
-		OnSubmit:        func(text string) { r.submits = append(r.submits, text) },
+		OnSubmit:        func(text, markdown string) { r.submits = append(r.submits, text) },
 		OnStop:          func() { r.stops++ },
 		OnAccept:        func() { r.accepts++ },
 		OnApproval:      func(id string, d ApprovalDecision) { r.approvals = append(r.approvals, id+":"+decisionName(d)) },

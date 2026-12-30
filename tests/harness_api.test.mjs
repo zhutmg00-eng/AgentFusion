@@ -100,6 +100,81 @@ test("catalog and health expose the single-harness surface and removed group-cha
   }
 });
 
+test("long Markdown drafts persist verbatim, work with three inputs and stay separate across turns", async (t) => {
+  const server = await startServer({ host: "127.0.0.1", port: 0, skipGateway: true });
+  const requestId = "abcde0123456789f".repeat(2);
+  t.after(async () => {
+    server.app.harness.delete("task-" + requestId);
+    await server.close();
+  });
+  const http = client(server);
+  installFakeRunner(server);
+  const source = "  整理文档。\r\n" + "中文🌙\n".repeat(11000) + "  \n";
+  const body = {
+    request_id: requestId,
+    markdown_input: source,
+    inputs: ["a.txt", "b.md", "c.log"].map(name => ({ name, content: "资料" })),
+  };
+  for (const markdown_input of ["  ", {}, "x".repeat(2_000_001)]) {
+    assert.equal((await http("/api/sessions", "POST", { markdown_input })).status, 400);
+  }
+  // An unsuccessful initial save must not turn the retry into a false 200.
+  const create = server.app.harness.create;
+  server.app.harness.create = input => {
+    const session = create(input);
+    const save = session.fileSpace.save.bind(session.fileSpace);
+    session.fileSpace.save = async options => {
+      if (options.name.endsWith("/长文本.md")) {
+        session.fileSpace.save = save;
+        throw Object.assign(new Error("write failed"), {status: 500});
+      }
+      return save(options);
+    };
+    return session;
+  };
+  assert.equal((await http("/api/sessions", "POST", body)).status, 500);
+  const created = await http("/api/sessions", "POST", body);
+  assert.equal(created.status, 201);
+  const session = server.app.harness.get(created.json.session_id);
+  await session.waitForIdle();
+  assert.equal(created.json.title, "整理文档");
+  assert.equal(created.json.files.length, 4);
+  const file = created.json.files.find(f => f.name === "长文本.md");
+  assert.deepEqual(file.tags, ["input"]);
+  assert.ok(session.fileSpace.read({fileId: file.file_id}).content === source);
+  assert.ok(created.json.messages[0].content.includes(file.file_id));
+  assert.ok(created.json.messages[0].content.length < 100);
+  const duplicate = await http("/api/sessions", "POST", body);
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.json.files.length, 4);
+
+  const route = `/api/sessions/${session.session_id}/messages`;
+  const followUp = { content: "提取要点", markdown_input: "# 新一轮\n" + source };
+  let instruction;
+  const runner = session.ensureRunner();
+  session.ensureRunner = () => ({
+    ...runner, run: async input => {
+      instruction = input.prompt;
+      return runner.run(input);
+    },
+  });
+  assert.equal((await http(route, "POST", { markdown_input: 12 })).status, 400);
+  assert.equal((await http(route, "POST", followUp)).status, 202);
+  await session.waitForIdle();
+  const next = session.filesView().find(f => f.name === file.name && f.file_id !== file.file_id);
+  assert.ok(session.fileSpace.read({fileId: next.file_id}).content === followUp.markdown_input);
+  assert.ok(session.fileSpace.read({fileId: file.file_id}).content === source);
+  assert.ok(instruction.includes(next.file_id) && instruction.includes("提取要点") && instruction.includes("task_file_read"));
+  assert.ok(!instruction.includes(source));
+
+  // A pending save reserves the turn before yielding.
+  const pending = session.say({markdown: source});
+  await assert.rejects(session.say({content: "重复", markdown: source}), {status: 409});
+  await pending;
+  await session.waitForIdle();
+  assert.equal(session.filesView().length, 6);
+});
+
 test("sessions API: validation, create/dedupe, live turn, files, artifacts, messages, accept and delete", { timeout: 20000 }, async (t) => {
   const server = await startServer({ host: "127.0.0.1", port: 0, skipGateway: true });
   t.after(() => server.close());

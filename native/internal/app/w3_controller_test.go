@@ -426,6 +426,7 @@ func TestControllerNewTaskRequestIDReuseAndAttachments(t *testing.T) {
 	// Submit fails once -> keeps draft/inputs/error; retry reuses EXACT same request_id.
 	req := views.NewTaskSubmit{
 		Prompt:    "整理发布材料",
+		Markdown:  strings.Repeat("原文\n", 2000),
 		Preset:    "document",
 		ProjectID: "", // explicit unbind -> null
 		Title:     "发布材料",
@@ -433,11 +434,12 @@ func TestControllerNewTaskRequestIDReuseAndAttachments(t *testing.T) {
 		Inputs:    c.Model().NewTaskInputs.Peek(),
 	}
 	c.Model().SetDraft(req.Prompt)
+	c.Model().Markdown.Set(req.Markdown)
 	c.Actions().OnCreateTask(req)
 	waitFor(t, "首次提交失败", func() bool {
 		return !c.Model().NewTaskSubmitting.Peek() && strings.Contains(c.Model().NewTaskError.Peek(), "临时服务错误")
 	})
-	if c.Model().Draft.Peek() != "整理发布材料" {
+	if c.Model().Draft.Peek() != "整理发布材料" || c.Model().Markdown.Peek() != req.Markdown {
 		t.Fatal("提交失败时不应清空草稿")
 	}
 
@@ -456,6 +458,9 @@ func TestControllerNewTaskRequestIDReuseAndAttachments(t *testing.T) {
 	_ = json.Unmarshal([]byte(posts[1].Body), &p2)
 	id1, _ := p1["request_id"].(string)
 	id2, _ := p2["request_id"].(string)
+	if p1["markdown_input"] != req.Markdown || p2["markdown_input"] != req.Markdown || c.Model().Markdown.Peek() != "" {
+		t.Fatal("长文本重试未保留原文或成功后未清空")
+	}
 	if len(id1) != 32 || id1 != id2 {
 		t.Fatalf("同一不可变新任务重试必须复用 request_id: first=%q second=%q", id1, id2)
 	}
