@@ -16,7 +16,7 @@
 
 | 项 | 规定 |
 | --- | --- |
-| MyGo | `github.com/egoist/mygo` **固定 `v1.0.0-beta.18`**，`go.mod` 与 `go.sum` 一起提交。禁止伪版本、禁止 `replace` 到 fork 或本地路径（确有必要单独立项并在本表登记） |
+| MyGo | `github.com/egoist/mygo` **固定 `v1.0.0-beta.19`**，`go.mod` 与 `go.sum` 一起提交。禁止伪版本、禁止 `replace` 到 fork 或本地路径（确有必要单独立项并在本表登记） |
 | Go | ≥ 1.27.3（本机 1.27.5），`CGO_ENABLED=0` |
 | CLI | 作为工具依赖固定在 `native/go.mod`：`tool github.com/egoist/mygo/cmd/mygo`，统一用 `go tool mygo vet / doctor / build` |
 | 模块下载 | 本机默认 `proxy.golang.org` 不通时用 `GOPROXY=https://goproxy.cn,direct`（只改环境，不写进仓库） |
@@ -103,8 +103,8 @@ native/
 
 - 中文文档 `docs-zh/`、英文 `docs/`；重点：`ui/views.md`（信号/线程）、`ui/testing.md`、`ui/markdown.md`、`ui/list.md`、`ui/migration.md`、`ui/rendering.md`、`app.md`、`configuration.md`、`distribution.md`、`updates.md`。
 - 47 个官方示例：`markdown-chat`、`chat-glow`、`effort-slider`、`text-input`、`tabs`、`timeline`、`documents`、`code-editor`、`permissionflow`、`drag-drop`、`file-upload`。
-- 模板：`go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.18 init -template native`；`cmd/mygo/skills` 内置 agent 技能。
- 链接前缀：`https://github.com/egoist/mygo/tree/v1.0.0-beta.18/`
+- 模板：`go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.19 init -template native`；`cmd/mygo/skills` 内置 agent 技能。
+ 链接前缀：`https://github.com/egoist/mygo/tree/v1.0.0-beta.19/`
 
 #### C. 社区参考项目（**只参考做法，不拷贝代码**）
 
