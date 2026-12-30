@@ -281,7 +281,7 @@ test("kernel sprint harness (mocked LLM): subagent harness.enabled runs the whol
 
   /* 1. the parent turn finished and reports a summary */
   const snap = session.snapshot();
-  assert.equal(snap.state, "ready", snap.error || "");
+  assert.equal(snap.state, "idle", snap.error || "");
   const finalText = snap.messages.at(-1).content;
   assert.ok(finalText && finalText.trim().length > 0, "the parent produced a final answer");
   assert.match(finalText, /计划式构建已完成/);
@@ -506,7 +506,7 @@ test("kernel sprint harness (mocked LLM): handoff.harness.resume re-drives the f
   await session.waitForIdle();
 
   const snap1 = session.snapshot();
-  assert.equal(snap1.state, "ready", snap1.error || "");
+  assert.equal(snap1.state, "idle", snap1.error || "");
   const failedSubrun = snap1.subruns.at(-1);
   assert.notEqual(failedSubrun.status, "done", "the harness mission did not pass");
 
@@ -529,7 +529,7 @@ test("kernel sprint harness (mocked LLM): handoff.harness.resume re-drives the f
   await session.waitForIdle();
 
   const snap2 = session.snapshot();
-  assert.equal(snap2.state, "ready", snap2.error || "");
+  assert.equal(snap2.state, "idle", snap2.error || "");
   assert.equal(snap2.subruns.length, 2, "one subrun per delegation");
   assert.equal(snap2.subruns.at(-1).status, "done");
   assert.match(snap2.messages.at(-1).content, /续跑完成/);

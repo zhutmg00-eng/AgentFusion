@@ -139,7 +139,7 @@ test("summaries() cache: identical payload, 0 SQL on warm refresh, dirty-only re
   assert.equal(after.last_speaker, "assistant");
   assert.equal(after.last_preview, "答复内容");
   assert.equal(after.usage.turns, Math.floor(MESSAGES / 2) + 1);
-  assert.equal(after.state, "ready");
+  assert.equal(after.state, "idle");
 
   // ---- delete drops the cache entry ----
   manager.delete("scale-9");

@@ -150,7 +150,7 @@ test("kernel guards (mocked LLM): the third identical tool call is blocked by th
   await session.waitForIdle();
 
   const snap = session.snapshot();
-  assert.equal(snap.state, "ready", snap.error || "");
+  assert.equal(snap.state, "idle", snap.error || "");
   assert.equal(snap.error, null);
   const assistant = snap.messages.at(-1);
   assert.equal(assistant.content, "收到重复调用提示，我先停下来汇报。");
@@ -221,7 +221,7 @@ test("kernel guards (mocked LLM): an oversized tool result is spooled instead of
   await session.waitForIdle();
 
   const snap = session.snapshot();
-  assert.equal(snap.state, "ready", snap.error || "");
+  assert.equal(snap.state, "idle", snap.error || "");
   assert.equal(snap.messages.at(-1).content, "读到的是被截断的预览。");
 
   // The model receives the spool stub, not the 8 KB body.
@@ -297,7 +297,7 @@ test("kernel task subagent (mocked LLM): two parallel explore children become ke
   await session.waitForIdle();
 
   const snap = session.snapshot();
-  assert.equal(snap.state, "ready", snap.error || "");
+  assert.equal(snap.state, "idle", snap.error || "");
   assert.equal(snap.error, null);
   const assistant = snap.messages.at(-1);
   assert.equal(assistant.content, "让我派两个子代理并行探查。\n\n主代理汇总完成。");
@@ -365,7 +365,7 @@ test("kernel task subagent (mocked LLM): two parallel explore children become ke
     await session.waitForIdle();
 
     const snap2 = session.snapshot();
-    assert.equal(snap2.state, "ready", snap2.error || "");
+    assert.equal(snap2.state, "idle", snap2.error || "");
     assert.equal(snap2.messages.at(-1).content, "再派一个子代理复查。\n\n主代理汇总完成。");
     assert.equal(snap2.subruns.length, 3, "the second turn added one more subrun");
     const lastRun = snap2.subruns.at(-1);

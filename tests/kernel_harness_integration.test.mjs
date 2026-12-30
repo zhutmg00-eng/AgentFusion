@@ -131,7 +131,7 @@ test("kernel backend (mocked LLM): one turn with an ls tool call persists throug
   await session.waitForIdle();
 
   const snap = session.snapshot();
-  assert.equal(snap.state, "ready", snap.error || "");
+  assert.equal(snap.state, "idle", snap.error || "");
   assert.equal(snap.error, null);
   const assistant = snap.messages.at(-1);
   assert.equal(assistant.speaker, "assistant");
@@ -237,7 +237,7 @@ test("kernel backend (mocked LLM): parent delegates two parallel explore subagen
   await session.waitForIdle();
 
   const snap = session.snapshot();
-  assert.equal(snap.state, "ready", snap.error || "");
+  assert.equal(snap.state, "idle", snap.error || "");
   assert.equal(snap.error, null);
   const assistant = snap.messages.at(-1);
   assert.equal(assistant.content, "让我派两个子代理并行探查。\n\n主代理汇总完成。");
@@ -416,7 +416,7 @@ test("失败回合进入 attention，不复用上一轮答案，下一轮可继�
     if (calls.length >= 2 && calls.length <= 4) return 'data: {"error":{"message":"offline failure"}}\n\n';
     return sseFrames({ role: "assistant", content: calls.length === 1 ? "旧答案" : "恢复成功" }, "stop");
   });
-  for (const [state, expected] of [["ready", "旧答案"], ["attention", ""], ["ready", "恢复成功"]]) {
+  for (const [state, expected] of [["idle", "旧答案"], ["attention", ""], ["idle", "恢复成功"]]) {
     await session.say({ content: "回答一次" });
     await session.waitForIdle();
     const snapshot = session.snapshot();
@@ -443,7 +443,7 @@ test("两次请求分别记账，回合用量只累计一次", async (t) => {
   await session.say({ content: "列目录" });
   await session.waitForIdle();
   const snap = session.snapshot();
-  assert.equal(snap.state, "ready", snap.error);
+  assert.equal(snap.state, "idle", snap.error);
   const samples = store.listEvents({ thread_id: "session:kernel-usage" })
     .filter((item) => item.topic === "harness.main.request_usage");
   assert.deepEqual(samples.map((item) => item.payload.total_prompt_tokens), [100, 155]);
