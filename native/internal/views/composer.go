@@ -12,6 +12,146 @@ import (
 
 // ---------- 会话输入区 ----------
 
+// ReadOnlyScope 是输入盒菜单提供的只读范围（01-natural-dialog.md §02「用户对权限有最终控制」）。
+type ReadOnlyScope int
+
+const (
+	// ReadOnlyOff 可写（默认）。
+	ReadOnlyOff ReadOnlyScope = iota
+	// ReadOnlyTurn 本轮只读：随下一条消息生效，回合结束自动恢复。
+	ReadOnlyTurn
+	// ReadOnlySession 会话只读：本会话内持续，直到用户关闭。
+	ReadOnlySession
+)
+
+// String 是范围的 wire 值（"" / "turn" / "session"），与服务端契约一致。
+func (r ReadOnlyScope) String() string {
+	switch r {
+	case ReadOnlyTurn:
+		return "turn"
+	case ReadOnlySession:
+		return "session"
+	default:
+		return ""
+	}
+}
+
+// Label 是给用户看的文字。
+func (r ReadOnlyScope) Label() string {
+	switch r {
+	case ReadOnlyTurn:
+		return "本轮只读"
+	case ReadOnlySession:
+		return "会话只读"
+	default:
+		return "可写"
+	}
+}
+
+// ReadOnlyScopeOf 把 wire 值还原成范围（未知值按可写处理）。
+func ReadOnlyScopeOf(wire string) ReadOnlyScope {
+	switch strings.TrimSpace(wire) {
+	case "turn":
+		return ReadOnlyTurn
+	case "session":
+		return ReadOnlySession
+	default:
+		return ReadOnlyOff
+	}
+}
+
+// AllReadOnlyScopes 是下拉的取值顺序。
+var AllReadOnlyScopes = []ReadOnlyScope{ReadOnlyOff, ReadOnlyTurn, ReadOnlySession}
+
+// composerState 是输入区的界面状态（按 Model 隔离，工作台销毁时清理）：
+// 只读范围（本轮 / 会话）与新对话项目的「一次性沿用」标记。
+// 真正的权限执行在服务端（src/hooks.js 工具闸门）；这里只负责选择、显示与随消息上抛。
+type composerState struct {
+	// readOnly 存 wire 值（"" / "turn" / "session"），下拉直接绑定。
+	readOnly *ui.Signal[string]
+	// newTaskProjectSynced：新对话是否已经做过「沿用当前项目」的一次性初始化。
+	newTaskProjectSynced *ui.Signal[bool]
+}
+
+var composerStates = map[*Model]*composerState{}
+
+func composerFor(m *Model) *composerState {
+	if cs, ok := composerStates[m]; ok {
+		return cs
+	}
+	cs := &composerState{
+		readOnly:             ui.NewSignal(""),
+		newTaskProjectSynced: ui.NewSignal(false),
+	}
+	composerStates[m] = cs
+	ui.OnCleanup(func() { forgetComposer(m, cs) })
+	return cs
+}
+
+func forgetComposer(m *Model, cs *composerState) {
+	if composerStates[m] == cs {
+		delete(composerStates, m)
+	}
+}
+
+// readOnlyWire 是当前只读范围的 wire 值（"" / "turn" / "session"）。
+func (cs *composerState) readOnlyWire() string { return cs.readOnly.Peek() }
+
+// readOnlyActive 报告是否启用了任一只读范围（顶部标记据此显示）。
+func (cs *composerState) readOnlyActive() bool { return cs.readOnly.Peek() != "" }
+
+// afterSubmit 在一次成功提交后收敛界面状态：「本轮只读」只活一条消息。
+func (cs *composerState) afterSubmit() {
+	if cs.readOnly.Peek() == ReadOnlyTurn.String() {
+		cs.readOnly.Set("")
+	}
+}
+
+// chatEnterToSubmit 给多行输入框装上与会话输入区同一套 Enter 语义：
+// Enter 发送、Shift+Enter / Ctrl+Enter 交给默认行为（换行 / 提交），
+// 输入法组合期间 Enter 不发送（MYGO_SCREENS §1；新对话页与会话页共用）。
+func chatEnterToSubmit(ta *ui.TextAreaElement, submit func()) {
+	ta.OnTextKey(func(k ui.TextKey) bool {
+		if k.Key != ui.KeyEnter || k.Mods&ui.Shift != 0 || k.Mods&ui.Ctrl != 0 {
+			return false
+		}
+		if ta != nil && ta.Composing() {
+			return false
+		}
+		submit()
+		return true
+	})
+}
+
+// readOnlySelect 是输入盒菜单里的只读范围选择（文字下拉，无新配色）。
+// 选项就是 wire 值，可访问名「只读范围」；真正的强制在服务端三处闸门。
+func readOnlySelect(m *Model) ui.Element {
+	cs := composerFor(m)
+	return ui.SelectNamed(cs.readOnly, func() []string {
+		out := make([]string, 0, len(AllReadOnlyScopes))
+		for _, r := range AllReadOnlyScopes {
+			out = append(out, r.String())
+		}
+		return out
+	}, func(wire string) string {
+		return ReadOnlyScopeOf(wire).Label()
+	}).Label("只读范围").Style(s.Width(formFieldMinWidth))
+}
+
+// readOnlyMarker 是顶部可见的只读标记：灰点 + 文字（本轮只读 / 会话只读）。
+// 没有新配色：状态点用中性灰，文字常在（01-natural-dialog.md「启用后显示可见标记」）。
+func readOnlyMarker(m *Model) {
+	cs := composerFor(m)
+	ui.Show(func() bool { return cs.readOnlyActive() }, func() {
+		ui.Row().Style(components.HRow, s.Gap(components.QuietGap), components.MotionAppear).Children(func() {
+			components.DynamicQuietStatus(
+				func() string { return ReadOnlyScopeOf(cs.readOnly.Get()).Label() },
+				func() components.Tone { return components.TonePending },
+			)
+		})
+	})
+}
+
 // sessionComposer 是会话底部的输入盒（MYGO_SCREENS §1；ui-restraint 克制版）：
 //
 //   - 一个大圆角盒（RadiusInput 16、1 DIP 控件线、无阴影），聚焦只把描边加深一档；
@@ -26,16 +166,23 @@ func sessionComposer(m *Model, a Actions) {
 	canSubmit := ui.NewMemo(func() bool {
 		return !running.Get() && draft.Get().valid()
 	})
+	cs := composerFor(m)
 
 	var ta *ui.TextAreaElement
 	submit := func() {
 		if !canSubmit.Peek() || (ta != nil && ta.Composing()) {
 			return
 		}
-		if a.OnSubmit != nil {
-			d := draft.Peek()
+		d := draft.Peek()
+		// 携带只读范围上抛（接线方未提供 OnSubmitScoped 时退回 OnSubmit，
+		// 范围信息由集成阶段接入，见 Lane C 报告的集成 TODO）。
+		if a.OnSubmitScoped != nil {
+			a.OnSubmitScoped(d.text, d.markdown, ReadOnlyScopeOf(cs.readOnly.Get()))
+		} else if a.OnSubmit != nil {
 			a.OnSubmit(d.text, d.markdown)
 		}
+		// 「本轮只读」只随这一条消息；「会话只读」保持到用户关闭。
+		cs.afterSubmit()
 	}
 	stop := func() {
 		if running.Peek() && a.OnStop != nil {
@@ -70,7 +217,8 @@ func sessionComposer(m *Model, a Actions) {
 			)
 
 			markdownChip(m, draft)
-			ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.MinWidth(0), s.Wrap(true)).Children(func() {
+				readOnlySelect(m)
 				ui.Text("强度").Style(components.MetaText, s.NoWrap(true), s.MarginRight(components.SpaceXS))
 				effortSegmented(m, a, "本轮思考强度").Tooltip(func() string { return m.Effort.Get().Hint() })
 				ui.Spacer()

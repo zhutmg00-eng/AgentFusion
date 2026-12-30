@@ -115,6 +115,10 @@ func TestShots(t *testing.T) {
 			{
 				m := demoModel(StateRunning)
 				tt := openShell(t, m, mode.dark, 1320, 860)
+				if err := tt.Click("本回合步骤"); err != nil {
+					t.Fatalf("展开合并步骤: %v", err)
+				}
+				tt.Advance(300 * time.Millisecond)
 				if err := tt.Click("运行 python check_release.py"); err != nil {
 					t.Fatalf("展开工具行: %v", err)
 				}
@@ -321,11 +325,11 @@ func TestShotsTimeline(t *testing.T) {
 				tt := openShell(t, missionModel(5), mode.dark, 1320, 860)
 				scrollTimelineBy(tt, -200)
 				writeShot(t, tt, "tl-02-5lanes-more-"+mode.suffix+".png")
-				if !tt.HasText("+3 个子代理") {
-					t.Errorf("缺 +N 卡: %q", tt.Texts())
+				if !tt.HasText("已执行") {
+					t.Errorf("缺合并步骤行: %q", tt.Texts())
 				}
-				if err := tt.Click("更多子代理"); err != nil {
-					t.Fatalf("展开 +N: %v", err)
+				if err := tt.Click("本回合步骤"); err != nil {
+					t.Fatalf("展开合并步骤: %v", err)
 				}
 				scrollTimelineBy(tt, 170)
 				writeShot(t, tt, "tl-03-5lanes-expanded-"+mode.suffix+".png")
@@ -347,8 +351,8 @@ func TestShotsTimeline(t *testing.T) {
 			{
 				tt := openShell(t, missionModel(3), mode.dark, 1320, 860)
 				scrollTimelineTop(tt)
-				if err := tt.Click("理解阶段步骤"); err != nil {
-					t.Fatalf("展开阶段: %v", err)
+				if err := tt.Click("本回合步骤"); err != nil {
+					t.Fatalf("展开合并步骤: %v", err)
 				}
 				tt.Advance(time.Second)
 				if err := tt.Click("思考过程"); err != nil {

@@ -95,6 +95,28 @@ func RowNote(item SessionSummary) string {
 	return item.State.Label()
 }
 
+// RowTrailingNote 是会话行尾的**唯一**优先状态（01-natural-dialog.md §03）。
+// 顺序：待审批或补充信息 > 异常 > 运行中 > 未读 > 时间；当前项解决后自动显示下一项
+// （纯函数：每次求值都取当前最高优先级）。全部不命中返回空串（行尾不显示）。
+//
+// unread 由调用方传入（左栏尚未接未读计数，接线见集成 TODO；传 false 即只有前四项）。
+func RowTrailingNote(item SessionSummary, unread bool) string {
+	switch {
+	case item.Approvals > 0:
+		return "待审批 " + itoa(item.Approvals)
+	case item.State == StateNeedsAttention:
+		return item.State.Label() // 需要处理（异常）
+	case item.State == StateRunning:
+		return "运行中"
+	case unread:
+		return "未读"
+	case item.UpdatedAt != "":
+		return item.UpdatedAt
+	default:
+		return ""
+	}
+}
+
 // ReviewQueue 是审阅队列：待验收分组里的会话，按左栏顺序。
 func ReviewQueue(ss []SessionSummary) []SessionSummary {
 	return GroupSessions(ss)[GroupReview]

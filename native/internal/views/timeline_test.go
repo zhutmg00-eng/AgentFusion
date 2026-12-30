@@ -124,42 +124,42 @@ func TestTimelineView(t *testing.T) {
 	if !tt.HasText("等待审批") || !tt.HasText("12.4 s") {
 		t.Errorf("步进条说明缺失: %q", tt.Texts())
 	}
-	if !tt.HasText("+3 个子代理") || !tt.HasText("主代理结论") {
-		t.Errorf("时间轴缺 +N 或结论卡: %q", tt.Texts())
+	if !tt.HasText("已执行 6 个步骤") {
+		t.Errorf("时间轴缺合并步骤行: %q", tt.Texts())
+	}
+	if tt.HasText("主代理结论") {
+		t.Error("自然时间轴不应再有「主代理结论」卡头")
 	}
 
-	// 折叠阶段：步骤默认不在树里，点开后出现、收起后消失。
+	// 合并步骤行：已完成步骤默认不在树里，点开后出现、收起后消失。
 	if tt.HasText("读取 web/js/settings.js") {
-		t.Error("已完成阶段的步骤默认应折叠")
+		t.Error("已完成的步骤默认应合并折叠")
 	}
-	if err := clickInTimeline(tt, "理解阶段步骤"); err != nil {
-		t.Fatalf("展开理解阶段: %v", err)
+	if err := clickInTimeline(tt, "本回合步骤"); err != nil {
+		t.Fatalf("展开合并步骤: %v", err)
 	}
 	tt.Advance(400 * time.Millisecond)
-	if !tt.HasText("读取 web/js/settings.js") || !tt.HasText("收起 3 个步骤") {
+	if !tt.HasText("读取 web/js/settings.js") || !tt.HasText("收起") {
 		t.Fatalf("展开后应出现步骤: %q", tt.Texts())
 	}
-	if err := clickInTimeline(tt, "理解阶段步骤"); err != nil {
-		t.Fatalf("收起理解阶段: %v", err)
+	if err := clickInTimeline(tt, "本回合步骤"); err != nil {
+		t.Fatalf("收起合并步骤: %v", err)
 	}
 	tt.Advance(400 * time.Millisecond)
 	if tt.HasText("读取 web/js/settings.js") {
 		t.Error("收起后步骤仍在")
 	}
 
-	// +N 卡点开：被折叠的子代理铺成完整卡片。
-	if tt.HasText("收集 Win11 设置页规范") {
-		t.Error("+N 里的任务默认不展开")
-	}
-	if err := clickInTimeline(tt, "更多子代理"); err != nil {
-		t.Fatalf("展开 +N: %v", err)
+	// 子代理是步骤行：已完成的收在合并行里，展开后可见（不再有 +N 卡与车道）。
+	if err := clickInTimeline(tt, "本回合步骤"); err != nil {
+		t.Fatalf("再展开合并步骤: %v", err)
 	}
 	tt.Advance(400 * time.Millisecond)
-	if !tt.HasText("收集 Win11 设置页规范") || !tt.HasText("已在下方展开 3 个子代理") {
-		t.Errorf("+N 展开后应显示完整卡片: %q", tt.Texts())
+	if !tt.HasText("委派 researcher") {
+		t.Errorf("展开后应看到子代理步骤行: %q", tt.Texts())
 	}
 
-	// 子代理状态变化：车道换色、汇合文字更新，不重建整块。
+	// 子代理状态变化：只重建变化的行，不大范围重建。
 	n := len(tt.Remakes())
 	d := *m.Current()
 	d.Blocks = append([]Block(nil), d.Blocks...)
@@ -170,9 +170,6 @@ func TestTimelineView(t *testing.T) {
 	}
 	m.SetDetail(&d)
 	tt.Advance(time.Second)
-	if !tt.HasText("3/5 已返回") {
-		t.Errorf("汇合进度未更新: %q", tt.Texts())
-	}
 	for _, r := range tt.Remakes()[n:] {
 		if r.Made > 32 {
 			t.Errorf("状态变化重建过大: %s 造了 %d 个节点（%s）", r.At, r.Made, r.Cause)

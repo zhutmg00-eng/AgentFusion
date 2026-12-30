@@ -54,8 +54,8 @@ func TestNewTaskPanelInboxCtrlEnterAndIME(t *testing.T) {
 	}
 
 	// 输入法组合期间 Ctrl+Enter 不提交；提交组合后 Ctrl+Enter 提交。
-	if err := tt.Focus("任务描述"); err != nil {
-		t.Fatalf("聚焦任务描述: %v", err)
+	if err := tt.Focus("新对话输入"); err != nil {
+		t.Fatalf("聚焦输入框: %v", err)
 	}
 	tt.Type("整理")
 	tt.Compose("fabu", 4)
@@ -147,9 +147,9 @@ func TestNewTaskHidesInspector(t *testing.T) {
 	if !ok {
 		t.Fatalf("缺「等你处理」: %q", tt.Texts())
 	}
-	prompt, ok := tt.Find("任务描述")
+	prompt, ok := tt.Find("新对话输入")
 	if !ok {
-		t.Fatal("缺任务描述")
+		t.Fatal("缺输入框")
 	}
 	if inbox.X < prompt.X+prompt.W {
 		t.Fatalf("1320 宽「等你处理」应在主列右侧: inbox=%+v prompt=%+v", inbox, prompt)

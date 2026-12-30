@@ -7,6 +7,7 @@ import (
 	"time"
 
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
@@ -22,6 +23,10 @@ type Actions struct {
 	// OnSubmit 提交追问（或在未提供 OnCreateTask 时提交新任务）。
 	// 只有服务端受理成功后，调用方才 ClearDraft。
 	OnSubmit func(text, markdown string)
+	// OnSubmitScoped 是带只读范围的提交（01-natural-dialog.md §02「用户对权限有最终控制」）：
+	// scope ∈ {ReadOnlyOff, ReadOnlyTurn, ReadOnlySession}，wire 值 "" / "turn" / "session"。
+	// 未接线（nil）时输入区退回 OnSubmit——范围随消息发送的接线点见 Lane C 集成 TODO。
+	OnSubmitScoped func(text, markdown string, scope ReadOnlyScope)
 	// OnCreateTask 提交新任务表单（含预设、项目、标题、资料条、思考强度）。
 	OnCreateTask func(req NewTaskSubmit)
 	// OnPickAttachments 打开系统文件对话框选择并校验参考资料。
@@ -249,7 +254,7 @@ func center(m *Model, a Actions, compact *ui.Signal[bool]) {
 			sessionHeader(m, a)
 			components.Rule()
 			sessionFeedbackBanners(m)
-			sessionTimeline(m, a)
+			chatTimeline(m, a)
 			approvalBar(m, a)
 			composer(m, a)
 		}, func() {
@@ -282,6 +287,7 @@ func sessionHeader(m *Model, a Actions) {
 	ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0), s.Shrink(0)).Children(func() {
 		ui.Row().Style(components.HRow, s.Gap(components.SpaceXS)).Children(func() {
 			taskMetadata(m)
+			readOnlyMarker(m) // 只读启用后的顶部可见标记（本轮只读 / 会话只读）
 			ui.Spacer()
 			ui.Show(ready, func() {
 				components.ButtonOf(components.ButtonAccent, "验收", components.IconCheck, func() {
@@ -311,8 +317,26 @@ func sessionHeader(m *Model, a Actions) {
 				}).Tooltip("删除")
 			})
 		})
-		taskStepper(m) // 六阶段步进条（timeline.go）
+		// 普通问答不显示六阶段步进条（01-natural-dialog.md §03）：整段会话只有
+		// 用户消息与助手正文时就是一场对话；有执行步骤的会话仍用步进条交代进度。
+		ui.Show(func() bool { return !IsPlainConversation(m.Detail.Get()) }, func() {
+			taskStepper(m) // 六阶段步进条（timeline.go）
+		})
 	})
+}
+
+// IsPlainConversation 报告一个会话是否自始至终只有对话（用户消息 + 助手正文，
+// 没有思考、工具、子代理或审批块）。纯函数，供步进条与时间轴共用。
+func IsPlainConversation(d *SessionDetail) bool {
+	if d == nil || len(d.Blocks) == 0 {
+		return false
+	}
+	for _, b := range d.Blocks {
+		if b.Kind != KindText {
+			return false
+		}
+	}
+	return true
 }
 
 func taskMetadata(m *Model) {
@@ -375,6 +399,290 @@ func banner(text string, tone components.Tone, action string, onClick func()) {
 }
 
 // ---------- 时间轴：见 timeline.go ----------
+
+// ---------- 自然对话时间轴（01-natural-dialog.md §03，Lane C） ----------
+
+// chatRowKind 是自然时间轴的一行种类。
+type chatRowKind int
+
+const (
+	chatUser chatRowKind = iota // 用户消息（浅底块）
+	chatFold                    // 本回合已完成步骤合并行「已执行 N 个步骤」
+	chatStep                    // 进行中 / 失败 / 停止的步骤（当前动作，展开可见证据）
+	chatText                    // 助手正文（分块 Markdown；普通问答直接排版，无结论卡头）
+)
+
+// chatRow 是自然时间轴虚拟列表的一行。
+type chatRow struct {
+	Key     string
+	Kind    chatRowKind
+	Row     TimelineRow // chatUser / chatText：分块行（跨块复制沿用 chunks.go）
+	Block   Block      // chatStep：步骤块
+	Steps   int        // chatFold：合并的已完成步骤数
+	Digest  string     // chatFold：步骤摘要（读取 2 · 运行 1）
+	FoldKey string     // chatFold：展开状态键（会话/回合）
+	Turn    int        // 所属回合序号（0 起）
+}
+
+func chatRowsEqual(a, b []chatRow) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := a[i], b[i]
+		if x.Key != y.Key || x.Kind != y.Kind || x.Turn != y.Turn || x.Steps != y.Steps ||
+			x.Digest != y.Digest || x.FoldKey != y.FoldKey || !x.Row.Equal(y.Row) || x.Block != y.Block {
+			return false
+		}
+	}
+	return true
+}
+
+// BuildChatRows 把会话块按「回合」投影成自然时间轴的行（纯函数，便于测试）。
+//
+//   - 一条用户消息开启一个回合；回合内的块都属于它（开头没有用户消息的块归回合 -1）。
+//   - 已完成（Done）的步骤合并成一个 chatFold 行「已执行 N 个步骤」，放在用户消息之后、
+//     其余内容之前（单个完成步骤不值得折叠，照常显示为步骤行）；展开可见每个步骤的证据。
+//   - 未完成的步骤（运行中 / 等待 / 失败 / 停止）逐行显示——「展开当前动作」。
+//   - 助手正文按块排版：普通问答没有步骤也没有结论卡头，直接是正文。
+func BuildChatRows(d *SessionDetail, liveID string) []chatRow {
+	if d == nil || len(d.Blocks) == 0 {
+		return nil
+	}
+	rows := ExpandTimelineRows(d.Blocks, liveID)
+	byBlock := map[string][]TimelineRow{}
+	for _, r := range rows {
+		byBlock[r.SourceBlockID] = append(byBlock[r.SourceBlockID], r)
+	}
+	var out []chatRow
+	turn := -1
+	turnHasUser := false
+	doneIdx := []int{} // 本回合已完成步骤的块下标
+	flushFold := func() {
+		if len(doneIdx) < 2 {
+			// 单个完成步骤不折叠：按原顺序作为步骤行输出。
+			for _, bi := range doneIdx {
+				b := d.Blocks[bi]
+				if rs := byBlock[b.ID]; len(rs) > 0 {
+					out = append(out, chatRow{Key: rs[0].Key, Kind: chatStep, Block: b, Row: rs[0], Turn: turn})
+				}
+			}
+			doneIdx = doneIdx[:0]
+			return
+		}
+		key := d.ID + "/turn/" + itoa(turn)
+		out = append(out, chatRow{
+			Key: "fold:" + key, Kind: chatFold, Turn: turn,
+			Steps:  len(doneIdx),
+			Digest: StepDigest(d.Blocks, doneIdx),
+			FoldKey: key,
+		})
+		doneIdx = doneIdx[:0]
+	}
+	for i, b := range d.Blocks {
+		switch {
+		case b.Kind == KindText && b.User:
+			flushFold()
+			turn++
+			turnHasUser = true
+			if rs := byBlock[b.ID]; len(rs) > 0 {
+				out = append(out, chatRow{Key: rs[0].Key, Kind: chatUser, Row: rs[0], Turn: turn})
+			}
+		case b.Kind == KindText:
+			for _, r := range byBlock[b.ID] {
+				out = append(out, chatRow{Key: r.Key, Kind: chatText, Row: r, Turn: turn})
+			}
+		default:
+			if b.Status == StatusDone {
+				doneIdx = append(doneIdx, i)
+				continue
+			}
+			flushFold() // 未完成步骤出现在合并行之后：先结算已完成部分
+			if rs := byBlock[b.ID]; len(rs) > 0 {
+				out = append(out, chatRow{Key: rs[0].Key, Kind: chatStep, Block: b, Row: rs[0], Turn: turn})
+			} else {
+				out = append(out, chatRow{Key: b.ID, Kind: chatStep, Block: b, Turn: turn})
+			}
+		}
+	}
+	flushFold()
+	_ = turnHasUser
+	return out
+}
+
+// chatTimeline 是自然对话时间轴：按回合组织，普通问答直接是正文，
+// 多步执行合并已完成步骤、展开当前动作；审批卡仍在输入区上方（approval.go）。
+func chatTimeline(m *Model, a Actions) {
+	_ = a
+	folds := &foldSet{m: map[string]*ui.Signal[bool]{}}
+	liveActiveID := ui.NewMemo(func() string {
+		l := m.Live.Get()
+		if l.Done {
+			return ""
+		}
+		return l.BlockID
+	})
+	items := ui.NewMemoFunc(func() []chatRow {
+		return BuildChatRows(m.Detail.Get(), liveActiveID.Get())
+	}, chatRowsEqual)
+	rows := ui.NewMemoFunc(func() []TimelineRow {
+		its := items.Get()
+		out := make([]TimelineRow, len(its))
+		for i, it := range its {
+			if it.Kind == chatUser || it.Kind == chatText || it.Kind == chatStep {
+				out[i] = it.Row
+			}
+		}
+		return out
+	}, timelineRowsEqual)
+	var list *ui.ListElement[chatRow, string]
+	hold := func() {
+		if list != nil {
+			list.ScrollBy(-1)
+		}
+	}
+	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+		ui.Show(func() bool { return m.Detail.Get() != nil }, func() {
+			ui.Show(func() bool { return len(items.Get()) > 0 }, func() {
+				ui.ZStack().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Align(s.Stretch), s.Justify(s.Start)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0)).
+						Selectable().
+						CopyData(func(parts []ui.SelectedText) transfer.Data {
+							return CopyTimelineSelection(rows.Peek(), parts)
+						}).
+						Children(func() {
+							list = ui.List(items, func(r chatRow) string { return r.Key }, func(r chatRow, _ ui.ListRow) {
+								chatRowView(m, r, folds, hold)
+							}).FollowEnd().Label("消息时间线").
+								RowStyle(s.Padding(0, components.SpaceS, 0, components.SpaceS)).
+								Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
+						})
+					ui.Show(func() bool { return list != nil && !list.AtEnd() }, func() {
+						ui.Row().Style(
+							s.Position(s.Absolute), s.Right(components.SpaceM), s.Bottom(components.SpaceM),
+							components.MotionAppear,
+						).Children(func() {
+							components.ButtonOf(components.ButtonStandard, "回到最新", components.IconChevD, func() {
+								if list != nil {
+									list.ScrollToEnd()
+								}
+							}).Style(s.Background(components.CardColor), s.Radius(components.RadiusPill), components.ShadowFlyout)
+						})
+					})
+				})
+			}, func() {
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
+					components.BodyStrong("这个对话还没有消息").Style(s.TextColor(components.Text2Color))
+					components.Muted("在下面写下要求，Enter 发送，Shift+Enter 换行。")
+				})
+			})
+		}, func() {
+			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
+				components.Muted("正在加载对话内容…")
+			})
+		})
+	})
+}
+
+// chatRowView 渲染自然时间轴的一行。
+func chatRowView(m *Model, r chatRow, folds *foldSet, hold func()) {
+	switch r.Kind {
+	case chatUser:
+		components.RailRow(components.RailOpts{Gap: components.SpaceM}, func() {
+			ui.Column().Style(
+				components.WashSurface,
+				s.Padding(components.WashPadY, components.WashPadX), s.Gap(components.SpaceXS), s.Shrink(0),
+			).Children(func() {
+				ui.Text("我的要求").Unselectable().Style(components.MetaText)
+				ui.Text(r.Row.Block.Body).Selectable().Style(s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightReading), s.TextColor(components.TextColor))
+			})
+		})
+	case chatFold:
+		open := folds.get(r.FoldKey)
+		steps, digest := itoa(r.Steps), r.Digest
+		components.FoldRow(open, "本回合步骤", func() string {
+			if open.Get() {
+				return "已执行 " + steps + " 个步骤 · 收起"
+			}
+			if digest == "" {
+				return "已执行 " + steps + " 个步骤"
+			}
+			return "已执行 " + steps + " 个步骤 · " + digest
+		}, hold)
+	case chatStep:
+		chatStepRow(r, hold)
+	case chatText:
+		chatTextRow(m, r)
+	}
+}
+
+// chatStepRow 是一行步骤（当前动作或未完成步骤）：复用 timeline.go 的动词图标与
+// 步骤行组件，单击展开输入摘要与结果（证据）。
+func chatStepRow(r chatRow, hold func()) {
+	b := r.Block
+	verb := StepVerb(b)
+	p := components.StepProps{
+		Icon: verbIcons[verb], Tone: b.Status.Tone(), Time: b.ElapsedLabel(),
+		Head: true, Tail: true, OnExpand: hold,
+	}
+	if b.Status != StatusDone {
+		p.Status = b.Status.Label()
+	}
+	switch b.Kind {
+	case KindThinking:
+		p.Label, p.Target, p.Italic = "思考过程", firstLine(b.Body, 48), true
+	case KindApproval:
+		p.Label = "审批记录 · " + b.Title
+		p.Target = b.Target
+		p.Status = ""
+	case KindSubagent:
+		p.Label = "委派 " + b.Title
+		if b.Target != "" {
+			p.Label = "委派 " + b.Title + " · " + firstLine(b.Target, 32)
+		}
+	default:
+		p.Label = b.Title
+		if b.Target != "" {
+			p.Label = b.Title + " " + b.Target
+		}
+	}
+	open := ui.NewSignal(false)
+	components.StepRow(open, p, func() {
+		switch {
+		case b.Kind == KindApproval && b.Decision != "":
+			components.StepDetailText("裁决：" + b.Decision)
+		case b.Body == "":
+			components.Muted("暂无详情。")
+		default:
+			components.StepDetailText(b.Body)
+		}
+	})
+}
+
+// chatTextRow 是助手正文：直接排版（普通问答没有「主代理结论」卡头）；
+// 最后一条流式正文按字揭示，封口后切为完成态。多步回合的正文同样是正文。
+func chatTextRow(m *Model, r chatRow) {
+	srcID := r.Row.SourceBlockID
+	live := func() bool {
+		l := m.Live.Get()
+		return l.BlockID == srcID && !l.Done
+	}
+	components.RailRow(components.RailOpts{Gap: components.SpaceM}, func() {
+		ui.Column().Style(s.Gap(6), s.MinWidth(0), s.Shrink(0)).Children(func() {
+			ui.Show(live, func() {
+				markdown.Stream(
+					func() string { return m.Live.Get().Text },
+					func() bool { return m.Live.Get().Done },
+					&mdOptions,
+				)
+			}, func() {
+				if r.Row.Block.Body != "" {
+					markdown.View(r.Row.Block.Body, &mdChunkOptions)
+				}
+			})
+		})
+	})
+}
 
 // ---------- 审批条：见 approval.go ----------
 

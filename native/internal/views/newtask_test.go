@@ -24,25 +24,16 @@ func TestNewTaskPanelPresetsAttachmentsAndDisableRules(t *testing.T) {
 	defer tt.Close()
 
 	// Empty selection enters New Task panel with accessible names.
-	for _, name := range []string{"任务描述", "新任务项目", "任务标题", "添加资料", "开始任务"} {
+	for _, name := range []string{"新对话输入", "新任务项目", "只读范围", "添加资料", "发送"} {
 		if _, ok := tt.AccessNamed(name); !ok {
 			t.Errorf("新任务面板缺少可访问名称 %q", name)
 		}
 	}
 
 	// Empty prompt -> submit button disabled.
-	btn, ok := tt.AccessByRole(ui.RoleButton, "开始任务")
+	btn, ok := tt.AccessByRole(ui.RoleButton, "发送")
 	if !ok || !btn.Disabled {
-		t.Fatalf("空内容时「开始任务」应禁用: ok=%v disabled=%v", ok, btn.Disabled)
-	}
-
-	// Switch preset to document.
-	if err := tt.Click("文档交付"); err != nil {
-		t.Fatalf("切换预设: %v", err)
-	}
-	tt.Advance(50 * time.Millisecond)
-	if m.NewTaskPreset.Peek() != "document" {
-		t.Fatalf("预设未切换: %q", m.NewTaskPreset.Peek())
+		t.Fatalf("空内容时「发送」应禁用: ok=%v disabled=%v", ok, btn.Disabled)
 	}
 
 	// Validation: reject unsupported extension, > 100 KiB, and > 3 files.
@@ -87,34 +78,33 @@ func TestNewTaskPanelPresetsAttachmentsAndDisableRules(t *testing.T) {
 	long := "  # 任务\r\n" + strings.Repeat("测", 16001) + "\n"
 	m.SetDraft(long)
 	tt.Advance(50 * time.Millisecond)
-	if btn, _ := tt.AccessByRole(ui.RoleButton, "开始任务"); btn.Disabled || !tt.HasText("发送为长文本.md") {
+	if btn, _ := tt.AccessByRole(ui.RoleButton, "发送"); btn.Disabled || !tt.HasText("发送为长文本.md") {
 		t.Fatal("长文应能作为 Markdown 提交")
 	}
-	if err := tt.Click("开始任务"); err != nil || len(created) != 1 || created[0].Prompt != "" || created[0].Markdown != long || len(created[0].Inputs) != 2 {
+	if err := tt.Click("发送"); err != nil || len(created) != 1 || created[0].Prompt != "" || created[0].Markdown != long || len(created[0].Inputs) != 2 {
 		t.Fatal("长文需完整保留，并与普通资料一起提交")
 	}
 	created = nil
 
 	// Valid prompt + submitting state disables submit.
 	m.SetDraft("撰写 W3 发布说明")
-	m.NewTaskTitle.Set("W3 说明")
 	m.NewTaskSubmitting.Set(true)
 	tt.Advance(50 * time.Millisecond)
-	if btn, _ := tt.AccessByRole(ui.RoleButton, "开始任务"); !btn.Disabled {
+	if btn, _ := tt.AccessByRole(ui.RoleButton, "发送"); !btn.Disabled {
 		t.Fatal("提交中应禁用提交按钮")
 	}
 
 	// Ready to submit -> invokes OnCreateTask with full form payload.
 	m.NewTaskSubmitting.Set(false)
 	tt.Advance(50 * time.Millisecond)
-	if err := tt.Click("开始任务"); err != nil {
-		t.Fatalf("点击开始任务: %v", err)
+	if err := tt.Click("发送"); err != nil {
+		t.Fatalf("点击发送: %v", err)
 	}
 	if len(created) != 1 {
 		t.Fatalf("应触发一次创建: %d", len(created))
 	}
 	got := created[0]
-	if got.Prompt != "撰写 W3 发布说明" || got.Preset != "document" || got.Title != "W3 说明" || len(got.Inputs) != 2 {
+	if got.Prompt != "撰写 W3 发布说明" || got.Preset != "collaborate" || got.Title != "" || len(got.Inputs) != 2 {
 		t.Fatalf("提交载荷不对: %+v", got)
 	}
 	if u := tt.Untracked(); len(u) > 0 {
