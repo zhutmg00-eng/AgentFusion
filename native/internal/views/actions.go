@@ -106,6 +106,10 @@ type Actions struct {
 	// 产物页（Wave 2 / BUG-04 接线）。
 	// OnOpenArtifacts 在用户点左栏「产物」后调用（入口拉首页分组；页面已切好）。
 	OnOpenArtifacts func()
+	// OnNeedAllArtifacts 在产物首页第一次切到「类型」分组或开始搜索时调用（之后每次进入首页、
+	// 且仍处于类型分组或搜索中时再调用一次）：入口这时才按项目补读全量成果，只看「项目」分组
+	// 的用户不付出逐项目读取的代价（ui-polish-2 第 2 轮默认，可逆）。
+	OnNeedAllArtifacts func()
 	// OnOpenArtifactsProject 点击项目分组进入项目产物页（入口拉项目分页）。
 	OnOpenArtifactsProject func(projectID string)
 	// OnLoadMoreArtifacts 项目页加载下一页。

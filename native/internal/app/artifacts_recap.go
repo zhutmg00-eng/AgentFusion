@@ -44,6 +44,8 @@ func (c *Controller) cancelRecapLocked() {
 
 // actionOpenArtifacts 拉取 GET /api/artifacts 首页按项目分组。
 func (c *Controller) actionOpenArtifacts() {
+	// 视图可能先于本调用挂载并已处于「类型」分组 / 搜索中：用 Peek 读一次当前选择，作为本代的初始请求。
+	needAll := c.model.Artifacts.GroupBy.Peek() == views.ArtifactsByType || strings.TrimSpace(c.model.Artifacts.Query.Peek()) != ""
 	c.mu.Lock()
 	api, offline := c.api, c.conn.Offline()
 	base := c.runCtx
@@ -58,6 +60,8 @@ func (c *Controller) actionOpenArtifacts() {
 		ctx, cancel = context.WithTimeout(base, c.opts.RequestTimeout)
 		c.artifactsCancel = cancel
 	}
+	// 新一代首页：全量懒加载状态清零；视图若仍在「类型」分组或搜索中，挂载时会再请求一次。
+	c.artHome, c.artHomeBase, c.artNeedAll, c.artAllStarted = nil, base, needAll, false
 	c.mu.Unlock()
 
 	if api == nil || offline {
@@ -105,8 +109,41 @@ func (c *Controller) actionOpenArtifacts() {
 			c.model.Artifacts.Loading.Set(false)
 			c.model.Artifacts.SetGroups(groups)
 		})
-		c.loadAllArtifacts(api, base, gen, groups)
+		c.mu.Lock()
+		if c.artifactsGen.Stale(gen) {
+			c.mu.Unlock()
+			return
+		}
+		c.artHome = groups
+		start := c.artNeedAll && !c.artAllStarted
+		c.artAllStarted = c.artAllStarted || start
+		c.mu.Unlock()
+		if start {
+			c.loadAllArtifacts(api, base, gen, groups)
+		}
 	}()
+}
+
+// actionNeedAllArtifacts 是视图的懒加载请求：首页切到「类型」分组或开始搜索时调用。首页分组已到
+// 就立刻逐项目补读全量；还没到就记下请求，等分组到达后再读。同一代次只读一次。
+func (c *Controller) actionNeedAllArtifacts() {
+	c.mu.Lock()
+	api, offline := c.api, c.conn.Offline()
+	c.artNeedAll = true
+	gen := c.artifactsGen.Current()
+	groups, base := c.artHome, c.artHomeBase
+	start := groups != nil && !c.artAllStarted && api != nil && !offline
+	if start {
+		c.artAllStarted = true
+	}
+	c.mu.Unlock()
+	if !start {
+		return
+	}
+	if base == nil {
+		base = context.Background()
+	}
+	go c.loadAllArtifacts(api, base, gen, groups)
 }
 
 // artifactsAllPerProject 是首页全量回填时每个项目读取的上限（一页）；artifactsAllProjects
@@ -117,7 +154,7 @@ const (
 	artifactsAllWorkers    = 3
 )
 
-// loadAllArtifacts 在首页分组到达后，按项目各读一页成果（现有 GET /api/artifacts/project/:id，
+// loadAllArtifacts 在首页分组到达且视图请求全量后（切到「类型」分组或搜索），按项目各读一页成果（现有 GET /api/artifacts/project/:id，
 // 零模型调用），合并成全量列表回填 Artifacts.All：首页的「类型」分组与搜索因此覆盖全部成果。
 // 任何一个项目失败都只是少了那个项目的全量（首页照常用它的最近几份）；用户离开首页或首页
 // 重新加载（代次变化）时丢弃结果。

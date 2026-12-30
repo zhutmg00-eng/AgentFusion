@@ -289,3 +289,31 @@ func hasExactText(tt *ui.Tester, s string) bool {
 	}
 	return false
 }
+
+// TestArtifactsGalleryLazyAll：全量成果懒加载——停在「项目」分组时不请求；切到「类型」或输入搜索词
+// 才调用 OnNeedAll（第 2 轮默认，入口这时才逐项目补读）。
+func TestArtifactsGalleryLazyAll(t *testing.T) {
+	m := NewArtifactsModel()
+	m.SetGroups(polishArtifactGroups())
+	calls := 0
+	tt := openArtifactsPage(t, m, ArtifactsActions{OnNeedAll: func() { calls++ }, OnOpenProject: func(string) {}}, 1200, 900)
+	defer tt.Close()
+	tt.Advance(100 * time.Millisecond)
+	if calls != 0 {
+		t.Fatalf("「项目」分组不应请求全量，calls=%d", calls)
+	}
+	if err := tt.Click("类型"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	if calls != 1 {
+		t.Fatalf("切到「类型」应请求一次全量，calls=%d", calls)
+	}
+	m.GroupBy.Set(ArtifactsByProject)
+	tt.Advance(100 * time.Millisecond)
+	m.Query.Set("图标")
+	tt.Advance(100 * time.Millisecond)
+	if calls != 2 {
+		t.Fatalf("开始搜索应再请求一次（入口按代次去重），calls=%d", calls)
+	}
+}

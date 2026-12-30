@@ -221,15 +221,21 @@ type Controller struct {
 	connStop  context.CancelFunc
 	selected  string
 
-	snap               state.Snapshot
-	pending            map[string]*streamUpdate // per open block; protected by mu, sealed by a structural publish
-	dedupe             *state.Dedupe
-	gen                state.Generation
-	recapGen           state.Generation
-	artifactsGen       state.Generation
-	artPreviewGen      state.Generation
-	recapCancel        context.CancelFunc
-	artifactsCancel    context.CancelFunc
+	snap            state.Snapshot
+	pending         map[string]*streamUpdate // per open block; protected by mu, sealed by a structural publish
+	dedupe          *state.Dedupe
+	gen             state.Generation
+	recapGen        state.Generation
+	artifactsGen    state.Generation
+	artPreviewGen   state.Generation
+	recapCancel     context.CancelFunc
+	artifactsCancel context.CancelFunc
+	// 产物首页全量懒加载（mu 保护）：artHome 是当前代次已到达的首页分组（nil = 还没到），
+	// artNeedAll 表示视图已请求全量，artAllStarted 防止同一代次重复逐项目读取。
+	artHome            []views.ArtifactGroup
+	artHomeBase        context.Context
+	artNeedAll         bool
+	artAllStarted      bool
 	artPreviewCancel   context.CancelFunc
 	artProjectID       string
 	artProjectName     string
@@ -1483,6 +1489,7 @@ func (c *Controller) buildActions() views.Actions {
 		OnChangeEffort:          c.actionChangeEffort,
 		LoadPreview:             c.loadPreview,
 		OnOpenArtifacts:         c.actionOpenArtifacts,
+		OnNeedAllArtifacts:      c.actionNeedAllArtifacts,
 		OnOpenArtifactsProject:  c.actionOpenArtifactsProject,
 		OnLoadMoreArtifacts:     c.actionLoadMoreArtifacts,
 		OnOpenArtifact:          c.actionOpenArtifact,

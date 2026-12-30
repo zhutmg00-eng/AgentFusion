@@ -38,6 +38,8 @@ type ArtifactsActions struct {
 	// OnExcerpt 按需回填一份文档 / 网页 / 代码 / 表格类成果开头的文字（卡片的首屏预览）；
 	// 每份成果只请求一次，拿不到时保持文件类型图标。
 	OnExcerpt func(id string)
+	// OnNeedAll 在首页需要全量成果时调用（切到「类型」分组或搜索词非空）：入口懒加载逐项目全量。
+	OnNeedAll func()
 }
 
 // artifactsPageFrame 是产物页正文的统一外框：居中、最大宽度、页面内边距与分区间距。
@@ -63,6 +65,16 @@ func ArtifactsPage(m *ArtifactsModel, a ArtifactsActions) func() {
 			return artifactSections(matched.Get(), m.Groups.Get(), m.GroupBy.Get(), searching.Get())
 		}, artifactSectionsEqual)
 		hasAny := func() bool { return len(pool.Get()) > 0 }
+		// 全量成果懒加载：只有切到「类型」分组或开始搜索时才请入口逐项目补读（「项目」分组只要
+		// 首页的最近几份）。Watch 在挂载时也跑一次，回到首页时若仍在类型分组 / 搜索中会再请一次，
+		// 入口按首页代次去重。
+		ui.Watch(func() bool {
+			return m.GroupBy.Get() == ArtifactsByType || strings.TrimSpace(m.Query.Get()) != ""
+		}, func(need, _ bool) {
+			if need && a.OnNeedAll != nil {
+				a.OnNeedAll()
+			}
+		})
 
 		ui.ScrollView().Label("产物").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
 			ui.Column().Style(artifactsPageFrame).Children(func() {

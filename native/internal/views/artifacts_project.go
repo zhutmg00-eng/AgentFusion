@@ -76,7 +76,7 @@ func ArtifactsProjectPage(m *ArtifactsModel, a ArtifactsActions) func() {
 								components.IconButton("返回产物", components.IconChevL, a.OnBack).Tooltip("返回产物")
 							}
 							ui.Text(func() string { return header.Get()[0] }).Style(components.SubtitleText, s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
-							ui.Text(func() string { return header.Get()[1] + " 份成果" }).Style(components.MetaText, s.NoWrap(true), s.Shrink(0), s.MarginLeft(components.SpaceXS))
+							ui.Text(func() string { return header.Get()[1] + " 份" }).Style(components.MetaText, s.NoWrap(true), s.Shrink(0), s.MarginLeft(components.SpaceXS))
 						})
 						ui.Row().Style(components.HRow, s.Width(s.Fill)).Children(func() {
 							components.SearchField(m.Filter, "名称筛选", "按名称筛选")
@@ -147,6 +147,7 @@ func artifactsActionsOf(m *Model, a Actions) ArtifactsActions {
 			}
 		},
 		OnLoadMore: a.OnLoadMoreArtifacts,
+		OnNeedAll:  a.OnNeedAllArtifacts,
 		OnOpenArtifact: func(id string) {
 			if a.OnOpenArtifact != nil {
 				a.OnOpenArtifact(id)

@@ -16,8 +16,9 @@ import (
 )
 
 // TestArtifactsGalleryBackfill 验证 ui-polish-2 产物页的三个可选回填都只用现有端点（零模型调用）：
-//   - 首页分组到达后按项目各读一页（GET /api/artifacts/project/:id），合并成全量列表回填 Artifacts.All，
-//     每份成果带项目名与可排序的交付时间；
+//   - 首页分组到达后不逐项目读取；视图请求全量（切到「类型」分组或搜索，OnNeedAllArtifacts）后
+//     才按项目各读一页（GET /api/artifacts/project/:id），合并成全量列表回填 Artifacts.All，
+//     每份成果带项目名与可排序的交付时间（第 2 轮起改为懒加载：断言由「打开即读」改为「请求后才读」）；
 //   - LoadArtifactExcerpt 读 /preview 的开头原文，二进制返回空串；
 //   - LoadArtifactThumb 读 /raw 并缩放解码为位图，坏数据返回 nil。
 func TestArtifactsGalleryBackfill(t *testing.T) {
@@ -98,6 +99,12 @@ func TestArtifactsGalleryBackfill(t *testing.T) {
 	waitFor(t, "进入工作台", func() bool { return c.Phase() == PhaseWorkbench })
 
 	c.Actions().OnOpenArtifacts()
+	waitFor(t, "首页分组", func() bool { return len(c.Model().Artifacts.Groups.Peek()) == 1 })
+	if n := projectReads.Load(); n != 0 {
+		t.Fatalf("只看「项目」分组时不应逐项目读取，读了 %d 次", n)
+	}
+	c.Actions().OnNeedAllArtifacts()
+	c.Actions().OnNeedAllArtifacts() // 同一代次重复请求只读一次
 	waitFor(t, "全量列表回填", func() bool { return len(c.Model().Artifacts.All.Peek()) == 4 })
 	if n := projectReads.Load(); n != 1 {
 		t.Errorf("首页应按项目各读一页，读了 %d 次", n)
