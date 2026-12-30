@@ -3,7 +3,7 @@ package views
 import "testing"
 
 // TestShotsRestraint 出 ui-restraint 的对照截图（与改动前 tl-01 同场景）：
-// 运行中会话（3 子代理 + 审批）、新任务页、审阅队列，明暗各一张。
+// 运行中会话（3 子代理 + 审批）、新任务页、审阅队列、设置 › 模型连接，明暗各一张。
 // 只在设置 AF_SHOTS_DIR 时写文件，文件名 after-*.png（暗色带 -dark 后缀）。
 func TestShotsRestraint(t *testing.T) {
 	for _, mode := range []struct {
@@ -46,6 +46,22 @@ func TestShotsRestraint(t *testing.T) {
 					t.Fatal(err)
 				}
 				writeShot(t, tt, "after-review"+mode.suffix+".png")
+				tt.Close()
+			}
+			{
+				m := demoModel(StateStopped)
+				m.SetSettings(SettingsState{
+					Provider: "openai", GatewayURL: "https://api.openai.com/v1", Model: "gpt-x",
+					APIKeyConfigured: true, CredentialPersistence: "os", ApprovalMode: "smart",
+					Models: []ModelOption{{ID: "gpt-x"}, {ID: "gpt-x-mini"}}, GatewayOK: true,
+					ModelNotice: "已保存连接。",
+				}, true)
+				m.OpenSettings(SettingsModel)
+				tt := openShell(t, m, mode.dark, 1320, 860)
+				writeShot(t, tt, "after-settings"+mode.suffix+".png")
+				if !tt.HasText("模型连接") {
+					t.Errorf("设置缺内容: %q", tt.Texts())
+				}
 				tt.Close()
 			}
 		})

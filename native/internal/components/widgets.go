@@ -383,7 +383,7 @@ func Segmented(sel *ui.Signal[int], label string, options ...string) ui.Element 
 				})
 				ui.Text(opt).Style(styleBody, s.NoWrap(true), MotionStatus, s.TextColor(func() s.Color {
 					if selected() {
-						return TextColor
+						return AccentTextColor
 					}
 					return Text2Color
 				}))

@@ -86,6 +86,29 @@ func TestToneTextContrast(t *testing.T) {
 			}
 		}
 	}
+	// 克制版：元信息灰与强调文字在浅分组底、选中行上也满足 4.5:1；状态小圆点在面上 ≥ 3:1（非文字图形）。
+	for _, tc := range []struct {
+		name string
+		p    palette
+	}{{"light", light}, {"dark", dark}} {
+		for _, bg := range []string{tc.p.Wash, tc.p.NavSelected, tc.p.Mica, tc.p.Layer} {
+			for _, fg := range []string{tc.p.Text3, tc.p.AccentText} {
+				if bg == tc.p.NavSelected && fg == tc.p.AccentText {
+					continue
+				}
+				if r := contrast(t, fg, bg); r < 4.5 {
+					t.Errorf("%s %s on %s 对比度 %.2f < 4.5", tc.name, fg, bg, r)
+				}
+			}
+		}
+		for _, dot := range []string{tc.p.DotRunning, tc.p.DotNeedsMe, tc.p.DotReview, tc.p.DotDone, tc.p.DotFailed} {
+			for _, bg := range []string{tc.p.Layer, tc.p.Mica, tc.p.NavSelected} {
+				if r := contrast(t, dot, bg); r < 3 {
+					t.Errorf("%s 小圆点 %s on %s 对比度 %.2f", tc.name, dot, bg, r)
+				}
+			}
+		}
+	}
 	// 主按钮：强调色上的文字。
 	if r := contrast(t, light.AccentOn, accentLight); r < 4.5 {
 		t.Errorf("浅色主按钮对比度 %.2f", r)

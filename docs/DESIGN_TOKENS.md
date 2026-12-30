@@ -2,8 +2,8 @@
 
 原生界面（`native/internal/components`）的唯一令牌来源。视图代码只引用这里列出的导出名，**不写 hex、不写散落的魔法数**；要新的值先在 `components` 里加令牌并更新本文件。
 
-- 设计来源：mission-fluent（任务指挥中心的结构 × Windows 11 Fluent 的外观），在其基础上整体圆角放大一档、加入统一动效。**ui-restraint（2026-12）起改为克制版**：中性灰阶、近黑主色、静止卡片不投影、分组靠浅底，规律与取舍见 [UI_RESTRAINT.md](UI_RESTRAINT.md)，新令牌见 §10。
-- 主题装配：`components.ApplyFluent(c, follow)` 在视图里调用一次，用 `c.SetThemes(FluentLight(), FluentDark())` 整包覆盖；`follow=true`（正式入口）时两套主题都经 `Theme.WithPreferences(c.Preferences())`，保留系统高对比和文字缩放，清除系统强调色覆盖，让主色保持中性近黑 / 近白。截图传 `false` 固定测试环境。返回的 `*Themer` 用 `SetDark/SetMode` 手动锁定明暗。
+- 设计来源：mission-fluent（任务指挥中心的结构 × Windows 11 Fluent 的外观），在其基础上整体圆角放大一档、加入统一动效。**ui-restraint（2026-12）起改为克制版**：冷中性灰阶、Alma 柔和蓝主色（2026-12-30 起，此前为近黑）、静止卡片不投影、分组靠浅底，规律与取舍见 [UI_RESTRAINT.md](UI_RESTRAINT.md)，新令牌见 §10。
+- 主题装配：`components.ApplyFluent(c, follow)` 在视图里调用一次，用 `c.SetThemes(FluentLight(), FluentDark())` 整包覆盖；`follow=true`（正式入口）时两套主题都经 `Theme.WithPreferences(c.Preferences())`，保留系统高对比和文字缩放，清除系统强调色覆盖，让主色固定为 Alma 蓝（不随系统强调色漂移）。截图传 `false` 固定测试环境。返回的 `*Themer` 用 `SetDark/SetMode` 手动锁定明暗。
 - 内置令牌走 `s.Palette`（随 `SetThemes` 切换明暗），扩展令牌走 `s.LightDark`（绘制阶段解析，无绑定）。
 
 ## 1. 颜色
@@ -12,32 +12,41 @@
 
 | 令牌（Go 名） | 浅色 | 深色 | 用途 |
 | --- | --- | --- | --- |
-| `MicaColor`（Theme.Background） | #F7F7F7 | #1E1E1E | 窗口底、标题栏、左栏（真机为系统 Mica） |
-| `LayerColor` | #FFFFFF | #242424 | 内容层（四角圆角 12）、次级面 |
-| `LayerAltColor` | #FFFFFF | #242424 | 检查器、抽屉、收件箱 |
-| `CardColor`（Theme.Surface） | #FFFFFF | #2B2B2B | 卡片、Expander、输入卡、对话框 |
-| `CardHoverColor` / `CardPressedColor` | #F7F7F7 / #F0F0F0 | #303030 / #282828 | 可点卡片的悬停 / 按下 |
-| `StrokeColor`（Theme.Border） | #E3E3E3 | #3A3A3A | 控件描边（输入框、标准按钮） |
-| `StrokeStrongColor` | #CCCCCC | #4A4A4A | 时间轴轨道、虚线、强描边 |
-| `CardStrokeColor` | #00000012 | #FFFFFF14 | 卡片发丝描边（与柔和阴影配合，不再用实色描边） |
-| `DividerColor` | #EDEDED | #333333 | 分隔线 |
-| `SubtleColor` / `SubtlePressedColor` | #00000008 / #0000000D | #FFFFFF0D / #FFFFFF08 | Subtle 按钮、列表行、导航的悬停/选中与按下 |
+| `MicaColor`（Theme.Background） | #F4F4F6 | #1C1C1F | 窗口底、标题栏、左栏（真机为系统 Mica） |
+| `LayerColor` | #FFFFFF | #242427 | 内容层（四角圆角 12）、次级面 |
+| `LayerAltColor` | #FFFFFF | #242427 | 检查器、抽屉、收件箱 |
+| `CardColor`（Theme.Surface） | #FFFFFF | #2A2A2E | 卡片、Expander、输入卡、对话框 |
+| `CardHoverColor` / `CardPressedColor` | #F6F6F8 / #EFEFF1 | #303034 / #27272A | 可点卡片的悬停 / 按下 |
+| `StrokeColor`（Theme.Border） | #E7E7EA | #3A3A3F | 控件描边（输入框、标准按钮） |
+| `StrokeStrongColor` | #CDCDD2 | #4A4A50 | 时间轴轨道、虚线、强描边 |
+| `CardStrokeColor` | #1C1C2812 | #FFFFFF14 | 卡片发丝描边（与柔和阴影配合，不再用实色描边） |
+| `DividerColor` | #ECECEF | #323236 | 分隔线 |
+| `SubtleColor` / `SubtlePressedColor` | #1C1C320A / #1C1C3210 | #FFFFFF0D / #FFFFFF08 | Subtle 按钮、列表行、导航的悬停/选中与按下 |
 | `ControlFillColor` | #FFFFFF | #FFFFFF0F | 标准按钮填充 |
 | `SmokeColor` | #0000004D | #0000004D | 抽屉、对话框遮罩 |
-| `TextColor` / `Text2Color` / `Text3Color`（= `MetaColor`） | #1F1F1F / #5C5C5C / #6B6B6B | #EDEDED / #B4B4B4 / #9A9A9A | 正文 / 次要 / 弱 |
-| `CodeBgColor` / `CodeTextColor` / `InlineCodeBgColor` | #F5F5F5 / #2B2B2B / #0000000A | #1C1C1C / #DDDDDD / #FFFFFF14 | 代码块 / 行内代码 |
-| `AccentColor`（Theme.Accent） | #262626 | #E8E8E8 | **运行中 + 主按钮**，中性近黑 / 近白（ui-restraint） |
-| `AccentHoverColor` / `AccentPressedColor` | #3A3A3A / #141414 | #F5F5F5 / #D6D6D6 | 主按钮悬停 / 按下 |
-| `OnAccentColor`（Theme.AccentText） | #FFFFFF | #1A1A1A | 强调色上的文字 |
+| `TextColor` / `Text2Color` / `Text3Color`（= `MetaColor`） | #1F1F22 / #545458 / #68686D | #EDEDF0 / #B4B4BA / #9A9AA0 | 正文 / 次要 / 弱 |
+| `CodeBgColor` / `CodeTextColor` / `InlineCodeBgColor` | #F7F7F9 / #2B2B30 / #EBEBED | #1A1A1D / #DDDDE2 / #FFFFFF14 | 代码块 / 行内代码 |
+| `AccentColor`（Theme.Accent，= Theme.Focus） | #3478B8 | #6AAEEA | **主按钮 + 焦点环 + 选中下划线 + 运行中形状**；参照 Alma 柔和蓝 #559CDC，浅色加深到白字 4.6:1（用户决定 2026-12-30） |
+| `AccentHoverColor` / `AccentPressedColor` | #2D6FAD / #2A67A2 | #7DB8EE / #5CA3E3 | 主按钮悬停 / 按下（浅色逐档加深，暗色悬停提亮、按下压暗） |
+| `OnAccentColor`（Theme.AccentText） | #FFFFFF | #0E1A26 | 强调色上的文字 |
 | `AccentSoftColor` | Accent × 9% | Accent × 9% | 运行中浅底 |
-| `AccentTextColor` | #262626 | #E0E0E0 | 浅底上的强调文字、链接（对比度至少 4.5:1） |
-| `AmberColor` / `AmberSoftColor` / `AmberStrokeColor` | #856344 / #FAF5EC / #E8DCC6 | #D9BE98 / #3B3733 / #5B5145 | **需要我**（唯一暖色） |
-| `TealColor` / `TealSoftColor` / `TealStrokeColor` | #496E75 / #EDF5F6 / #D1E2E5 | #A5C9CF / #2C393F / #44595F | **待验收** / 交付物 |
-| `GreenColor` / `GreenSoftColor` / `GreenStrokeColor` | #52715C / #EEF5EF / #D4E3D7 | #AFCBB7 / #303A37 / #495D51 | **完成** |
-| `RedColor` / `RedSoftColor` / `RedStrokeColor` | #985963 / #FBF0F1 / #EAD4D8 | #E4ADB6 / #403238 / #654B54 | **失败** / 危险确认 |
-| `NeutralColor` / `NeutralSoftColor` | #8C8C8C / #F0F0F0 | #8F8F8F / #333333 | **未开始** / 中性信息 |
+| `AccentTextColor` | #2A67A2 | #7DB8EE | 链接、运行中状态文字、分段 / 思考强度选中字（在 Wash、Mica、Accent×9% 浅底上都 ≥ 4.5:1） |
+| `AmberColor` / `AmberSoftColor` / `AmberStrokeColor` | #856344 / #FAF6EF / #E8DFCF | #D9BE98 / #3A3733 / #5A5145 | **需要我**（唯一暖色） |
+| `TealColor` / `TealSoftColor` / `TealStrokeColor` | #496E75 / #EEF4F6 / #D3E1E5 | #A5C9CF / #2B383E / #43585E | **待验收** / 交付物 |
+| `GreenColor` / `GreenSoftColor` / `GreenStrokeColor` | #52715C / #EFF5F1 / #D5E3D9 | #AFCBB7 / #2F3A37 / #485C51 | **完成** |
+| `RedColor` / `RedSoftColor` / `RedStrokeColor` | #985963 / #FAF0F1 / #EAD6D9 | #E4ADB6 / #3F3238 / #644B54 | **失败** / 危险确认 |
+| `NeutralColor` / `NeutralSoftColor` | #8E8E93 / #F1F1F3 | #8E8E93 / #323236 | **未开始** / 中性信息 |
 
-**对比度**（`components/theme_test.go` 自动校验，明暗两套都 ≥ 4.5:1）：状态文字在各自浅底上（琥珀、青、绿、红、灰态用 Text2）、Text/Text2/Text3 在 Mica/Layer/Card 上、主按钮文字在强调色上。
+灰阶偏冷中性（2026-12-30，参照 Alma 截图取样：侧栏 #F4F4F6、内容 #FFFFFF、选中行 #E6E6E8、气泡 #F1F1F3、思考条 #FAFAFC、行内代码 #EBEBEB、输入描边 #E7E7E7）。侧栏 = Mica、内容 = Layer，两者靠这一档冷灰区分。元信息灰在截图里约 #8E8E93，但它过不了 4.5:1，`Text3` 取 #68686D。
+
+**对比度**（`components/theme_test.go` 自动校验）：状态文字在各自浅底上、Text/Text2/Text3 在 Mica/Layer/Card 上、主按钮文字在强调色及悬停 / 按下色上，都 ≥ 4.5:1；Text3 与 AccentText 在 Wash/Mica/Layer 上、Text3 在选中行上也 ≥ 4.5:1；状态小圆点在 Layer/Mica/选中行上 ≥ 3:1。
+
+| 组合 | 浅色 | 暗色 |
+| --- | --- | --- |
+| OnAccent 在 Accent / Hover / Pressed 上 | 4.64 / 5.26 / 5.90 | 7.41 / 8.34 / 6.53 |
+| AccentText 在 Layer / Wash / Mica | 5.90 / 5.23 / 5.37 | 7.34 / 6.60 / 8.07 |
+| Text3（元信息）在 Layer / Mica / Wash / 选中行 | 5.54 / 5.04 / 4.91 / 4.53 | 5.53 / 6.07 / 4.97 / 4.56 |
+| Accent（焦点环、下划线）在 Layer | 4.64 | 6.53 |
 
 ## 2. 状态语义（六态 Tone）
 
@@ -46,7 +55,7 @@
 | Tone | 默认文字 `Name()` | 色 | 形状 | 用在 |
 | --- | --- | --- | --- | --- |
 | `TonePending` | 未开始 | 灰 Neutral（文字 Text2） | 虚线环 | 未开始的块、已停止的任务、中性提示 |
-| `ToneRunning` | 运行中 | 强调蓝 Accent（文字 AccentText） | 淡环 + 1/4 弧 + 圆心 | 执行中、流式中、连接中/重连中 |
+| `ToneRunning` | 运行中 | Alma 蓝 Accent（文字 AccentText） | 淡环 + 1/4 弧 + 圆心 | 执行中、流式中、连接中/重连中 |
 | `ToneNeedsMe` | 需要我 | 琥珀 Amber | 菱形 + 「!」 | 等待审批（会话头「等待审批」、审批 InfoBar、待办计数浅底） |
 | `ToneReview` | 待验收 | 青 Teal | 环 + 圆点 | 待验收任务、交付物、审阅队列 |
 | `ToneDone` | 完成 | 绿 Green | 实心圆 + 勾 | 已完成的块、已验收、已连接、验证通过 |
@@ -54,7 +63,7 @@
 
 规则：
 
-1. **状态色只画状态，不画按钮。** 主按钮统一使用中性近黑（允许一次、开始任务、发送、验收、保存）。危险确认用 `ButtonDanger`（标准按钮外观 + 红字红描边），不用红实底。
+1. **状态色只画状态，不画按钮。** 主按钮统一使用强调蓝 Accent（允许一次、开始任务、发送、验收、保存连接）。危险确认用 `ButtonDanger`（标准按钮外观 + 红字红描边），不用红实底。
 2. **琥珀全屏唯一**：只给需要用户动手的地方，不用于「执行中」、文件类型或写入动词。
 3. 「等待审批」不是服务端状态：`SessionDetail.StatusTone()` 在 `StateRunning && len(Approvals)>0` 时叠加为 `ToneNeedsMe`，与 `StatusLabel()` 的文字同步。
 4. 视图模型的映射：`TaskState` 执行中→Running、待验收→Review、已验收→Done、需要处理→Failed、已停止→Pending；`BlockStatus` 等待→Pending、进行中→Running、已完成→Done、失败→Failed、已停止→Pending；`ConnectionState` 已连接→Done、连接中/重连中→Running、断开→Failed。
@@ -234,20 +243,21 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 
 ## 10. 克制版令牌（ui-restraint，`components/restraint.go`）
 
-依据与取舍见 [UI_RESTRAINT.md](UI_RESTRAINT.md)。调色板在 `theme.go` 里整体换成中性灰阶（§1 表已更新），新加的令牌与小件集中在 `restraint.go`。
+依据与取舍见 [UI_RESTRAINT.md](UI_RESTRAINT.md)。调色板在 `theme.go` 里整体换成冷中性灰阶 + Alma 蓝主色（§1 表已更新），新加的令牌与小件集中在 `restraint.go`。
 
 | 令牌 / 小件 | 值 | 用在 |
 | --- | --- | --- |
-| `WashColor` / `WashSurface` | 浅色 #F5F5F5、深色 #2B2B2B；圆角 12，无描边无阴影 | 子代理卡、审批卡、检查器分组、我的要求、收件箱卡、执行回顾、验收卡 |
-| `NavSelectedColor` / `RowSelected`（= `ListRowSelected`） | 浅色黑 5%、深色白 8% | 左栏入口与任务行、设置导航、图标栏 |
+| `WashColor` / `WashSurface` | 浅色 #F1F1F3、深色 #2C2C30；圆角 12，无描边无阴影 | 子代理卡、审批卡、检查器分组、我的要求、收件箱卡、执行回顾、验收卡 |
+| `NavSelectedColor` / `RowSelected`（= `ListRowSelected`） | 浅色 #E8E8EB、深色 #323237（实色） | 左栏入口与任务行、设置导航、图标栏 |
 | `MetaColor` / `MetaText` | = `Text3Color`；12 / 16 常规 | 一切元信息：时间、耗时、计数、状态说明、分组标题、状态栏 |
 | `InputSurface` | 卡片色 + 1 DIP `StrokeColor` + `RadiusInput 16`，聚焦加深描边 | 会话输入盒、新任务大输入盒 |
-| `StatusDot` / `DynamicStatusDot` / `DrawDot` | `DotSize 8`：未开始灰虚环、运行中深色环 + 圆心、完成灰实心点、需要我 / 待验收 / 失败为各自状态色实心点 | 左栏任务行、车道、审批、阶段头、步骤状态 |
+| `StatusDot` / `DynamicStatusDot` / `DrawDot` | `DotSize 8`：未开始灰虚环、运行中蓝环 + 圆心，需要我 / 待验收 / 完成 / 失败为各自低饱和点色实心点（见下表 `Dot*Color`） | 左栏任务行、车道、审批、阶段头、步骤状态 |
 | `QuietStatus` / `DynamicQuietStatus` | 小圆点 + `QuietGap 6` + 灰字 | 替代彩色 `StatusBadge`：顶栏状态、车道状态、连接状态、收件箱类别 |
 | `MetaCount` | 灰字数字，逐位滚动 | 替代彩色 `CountBadge`：分组计数、审阅队列、检查器计数 |
 | `SectionHeading` | 灰色小字 + 细分隔线 | 分段标题 |
-| `TextSegmented` | 无底色文字分段，选中正文色半粗 + 2 DIP 下划线滑动 | 思考强度（会话输入、新任务） |
-| `RoundButton` | `SendButtonSize 32` 圆形，深色实底；禁用 28% 不透明 | 发送 |
+| `TextSegmented` | 无底色文字分段，选中强调蓝（AccentText）半粗 + 2 DIP 强调蓝下划线滑动 | 思考强度（会话输入、新任务） |
+| `RoundButton` | `SendButtonSize 32` 圆形，强调蓝实底；禁用 28% 不透明 | 发送 |
+| `DotRunningColor` / `DotNeedsMeColor` / `DotReviewColor` / `DotDoneColor` / `DotFailedColor` | 浅色 #4587C8 / #A27F48 / #6B7F96 / #618F70 / #BC6B6B；深色 #6AAEEA / #C9A774 / #9DB0C6 / #8DB89A / #D68E8E | 状态小圆点：与 Alma 蓝同明度的低饱和一组；待验收用石板蓝（不与完成绿撞色）。浅色在 Layer 上 3.6–4.1、在选中行上 ≥ 3.0；深色 ≥ 4.9 |
 | 尺寸 | `RadiusRow 8` · `NavRowHeight 32` · `NavRowPadX 10` · `WashPadY 12 × WashPadX 14` · `StepperDot 14` | 左栏行、步骤行、浅底块、步进条 |
 | 图标 | `IconTrash`、`IconRename`、`IconWrench`（与现有线框同 20 网格、1.5 线宽） | 会话头图标按钮、折叠行 |
 

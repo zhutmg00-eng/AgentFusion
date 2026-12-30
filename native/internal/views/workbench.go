@@ -90,7 +90,7 @@ var mdOptions = markdown.Options{
 		Text:           components.TextColor,
 		Muted:          components.MetaColor,
 		Strong:         components.TextColor,
-		Link:           components.TextColor,
+		Link:           components.AccentTextColor,
 		LinkUnderline:  true,
 		CodeFont:       components.FontMono,
 		Code:           components.CodeTextColor,

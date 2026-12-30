@@ -10,10 +10,11 @@ import (
 // 克制版令牌与小件（ui-restraint，说明见 docs/UI_RESTRAINT.md 与 DESIGN_TOKENS.md §10）。
 //
 // 规则：层级靠字重与灰阶；分组靠留白与极浅底（WashColor），不靠描边和投影；
-// 状态色只出现在 8 DIP 小圆点上，旁边永远有灰字；主色是中性近黑，只给默认操作。
+// 状态色只出现在 8 DIP 小圆点上，旁边永远有灰字；主色是 Alma 柔和蓝（用户决定），只给默认操作、
+// 焦点、选中下划线、链接与分段选中字。灰阶偏冷中性（侧栏 #F4F4F6 / 内容 #FFFFFF）。
 
-// selectionTint 是文字选区的底色（唯一保留的冷色，选区要和正文灰阶区分开）。
-const selectionTint = "#2F6FEB"
+// selectionTint 是文字选区的底色：Alma 蓝原色 #559CDC，叠 26% 透明度。
+const selectionTint = "#559CDC"
 
 // 尺寸。
 const (
@@ -39,9 +40,9 @@ const (
 )
 
 var (
-	// WashColor 是极浅分组底：浅色 #F5F5F5、深色 #2B2B2B；无描边、无阴影。
+	// WashColor 是极浅分组底（用户气泡、子代理行、审批卡）：浅色 #F1F1F3、深色 #2C2C30；无描边、无阴影。
 	WashColor = pair(func(p palette) string { return p.Wash })
-	// NavSelectedColor 是左栏 / 列表的选中底：浅色黑 5%、深色白 8%。
+	// NavSelectedColor 是左栏 / 列表的选中底：浅色 #E8E8EB、深色 #323237（实色，元信息灰字在上面仍 ≥ 4.5:1）。
 	NavSelectedColor = pair(func(p palette) string { return p.NavSelected })
 	// MetaColor 是元信息（时间、耗时、模型、计数、状态说明）唯一的一档灰。
 	MetaColor = Text3Color
@@ -62,15 +63,30 @@ var (
 	MetaText = s.Of(s.FontSize(FontSizeCaption), s.LineHeight(LineHeightCaption), s.TextColor(MetaColor), s.FontWeight(s.Regular))
 )
 
-// dotColor 是小圆点的颜色：完成退成中性灰（完成是常态，不需要颜色），运行中用正文色。
+// 状态小圆点色：运行中是 Alma 蓝，其余是同明度的低饱和琥珀 / 石板蓝（待验收，避免与完成绿撞色）/ 绿 / 红（DESIGN_TOKENS §10）。
+var (
+	DotRunningColor = pair(func(p palette) string { return p.DotRunning })
+	DotNeedsMeColor = pair(func(p palette) string { return p.DotNeedsMe })
+	DotReviewColor  = pair(func(p palette) string { return p.DotReview })
+	DotDoneColor    = pair(func(p palette) string { return p.DotDone })
+	DotFailedColor  = pair(func(p palette) string { return p.DotFailed })
+)
+
+// dotColor 是小圆点的颜色：未开始是中性灰，其余五态各用一支低饱和点缀色。
 func dotColor(t Tone) s.Color {
 	switch t {
-	case ToneDone, TonePending:
-		return NeutralColor
 	case ToneRunning:
-		return TextColor
+		return DotRunningColor
+	case ToneNeedsMe:
+		return DotNeedsMeColor
+	case ToneReview:
+		return DotReviewColor
+	case ToneDone:
+		return DotDoneColor
+	case ToneFailed:
+		return DotFailedColor
 	default:
-		return ToneColor(t)
+		return NeutralColor
 	}
 }
 
@@ -144,7 +160,7 @@ func SectionHeading(text string, children func()) ui.Element {
 	})
 }
 
-// RoundButton 是 32 DIP 圆形图标按钮（发送）：accent 为真时是深色实底，否则透明底灰图标。
+// RoundButton 是 32 DIP 圆形图标按钮（发送）：accent 为真时是强调蓝实底，否则透明底灰图标。
 // label 是可访问名与提示。
 func RoundButton(label string, icon IconName, accent bool, onClick func()) ui.Element {
 	b := ui.Button("").Label(label).Tooltip(label).OnClick(onClick).Style(
@@ -168,7 +184,7 @@ func RoundButton(label string, icon IconName, accent bool, onClick func()) ui.El
 
 type textSegmentMatch struct{ sel *ui.Signal[int] }
 
-// TextSegmented 是无底色的文字分段（思考强度「默认 低 中 高」）：未选中灰字，选中是正文色半粗，
+// TextSegmented 是无底色的文字分段（思考强度「默认 低 中 高」）：未选中灰字，选中是强调蓝半粗，
 // 下面一条 2 DIP 的短下划线在项之间滑动（减少动效时直接到位）。键盘与单选组角色来自 ui.SegmentedBase。
 func TextSegmented(sel *ui.Signal[int], label string, options ...string) ui.Element {
 	parts := ui.SegmentedBase(sel)
@@ -189,7 +205,7 @@ func TextSegmented(sel *ui.Signal[int], label string, options ...string) ui.Elem
 				ui.Text(opt).Style(styleBody, s.NoWrap(true), MotionStatus,
 					s.TextColor(func() s.Color {
 						if selected() {
-							return TextColor
+							return AccentTextColor
 						}
 						return MetaColor
 					}),
@@ -197,7 +213,7 @@ func TextSegmented(sel *ui.Signal[int], label string, options ...string) ui.Elem
 				)
 				ui.Show(selected, func() {
 					ui.Box().Style(s.Position(s.Absolute), s.Left(SpaceS), s.Right(SpaceS), s.Bottom(1), s.Height(2),
-						s.Radius(RadiusXs), s.Background(TextColor), ui.Animate(tr))
+						s.Radius(RadiusXs), s.Background(AccentColor), ui.Animate(tr))
 				})
 			})
 		}

@@ -94,10 +94,11 @@ const (
 
 // ---------- 颜色 ----------
 
-// 主色是中性近黑 / 近白（ui-restraint：去掉灰蓝蒙版感），明暗两套分别保证按钮与文字的对比度。
+// 主色参照 Alma 的柔和蓝 #559CDC（用户决定，2026-12-30）。#559CDC 上白字只有 2.9:1，
+// 所以浅色主按钮加深到 #3478B8（白字 4.6:1）；暗色用亮一档的 #6AAEEA 配深蓝黑字（7.4:1）。
 const (
-	accentLight = "#262626"
-	accentDark  = "#E8E8E8"
+	accentLight = "#3478B8"
+	accentDark  = "#6AAEEA"
 )
 
 // palette 是 Fluent 一套外观的色值：Fluent 2 / WinUI 3 Common Theme Resources 在 Mica 底上的
@@ -117,38 +118,42 @@ type palette struct {
 	Neutral, NeutralSoft                                string
 	Shadow1, Shadow2                                    string // 柔和阴影两层（近、远）
 	Wash, NavSelected                                   string // 克制版：极浅分组底、左栏选中底（restraint.go）
+	// 克制版状态小圆点（8 DIP，旁边总有灰字）：与 Alma 蓝同明度的低饱和一组，白/深底上都 ≥ 3:1。
+	DotRunning, DotNeedsMe, DotReview, DotDone, DotFailed string
 }
 
 var light = palette{
-	Mica: "#F7F7F7", Layer: "#FFFFFF", LayerAlt: "#FFFFFF", Card: "#FFFFFF", CardHover: "#F7F7F7", CardPressed: "#F0F0F0",
-	ControlStroke: "#E3E3E3", ControlStrokeStrong: "#CCCCCC", CardStroke: "#00000012",
-	Divider: "#EDEDED", Subtle: "#00000008", SubtlePressed: "#0000000D", ControlFill: "#FFFFFF", Smoke: "#0000004D",
-	CodeBg: "#F5F5F5", CodeText: "#2B2B2B", InlineCodeBg: "#0000000A",
-	Text: "#1F1F1F", Text2: "#5C5C5C", Text3: "#6B6B6B",
-	AccentHover: "#3A3A3A", AccentPressed: "#141414", AccentOn: "#FFFFFF", AccentText: "#262626",
-	Amber: "#856344", AmberSoft: "#FAF5EC", AmberStroke: "#E8DCC6",
-	Teal: "#496E75", TealSoft: "#EDF5F6", TealStroke: "#D1E2E5",
-	Green: "#52715C", GreenSoft: "#EEF5EF", GreenStroke: "#D4E3D7",
-	Red: "#985963", RedSoft: "#FBF0F1", RedStroke: "#EAD4D8",
-	Neutral: "#8C8C8C", NeutralSoft: "#F0F0F0",
-	Shadow1: "#0000000A", Shadow2: "#0000000D",
-	Wash: "#F5F5F5", NavSelected: "#0000000D",
+	Mica: "#F4F4F6", Layer: "#FFFFFF", LayerAlt: "#FFFFFF", Card: "#FFFFFF", CardHover: "#F6F6F8", CardPressed: "#EFEFF1",
+	ControlStroke: "#E7E7EA", ControlStrokeStrong: "#CDCDD2", CardStroke: "#1C1C2812",
+	Divider: "#ECECEF", Subtle: "#1C1C320A", SubtlePressed: "#1C1C3210", ControlFill: "#FFFFFF", Smoke: "#0000004D",
+	CodeBg: "#F7F7F9", CodeText: "#2B2B30", InlineCodeBg: "#EBEBED",
+	Text: "#1F1F22", Text2: "#545458", Text3: "#68686D",
+	AccentHover: "#2D6FAD", AccentPressed: "#2A67A2", AccentOn: "#FFFFFF", AccentText: "#2A67A2",
+	Amber: "#856344", AmberSoft: "#FAF6EF", AmberStroke: "#E8DFCF",
+	Teal: "#496E75", TealSoft: "#EEF4F6", TealStroke: "#D3E1E5",
+	Green: "#52715C", GreenSoft: "#EFF5F1", GreenStroke: "#D5E3D9",
+	Red: "#985963", RedSoft: "#FAF0F1", RedStroke: "#EAD6D9",
+	Neutral: "#8E8E93", NeutralSoft: "#F1F1F3",
+	Shadow1: "#1C1C280A", Shadow2: "#1C1C280D",
+	Wash: "#F1F1F3", NavSelected: "#E8E8EB",
+	DotRunning: "#4587C8", DotNeedsMe: "#A27F48", DotReview: "#6B7F96", DotDone: "#618F70", DotFailed: "#BC6B6B",
 }
 
 var dark = palette{
-	Mica: "#1E1E1E", Layer: "#242424", LayerAlt: "#242424", Card: "#2B2B2B", CardHover: "#303030", CardPressed: "#282828",
-	ControlStroke: "#3A3A3A", ControlStrokeStrong: "#4A4A4A", CardStroke: "#FFFFFF14",
-	Divider: "#333333", Subtle: "#FFFFFF0D", SubtlePressed: "#FFFFFF08", ControlFill: "#FFFFFF0F", Smoke: "#0000004D",
-	CodeBg: "#1C1C1C", CodeText: "#DDDDDD", InlineCodeBg: "#FFFFFF14",
-	Text: "#EDEDED", Text2: "#B4B4B4", Text3: "#9A9A9A",
-	AccentHover: "#F5F5F5", AccentPressed: "#D6D6D6", AccentOn: "#1A1A1A", AccentText: "#E0E0E0",
-	Amber: "#D9BE98", AmberSoft: "#3B3733", AmberStroke: "#5B5145",
-	Teal: "#A5C9CF", TealSoft: "#2C393F", TealStroke: "#44595F",
-	Green: "#AFCBB7", GreenSoft: "#303A37", GreenStroke: "#495D51",
-	Red: "#E4ADB6", RedSoft: "#403238", RedStroke: "#654B54",
-	Neutral: "#8F8F8F", NeutralSoft: "#333333",
+	Mica: "#1C1C1F", Layer: "#242427", LayerAlt: "#242427", Card: "#2A2A2E", CardHover: "#303034", CardPressed: "#27272A",
+	ControlStroke: "#3A3A3F", ControlStrokeStrong: "#4A4A50", CardStroke: "#FFFFFF14",
+	Divider: "#323236", Subtle: "#FFFFFF0D", SubtlePressed: "#FFFFFF08", ControlFill: "#FFFFFF0F", Smoke: "#0000004D",
+	CodeBg: "#1A1A1D", CodeText: "#DDDDE2", InlineCodeBg: "#FFFFFF14",
+	Text: "#EDEDF0", Text2: "#B4B4BA", Text3: "#9A9AA0",
+	AccentHover: "#7DB8EE", AccentPressed: "#5CA3E3", AccentOn: "#0E1A26", AccentText: "#7DB8EE",
+	Amber: "#D9BE98", AmberSoft: "#3A3733", AmberStroke: "#5A5145",
+	Teal: "#A5C9CF", TealSoft: "#2B383E", TealStroke: "#43585E",
+	Green: "#AFCBB7", GreenSoft: "#2F3A37", GreenStroke: "#485C51",
+	Red: "#E4ADB6", RedSoft: "#3F3238", RedStroke: "#644B54",
+	Neutral: "#8E8E93", NeutralSoft: "#323236",
 	Shadow1: "#00000033", Shadow2: "#00000052",
-	Wash: "#2B2B2B", NavSelected: "#FFFFFF14",
+	Wash: "#2C2C30", NavSelected: "#323237",
+	DotRunning: "#6AAEEA", DotNeedsMe: "#C9A774", DotReview: "#9DB0C6", DotDone: "#8DB89A", DotFailed: "#D68E8E",
 }
 
 // theme 把一套明色或暗色的色值装成 ui.Theme，供 ui.Context.SetThemes 整包覆盖。
@@ -174,8 +179,8 @@ func (p palette) theme(isDark bool) *ui.Theme {
 		Danger:            s.Hex(p.Red),
 		Warning:           s.Hex(p.Amber),
 		Success:           s.Hex(p.Green),
-		Selection:         s.Hex(selectionTint).Alpha(0.22),
-		Focus:             s.Hex(p.Text),
+		Selection:         s.Hex(selectionTint).Alpha(0.26),
+		Focus:             s.Hex(accent),
 		FocusRingWidth:    2,
 		FocusRingOffset:   1,
 		Scrollbar:         s.Hex(p.Neutral),
@@ -311,7 +316,7 @@ var (
 	AccentPressedColor = s.Palette.AccentPressed
 	OnAccentColor      = s.Palette.AccentText
 	AccentSoftColor    = s.Palette.Accent.Alpha(0.09)
-	// AccentTextColor 是浅底上的强调文字（链接、运行中状态文字）。使用蓝灰的深/浅一档，
+	// AccentTextColor 是浅底上的强调文字（链接、运行中状态文字、分段选中字）。用 Alma 蓝的深/浅一档，
 	// 保证在强调色浅底上达到 4.5:1。
 	AccentTextColor = pair(func(p palette) string { return p.AccentText })
 
