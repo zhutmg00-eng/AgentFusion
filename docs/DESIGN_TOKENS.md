@@ -25,7 +25,8 @@
 | `ControlFillColor` | #FFFFFF | #FFFFFF0F | 标准按钮填充 |
 | `SmokeColor` | #0000004D | #0000004D | 抽屉、对话框遮罩 |
 | `TextColor` / `Text2Color` / `Text3Color`（= `MetaColor`） | #1F1F22 / #545458 / #68686D | #EDEDF0 / #B4B4BA / #9A9AA0 | 正文 / 次要 / 弱 |
-| `CodeBgColor` / `CodeTextColor` / `InlineCodeBgColor` | #F7F7F9 / #2B2B30 / #EBEBED | #1A1A1D / #DDDDE2 / #FFFFFF14 | 代码块 / 行内代码 |
+| `CodeBgColor` / `CodeTextColor` / `InlineCodeBgColor` | #F7F7F9 / #2B2B30 / #EBEBED | #2A2A2E / #DDDDE2 / #FFFFFF14 | 代码块、步骤详情、表头 / 行内代码（ui-polish-2：暗色底比内容层略亮，不再是黑块） |
+| `HairlineColor` | #E6E6E9 | #333337 | 对话里的发丝线：代码块、表格、引用竖条、输入盒静止描边、提示气泡（ui-polish-2） |
 | `AccentColor`（Theme.Accent，= Theme.Focus） | #3478B8 | #6AAEEA | **主按钮 + 焦点环 + 选中下划线 + 运行中形状**；参照 Alma 柔和蓝 #559CDC，浅色加深到白字 4.6:1（用户决定 2026-12-30） |
 | `AccentHoverColor` / `AccentPressedColor` | #2D6FAD / #2A67A2 | #7DB8EE / #5CA3E3 | 主按钮悬停 / 按下（浅色逐档加深，暗色悬停提亮、按下压暗） |
 | `OnAccentColor`（Theme.AccentText） | #FFFFFF | #0E1A26 | 强调色上的文字 |
@@ -250,7 +251,7 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | `WashColor` / `WashSurface` | 浅色 #F1F1F3、深色 #2C2C30；圆角 12，无描边无阴影 | 子代理卡、审批卡、检查器分组、我的要求、收件箱卡、执行回顾、验收卡 |
 | `NavSelectedColor` / `RowSelected`（= `ListRowSelected`） | 浅色 #E8E8EB、深色 #323237（实色） | 左栏入口与任务行、设置导航、图标栏 |
 | `MetaColor` / `MetaText` | = `Text3Color`；12 / 16 常规 | 一切元信息：时间、耗时、计数、状态说明、分组标题、状态栏 |
-| `InputSurface` / `InputEdgeColor` | `LayerColor`、1 DIP `StrokeColor`、圆角 16。聚焦描边浅 #788DA9、深 #588CBB，键盘另加 2 DIP 强调色实线环 | 首轮与追问共用 |
+| `InputSurface` / `InputEdgeColor` | `LayerColor`、1 DIP `HairlineColor`、圆角 16。鼠标聚焦描边 `InputEdgeColor`（浅 #C3D3E4、深 #3D5168，ui-polish-2 起），键盘另加 2 DIP 强调色实线环 | 首轮与追问共用 |
 | `TrFocusHalo` / `AmbientLight` | 近光模糊 8、外扩 1，浅 10% 深 13%。远光模糊 28、外扩 2，浅 5% 深 7%。环境光 900 × 400，浅 #82B8E8 5%、深 #568FCA 6% | 聚焦过渡 180 ms。只有新对话在盒顶后方叠环境光，高对比关闭装饰光 |
 | `QuietDot` | 与状态点使用相同形状和色值，省去光晕 | 导航、普通步骤 |
 | `LaneCardMinW` | 172 DIP，含两道 10 DIP 间距时三列共需 536 DIP | 由并行调用与运行标识确定成员，最多三列，空间不足时换行 |
@@ -271,3 +272,20 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 2. 状态色只出现在 ≤ 8 DIP 的点、单色线框警示图标与失败节点上；不做整块着色的横幅、色条、胶囊。
 3. 元信息只用 `MetaColor` 一档灰；层级靠字重（正文常规 / 名字半粗）与灰阶，而不是色块。
 4. 时间轴不再有「耗时列 | 轨道列」网格（`RailTimeW` 等 §9.2 令牌保留但不再参与布局），步骤耗时画在行尾；车道不再画分叉 / 汇合曲线（`LaneForkH`、`LaneDash*`、`LaneJoinDot` 无调用方）。
+
+## 11. ui-polish-2 令牌（2026-12-31）
+
+规律见 [UI_RESTRAINT.md](UI_RESTRAINT.md) §7。
+
+| 令牌 / 小件 | 值 | 用在 |
+| --- | --- | --- |
+| `HairlineColor` | 浅 #E6E6E9 / 深 #333337（对内容层 ≤ 1.6:1） | Markdown 代码块与表格线、引用竖条、输入盒静止描边、`TooltipLook` |
+| `InputEdgeColor`（移入调色板） | 浅 #C3D3E4 / 深 #3D5168（介于发丝线与 3:1 之间） | 鼠标聚焦输入盒、搜索框聚焦、`SelectedAccent` 选中描边 |
+| `TooltipLook` | 圆角 6、`CardColor` 底、`TextColor` 字、1 DIP 发丝线、`ShadowFlyout` | `ApplyFluent` 用 `SetTooltipStyle` 装到窗口，替代引擎默认的近黑反色气泡 |
+| `TitleText` / `SubtitleText` / `BodyLargeText` / `BodyStrongText` / `BodyPlainText` | 与同名字阶函数一致 | 给信号文字或需要再叠属性的 `ui.Text` 直接叠加 |
+| `SearchField(query, label, placeholder)` | 宽 280、高 32、浅底圆角 8；聚焦换内容层底 + `InputEdgeColor`；有内容时出现「清除搜索」，Esc 清空 | 产物首页、项目页筛选 |
+| `GroupHeader(title, meta, trailing)` / `GroupTitle` | 15 / 半粗 + 灰字计数 + 右侧操作 | 图库与列表页的分组标题 |
+| `GalleryGrid` / `GalleryCard` / `GalleryTile` / `GalleryPaper` / `GalleryName` / `GalleryMeta` | 列最小宽 `GalleryCardMinW 196`、列距 16、行距 20；卡片内边距 8、圆角 12，悬停 `SubtleColor`；预览区 4:3、圆角 `RadiusTile 10`、`WashColor` 底 | 产物页卡片 |
+| `EmptyState(icon, title, desc, actions)` / `LoadingTiles(label, n)` | 图标圈 `EmptyIconBox 56`；占位卡静止无动画 | 所有页面的空 / 加载 / 错误态 |
+| `PageMaxWidth` | 1120 | 列表 / 图库页正文最大宽度 |
+| 行为变更 | `Status`、`StatusBadge` 及 Dynamic 版 = `QuietStatus`；`Badge` 中性浅灰；`InfoBar` 浅灰底无描边；`ButtonDanger` 红字无框 | 全局 |
