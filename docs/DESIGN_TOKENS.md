@@ -2,8 +2,8 @@
 
 原生界面（`native/internal/components`）的唯一令牌来源。视图代码只引用这里列出的导出名，**不写 hex、不写散落的魔法数**；要新的值先在 `components` 里加令牌并更新本文件。
 
-- 设计来源：mission-fluent（任务指挥中心的结构 × Windows 11 Fluent 的外观），在其基础上整体圆角放大一档、卡片改用柔和阴影分层、加入统一动效。
-- 主题装配：`components.ApplyFluent(c, follow)` 在视图里调用一次，用 `c.SetThemes(FluentLight(), FluentDark())` 整包覆盖；`follow=true`（正式入口）时两套主题都经 `Theme.WithPreferences(c.Preferences())`，保留系统高对比和文字缩放，清除系统强调色覆盖，让主色保持低饱和蓝灰。截图传 `false` 固定测试环境。返回的 `*Themer` 用 `SetDark/SetMode` 手动锁定明暗。
+- 设计来源：mission-fluent（任务指挥中心的结构 × Windows 11 Fluent 的外观），在其基础上整体圆角放大一档、加入统一动效。**ui-restraint（2026-12）起改为克制版**：中性灰阶、近黑主色、静止卡片不投影、分组靠浅底，规律与取舍见 [UI_RESTRAINT.md](UI_RESTRAINT.md)，新令牌见 §10。
+- 主题装配：`components.ApplyFluent(c, follow)` 在视图里调用一次，用 `c.SetThemes(FluentLight(), FluentDark())` 整包覆盖；`follow=true`（正式入口）时两套主题都经 `Theme.WithPreferences(c.Preferences())`，保留系统高对比和文字缩放，清除系统强调色覆盖，让主色保持中性近黑 / 近白。截图传 `false` 固定测试环境。返回的 `*Themer` 用 `SetDark/SetMode` 手动锁定明暗。
 - 内置令牌走 `s.Palette`（随 `SetThemes` 切换明暗），扩展令牌走 `s.LightDark`（绘制阶段解析，无绑定）。
 
 ## 1. 颜色
@@ -12,30 +12,30 @@
 
 | 令牌（Go 名） | 浅色 | 深色 | 用途 |
 | --- | --- | --- | --- |
-| `MicaColor`（Theme.Background） | #F1F3F6 | #20242C | 窗口底、标题栏、左栏（真机为系统 Mica） |
-| `LayerColor` | #F8F9FB | #262B33 | 内容层（四角圆角 12）、次级面 |
-| `LayerAltColor` | #FFFFFF | #2B3039 | 检查器、抽屉、收件箱 |
-| `CardColor`（Theme.Surface） | #FFFFFF | #30353E | 卡片、Expander、输入卡、对话框 |
-| `CardHoverColor` / `CardPressedColor` | #FAFBFD / #F3F5F8 | #353B46 / #2B303A | 可点卡片的悬停 / 按下 |
-| `StrokeColor`（Theme.Border） | #E0E4EB | #414854 | 控件描边（输入框、标准按钮） |
-| `StrokeStrongColor` | #C7CED9 | #505865 | 时间轴轨道、虚线、强描边 |
-| `CardStrokeColor` | #33446812 | #FFFFFF12 | 卡片发丝描边（与柔和阴影配合，不再用实色描边） |
-| `DividerColor` | #E7EBF0 | #3B414C | 分隔线 |
-| `SubtleColor` / `SubtlePressedColor` | #4055770E / #40557709 | #FFFFFF0F / #FFFFFF0A | Subtle 按钮、列表行、导航的悬停/选中与按下 |
-| `ControlFillColor` | #FFFFFFB3 | #FFFFFF0F | 标准按钮填充 |
+| `MicaColor`（Theme.Background） | #F7F7F7 | #1E1E1E | 窗口底、标题栏、左栏（真机为系统 Mica） |
+| `LayerColor` | #FFFFFF | #242424 | 内容层（四角圆角 12）、次级面 |
+| `LayerAltColor` | #FFFFFF | #242424 | 检查器、抽屉、收件箱 |
+| `CardColor`（Theme.Surface） | #FFFFFF | #2B2B2B | 卡片、Expander、输入卡、对话框 |
+| `CardHoverColor` / `CardPressedColor` | #F7F7F7 / #F0F0F0 | #303030 / #282828 | 可点卡片的悬停 / 按下 |
+| `StrokeColor`（Theme.Border） | #E3E3E3 | #3A3A3A | 控件描边（输入框、标准按钮） |
+| `StrokeStrongColor` | #CCCCCC | #4A4A4A | 时间轴轨道、虚线、强描边 |
+| `CardStrokeColor` | #00000012 | #FFFFFF14 | 卡片发丝描边（与柔和阴影配合，不再用实色描边） |
+| `DividerColor` | #EDEDED | #333333 | 分隔线 |
+| `SubtleColor` / `SubtlePressedColor` | #00000008 / #0000000D | #FFFFFF0D / #FFFFFF08 | Subtle 按钮、列表行、导航的悬停/选中与按下 |
+| `ControlFillColor` | #FFFFFF | #FFFFFF0F | 标准按钮填充 |
 | `SmokeColor` | #0000004D | #0000004D | 抽屉、对话框遮罩 |
-| `TextColor` / `Text2Color` / `Text3Color` | #303846 / #566171 / #5E6979 | #E8ECF4 / #C4CBD7 / #A6B0C0 | 正文 / 次要 / 弱 |
-| `CodeBgColor` / `CodeTextColor` / `InlineCodeBgColor` | #F1F4F7 / #354053 / #33446812 | #22262E / #DCE1EB / #FFFFFF14 | 代码块 / 行内代码 |
-| `AccentColor`（Theme.Accent） | #5C6D8A | #B5C6DF | **运行中 + 主按钮**，低饱和蓝灰 |
-| `AccentHoverColor` / `AccentPressedColor` | #566681 / #4B5971 | #C2D1E6 / #A4B6D1 | 主按钮悬停 / 按下 |
-| `OnAccentColor`（Theme.AccentText） | #FFFFFF | #222A37 | 强调色上的文字 |
+| `TextColor` / `Text2Color` / `Text3Color`（= `MetaColor`） | #1F1F1F / #5C5C5C / #6B6B6B | #EDEDED / #B4B4B4 / #9A9A9A | 正文 / 次要 / 弱 |
+| `CodeBgColor` / `CodeTextColor` / `InlineCodeBgColor` | #F5F5F5 / #2B2B2B / #0000000A | #1C1C1C / #DDDDDD / #FFFFFF14 | 代码块 / 行内代码 |
+| `AccentColor`（Theme.Accent） | #262626 | #E8E8E8 | **运行中 + 主按钮**，中性近黑 / 近白（ui-restraint） |
+| `AccentHoverColor` / `AccentPressedColor` | #3A3A3A / #141414 | #F5F5F5 / #D6D6D6 | 主按钮悬停 / 按下 |
+| `OnAccentColor`（Theme.AccentText） | #FFFFFF | #1A1A1A | 强调色上的文字 |
 | `AccentSoftColor` | Accent × 9% | Accent × 9% | 运行中浅底 |
-| `AccentTextColor` | #485C7B | #C1CFE6 | 浅底上的强调文字、链接（对比度至少 4.5:1） |
+| `AccentTextColor` | #262626 | #E0E0E0 | 浅底上的强调文字、链接（对比度至少 4.5:1） |
 | `AmberColor` / `AmberSoftColor` / `AmberStrokeColor` | #856344 / #FAF5EC / #E8DCC6 | #D9BE98 / #3B3733 / #5B5145 | **需要我**（唯一暖色） |
 | `TealColor` / `TealSoftColor` / `TealStrokeColor` | #496E75 / #EDF5F6 / #D1E2E5 | #A5C9CF / #2C393F / #44595F | **待验收** / 交付物 |
 | `GreenColor` / `GreenSoftColor` / `GreenStrokeColor` | #52715C / #EEF5EF / #D4E3D7 | #AFCBB7 / #303A37 / #495D51 | **完成** |
 | `RedColor` / `RedSoftColor` / `RedStrokeColor` | #985963 / #FBF0F1 / #EAD4D8 | #E4ADB6 / #403238 / #654B54 | **失败** / 危险确认 |
-| `NeutralColor` / `NeutralSoftColor` | #848E9D / #EEF1F5 | #A0AAB9 / #373D47 | **未开始** / 中性信息 |
+| `NeutralColor` / `NeutralSoftColor` | #8C8C8C / #F0F0F0 | #8F8F8F / #333333 | **未开始** / 中性信息 |
 
 **对比度**（`components/theme_test.go` 自动校验，明暗两套都 ≥ 4.5:1）：状态文字在各自浅底上（琥珀、青、绿、红、灰态用 Text2）、Text/Text2/Text3 在 Mica/Layer/Card 上、主按钮文字在强调色上。
 
@@ -54,7 +54,7 @@
 
 规则：
 
-1. **状态色只画状态，不画按钮。** 主按钮统一使用蓝灰色（允许一次、开始任务、发送、验收、保存）。危险确认用 `ButtonDanger`（标准按钮外观 + 红字红描边），不用红实底。
+1. **状态色只画状态，不画按钮。** 主按钮统一使用中性近黑（允许一次、开始任务、发送、验收、保存）。危险确认用 `ButtonDanger`（标准按钮外观 + 红字红描边），不用红实底。
 2. **琥珀全屏唯一**：只给需要用户动手的地方，不用于「执行中」、文件类型或写入动词。
 3. 「等待审批」不是服务端状态：`SessionDetail.StatusTone()` 在 `StateRunning && len(Approvals)>0` 时叠加为 `ToneNeedsMe`，与 `StatusLabel()` 的文字同步。
 4. 视图模型的映射：`TaskState` 执行中→Running、待验收→Review、已验收→Done、需要处理→Failed、已停止→Pending；`BlockStatus` 等待→Pending、进行中→Running、已完成→Done、失败→Failed、已停止→Pending；`ConnectionState` 已连接→Done、连接中/重连中→Running、断开→Failed。
@@ -72,7 +72,7 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | --- | --- | --- | --- |
 | `FontSizeCaption` / `LineHeightCaption` | 12 / 16 | Regular、Semibold（小节标题） | 元信息、提示、徽标 |
 | `FontSizeBody` / `LineHeightBody` | 14 / 20 | Regular、Semibold（BodyStrong） | 正文、按钮、列表 |
-| `FontSizeReading` / `LineHeightReading` | 15 / 1.6 | Regular | Markdown 长文阅读 |
+| `FontSizeReading` / `LineHeightReading` | 15 / 1.7 | Regular | Markdown 长文阅读、会话输入 |
 | `FontSizeBodyLarge` / `LineHeightBodyLarge` | 18 / 24 | Semibold | 卡片标题、检查器标题 |
 | `FontSizeSubtitle` / `LineHeightSubtitle` | 20 / 28 | Semibold | 任务标题、设置分区标题 |
 | `FontSizeTitle` / `LineHeightTitle` | 28 / 36 | Semibold | 工作台、设置页大标题 |
@@ -89,11 +89,11 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 
 ## 5. 阴影与分层
 
-卡片不再用实色 1px 描边划界，而是 **发丝描边（`CardStrokeColor`，约 5–7% 不透明）+ 两层柔和阴影**；层级从低到高：
+对象卡片用 **发丝描边（`CardStrokeColor`，约 7% 不透明）**，ui-restraint 起**静止卡片不再投影**（`ShadowCard` 退为透明一层，保留令牌名）；分组改用 `WashColor` 浅底。浮层仍按下表分层：
 
 | 令牌 | 近层 | 远层 | 用途 |
 | --- | --- | --- | --- |
-| `ShadowCard` | y1 blur2 | y2 blur8 | 静止卡片（`CardSurface` 属性包已含） |
+| `ShadowCard` | — | — | 静止卡片：ui-restraint 起无投影（`CardSurface` 属性包已含） |
 | `ShadowCardHover` | y2 blur4 | y6 blur18 | 可点卡片悬停 |
 | `ShadowFlyout` | y2 blur6 | y8 blur24 | 浮层、弹出菜单、「回到最新」浮钮 |
 | `ShadowDrawer` | x-2 blur6 | x-10 blur32 | 右侧抽屉 |
@@ -141,15 +141,15 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | 属性包 / 过渡 | 定义位置 | 做什么 | 用在 |
 | --- | --- | --- | --- |
 | `MotionApprovalPage`（`trApprovalPage`：Opacity + Pose + Size，`SpringBase`，离场 140 ms） | `components/railkit.go` | 新请求自右 8 DIP 淡入，旧请求淡出并收起高度 | 审批 InfoBar 的 1/N 翻页（按请求 ID 定键） |
-| `MotionHalo`（`trHalo`：Opacity + Pose + Colors，`SpringSlow`） | `components/railkit.go` | 一次性从 0.4 倍放大淡入，**不循环脉动**，静止后零帧 | 步进条当前阶段节点的浅底光晕 |
+| `MotionHalo`（`trHalo`：Opacity + Pose + Colors，`SpringSlow`） | `components/railkit.go` | 一次性从 0.4 倍放大淡入，**不循环脉动**，静止后零帧 | ui-restraint 起步进条单色、无光晕，当前无调用方 |
 | `MotionFill`（`trFill`：Opacity + Colors，`SpringSlow`） | `components/railkit.go` | 不透明度 0↔1 与颜色在 ≈250 ms 内过渡 | 轨道连接线、结论卡/车道卡状态色条随状态「填充」 |
 | `MotionLaneAppear`（= `MotionAppear`） | `components/railkit.go` | 淡入 + 上移 4 DIP，离场只淡出 | 新出现的子代理车道卡 |
-| `TrFocusHalo` + `FocusHalo` | `components/formkit.go` | 聚焦时强调色描边 + 外扩 `FocusHaloSpread 3` 的半透明强调色阴影，180 ms 曲线过渡 | 会话输入卡、新任务大输入卡 |
+| `TrFocusHalo` + `FocusHalo` | `components/formkit.go` | 聚焦时描边从 `StrokeColor` 加深到 `StrokeStrongColor`，180 ms 曲线过渡（ui-restraint：不再有强调色光环） | 会话输入盒、新任务大输入盒（`InputSurface` 已含） |
 | `TrOption` | `components/formkit.go` | 可选卡片颜色、阴影、缩放走 `SpringBase`（比按压慢一档，读作「选中」） | 任务方式卡、审批模式单选卡 |
 | `motionCrossFade`（`trCrossFade`：Opacity，入 180 / 出 140 ms） | `views/form_tokens.go`（私有） | 同位两件交叉淡化 | 会话输入区「发送 ↔ 停止本轮」、提示文字 |
 | `motionDialog`（`trDialog`：Opacity + Pose，`SpringBase`；起始缩放 `dialogEnterScale 0.96`） | `views/form_tokens.go`（私有） | 弹窗从 0.96 缩放并淡入，离场原地淡出 | 设置弹窗 |
 | `optionSelectedScale 1.015` | `views/form_tokens.go`（私有） | 方式卡选中时轻微「抬起」（减少动效时不缩放、只换色） | 新任务方式卡 |
-| NavigationView 选中竖条（组件内 Match 共享元素） | `views/sidebar.go` | 强调色竖条在任务行之间滑动 | 左栏任务行、图标栏 |
+| ~~NavigationView 选中竖条~~ | — | ui-restraint 起左栏与设置导航不再画竖条，选中是灰色圆角底（`RowSelected`）；`SelectionIndicator` 保留但无调用方 | — |
 
 验收：`TestFormsMotionSettles`（方式切换、设置开合 600 ms 内静止，之后 0 帧；减少动效同样）、timeline 的车道/审批翻页静止测试、`TestWorkbenchReduceMotion`。
 
@@ -231,3 +231,29 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 ### 9.4 视图私有令牌（`views/form_tokens.go`）
 
 只被单个视图使用、不属于全局设计系统的尺寸，留在 views 包内：设置弹窗 `settingsDialogWidth 920 / MaxWidth 960 / Height 640 / MaxHeight 720`、`settingsNavWidth 204`、`settingsLabelWidth 110`、`settingsModuleNameWidth 140`、`settingsControlWidth 300`；新任务 `newTaskMaxWidth 860`、`newTaskMainMinWidth 520`（「等你处理」并排成右栏时主列下限）、`inboxWidth = InspectorWidth`、`inboxCardMinWidth 220`、`presetCardMinWidth 120`、`promptMinHeight 110`、`formFieldMinWidth 180`、`chipHeight = ControlHeight`、`accentEdge 3`、`checkMarkSize 16`；会话输入 `composerInputMinHeight = ControlHeight+2`；动效 `motionCrossFade`、`motionDialog`、`optionSelectedScale`。再出现第二个使用方时上移到 components。
+
+## 10. 克制版令牌（ui-restraint，`components/restraint.go`）
+
+依据与取舍见 [UI_RESTRAINT.md](UI_RESTRAINT.md)。调色板在 `theme.go` 里整体换成中性灰阶（§1 表已更新），新加的令牌与小件集中在 `restraint.go`。
+
+| 令牌 / 小件 | 值 | 用在 |
+| --- | --- | --- |
+| `WashColor` / `WashSurface` | 浅色 #F5F5F5、深色 #2B2B2B；圆角 12，无描边无阴影 | 子代理卡、审批卡、检查器分组、我的要求、收件箱卡、执行回顾、验收卡 |
+| `NavSelectedColor` / `RowSelected`（= `ListRowSelected`） | 浅色黑 5%、深色白 8% | 左栏入口与任务行、设置导航、图标栏 |
+| `MetaColor` / `MetaText` | = `Text3Color`；12 / 16 常规 | 一切元信息：时间、耗时、计数、状态说明、分组标题、状态栏 |
+| `InputSurface` | 卡片色 + 1 DIP `StrokeColor` + `RadiusInput 16`，聚焦加深描边 | 会话输入盒、新任务大输入盒 |
+| `StatusDot` / `DynamicStatusDot` / `DrawDot` | `DotSize 8`：未开始灰虚环、运行中深色环 + 圆心、完成灰实心点、需要我 / 待验收 / 失败为各自状态色实心点 | 左栏任务行、车道、审批、阶段头、步骤状态 |
+| `QuietStatus` / `DynamicQuietStatus` | 小圆点 + `QuietGap 6` + 灰字 | 替代彩色 `StatusBadge`：顶栏状态、车道状态、连接状态、收件箱类别 |
+| `MetaCount` | 灰字数字，逐位滚动 | 替代彩色 `CountBadge`：分组计数、审阅队列、检查器计数 |
+| `SectionHeading` | 灰色小字 + 细分隔线 | 分段标题 |
+| `TextSegmented` | 无底色文字分段，选中正文色半粗 + 2 DIP 下划线滑动 | 思考强度（会话输入、新任务） |
+| `RoundButton` | `SendButtonSize 32` 圆形，深色实底；禁用 28% 不透明 | 发送 |
+| 尺寸 | `RadiusRow 8` · `NavRowHeight 32` · `NavRowPadX 10` · `WashPadY 12 × WashPadX 14` · `StepperDot 14` | 左栏行、步骤行、浅底块、步进条 |
+| 图标 | `IconTrash`、`IconRename`、`IconWrench`（与现有线框同 20 网格、1.5 线宽） | 会话头图标按钮、折叠行 |
+
+规则：
+
+1. 一屏最多一个实底主按钮（允许一次 / 发送 / 开始任务 / 验收 / 标记已验收），其余是文字按钮或标准按钮。
+2. 状态色只出现在 ≤ 8 DIP 的点、单色线框警示图标与失败节点上；不做整块着色的横幅、色条、胶囊。
+3. 元信息只用 `MetaColor` 一档灰；层级靠字重（正文常规 / 名字半粗）与灰阶，而不是色块。
+4. 时间轴不再有「耗时列 | 轨道列」网格（`RailTimeW` 等 §9.2 令牌保留但不再参与布局），步骤耗时画在行尾；车道不再画分叉 / 汇合曲线（`LaneForkH`、`LaneDash*`、`LaneJoinDot` 无调用方）。
