@@ -327,3 +327,32 @@ func effortSegmented(m *Model, a Actions, label string) ui.Element {
 	}
 	return components.TextSegmented(idx, label, names...)
 }
+
+// sessionReadOnlyMarker 是服务端只读范围的回显（01-natural-dialog.md §02「项目范围始终看得见」）：
+// 打开既有只读会话时，顶部沿用 composer 的 readOnlyMarker 样式显示「会话只读 / 本轮只读」；
+// ReadOnly 为空或 "false" 时不显示。与用户在输入盒选的范围互不覆盖。
+func sessionReadOnlyMarker(m *Model) {
+	ui.Show(func() bool {
+		d := m.Detail.Get()
+		return d != nil && ReadOnlyScopeOf(d.ReadOnly) != ReadOnlyOff
+	}, func() {
+		ui.Row().Style(components.HRow, s.Gap(components.QuietGap), components.MotionAppear).Children(func() {
+			components.DynamicQuietStatus(
+				func() string { return ReadOnlyScopeOf(field(m.Detail.Get(), func(d *SessionDetail) string { return d.ReadOnly })).Label() },
+				func() components.Tone { return components.TonePending },
+			)
+		})
+	})
+}
+
+// projectUnavailableBanner 是「项目目录不可用」的中性提示横幅（非阻塞）：告知路径，
+// 不悄悄换目录；用户可以继续阅读与输入（服务端自行拒绝写入）。
+func projectUnavailableBanner(m *Model) {
+	ui.Show(func() bool {
+		d := m.Detail.Get()
+		return d != nil && strings.TrimSpace(d.ProjectUnavailable) != "" && strings.TrimSpace(d.ProjectUnavailable) != m.projectUnavailableDismissed.Get()
+	}, func() {
+		banner("项目目录不可用："+strings.TrimSpace(field(m.Detail.Get(), func(d *SessionDetail) string { return d.ProjectUnavailable }))+"，请在设置里重新选择目录。",
+			components.TonePending, "知道了", func() { m.DismissProjectUnavailable() })
+	})
+}

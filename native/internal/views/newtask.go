@@ -450,3 +450,7 @@ func attachmentSizeLabel(size int) string {
 	}
 	return fmt.Sprintf("%.1f KB", float64(size)/1024.0)
 }
+
+// newTaskAmbientTop 是环境光中心相对页面顶部的位置（DIP）：与问候 + 输入卡的上沿对齐
+// （Space3XL 上内边距 + 标题两行），使光源落在输入框上沿附近。
+const newTaskAmbientTop = 150

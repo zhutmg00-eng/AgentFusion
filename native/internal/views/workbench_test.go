@@ -346,8 +346,9 @@ func TestWorkbenchEmptyAndOffline(t *testing.T) {
 	tt := openTester(t, m, rec.actions(), 1320, 860)
 	defer tt.Close()
 
-	if !tt.HasText("新建任务") {
-		t.Errorf("没有选中会话时应进入新建任务面板: %q", tt.Texts())
+	// Lane C：新建入口已改名「新对话」；没有选中会话时中栏是新对话面板。
+	if !tt.HasText("新对话") || !tt.HasText("新对话输入") {
+		t.Errorf("没有选中会话时应进入新对话面板: %q", tt.Texts())
 	}
 	if !tt.HasText("还没有最近任务") {
 		t.Errorf("没有会话时左栏应有空态: %q", tt.Texts())

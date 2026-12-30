@@ -139,7 +139,7 @@ func TestRootWorkbenchPhase(t *testing.T) {
 	defer tt.Close()
 
 	pump(t, tt, "工作台出现", func() bool {
-		return tt.HasText("整理交付清单") && tt.HasText("新建任务")
+		return tt.HasText("整理交付清单") && tt.HasText("新对话")
 	})
 	// 自然对话化：左栏入口「新任务」改「新对话」，新对话页主按钮是「发送」。
 	for _, name := range []string{"新对话", "发送", "设置", "切换主题"} {

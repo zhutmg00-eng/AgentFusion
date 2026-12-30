@@ -105,6 +105,36 @@ type Actions struct {
 	OnConfirmExit func()
 	// OnCancelExit 在退出确认弹层里用户取消退出。
 	OnCancelExit func()
+
+	// 产物页（Wave 2 接线）。
+	// OnOpenArtifacts 在用户点左栏「产物」后调用（入口拉首页分组；页面已切好）。
+	OnOpenArtifacts func()
+	// OnOpenArtifact 打开一份成果的预览（入口从产物预览端点填 Preview.Version 与来源会话）。
+	OnOpenArtifact func(id string)
+	// OnRemoveArtifact 从项目产物移除（DELETE /api/artifacts/:id）。
+	OnRemoveArtifact func(id string)
+	// LoadArtifactThumb 读取并解码一份图片类成果的缩略图；没有位图时返回 nil。
+	LoadArtifactThumb func(id string) *ui.Bitmap
+	// PostToMain 把缩略图回填投回主线程（入口注入 ui.Context.Post；nil 时同步执行）。
+	PostToMain func(fn func())
+
+	// 会话回顾 / 复盘（Wave 2 接线）。
+	// OnRecapJump 按依据定位原消息（seq）。
+	OnRecapJump func(seq int)
+	// OnRecapJumpArtifact 打开依据引用的产物。
+	OnRecapJumpArtifact func(artifactID string)
+	// OnReflectionConfirm / OnReflectionDismiss 确认或驳回一条复盘候选。
+	OnReflectionConfirm func(id string)
+	OnReflectionDismiss func(id string)
+}
+
+// post 把 fn 投回主线程（缩略图回填用）。入口未注入时同步执行。
+func (a Actions) post(fn func()) {
+	if a.PostToMain != nil {
+		a.PostToMain(fn)
+		return
+	}
+	fn()
 }
 
 // mdOptions 是流式消息正文的 Markdown 选项，所有会话与窗口共用一份。
@@ -198,7 +228,7 @@ func mainLayer(m *Model, a Actions, panels panelLayout) {
 	hasSession := ui.NewMemo(func() bool { return m.Selected.Get() != "" })
 	{
 		ui.ZStack().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch), s.Justify(s.Start)).Children(func() {
-			centerOrReview(m, a, panels.compact)
+			centerOrPage(m, a, panels.compact)
 			// 窄屏检查器抽屉：贴在中栏右侧，不占中栏的布局宽度；自右滑入、淡入（减少动效时原地淡入）。
 			// 标题栏开关始终可达，抽屉内也提供关闭入口。
 			components.Drawer(func() bool { return hasSession.Get() && panels.drawer.Get() && m.InspectorOpen.Get() }, components.DrawerOptions{
@@ -250,11 +280,13 @@ func center(m *Model, a Actions, compact *ui.Signal[bool]) {
 		s.Align(s.Stretch),
 	).Children(func() {
 		connectionBanners(m, a)
+		projectUnavailableBanner(m)
 		ui.Show(hasSession, func() {
 			sessionHeader(m, a)
 			components.Rule()
-			sessionFeedbackBanners(m)
+			sessionFeedbackBanners(m, a)
 			chatTimeline(m, a)
+			sessionRecapCard(m, a) // 会话回顾：最近消息与输入框之间（审批与失败提示在下方审批条之前优先）
 			approvalBar(m, a)
 			composer(m, a)
 		}, func() {
@@ -263,7 +295,8 @@ func center(m *Model, a Actions, compact *ui.Signal[bool]) {
 	})
 }
 
-func sessionFeedbackBanners(m *Model) {
+func sessionFeedbackBanners(m *Model, a Actions) {
+	reflectionPrompt(m, a)
 	ui.Show(func() bool { return m.SessionError.Get() != "" }, func() {
 		inlineMessage(func() string { return m.SessionError.Get() }, components.ToneFailed)
 	})
@@ -287,7 +320,8 @@ func sessionHeader(m *Model, a Actions) {
 	ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0), s.Shrink(0)).Children(func() {
 		ui.Row().Style(components.HRow, s.Gap(components.SpaceXS)).Children(func() {
 			taskMetadata(m)
-			readOnlyMarker(m) // 只读启用后的顶部可见标记（本轮只读 / 会话只读）
+			readOnlyMarker(m)            // 只读启用后的顶部可见标记（本轮只读 / 会话只读）
+			sessionReadOnlyMarker(m) // 服务端只读范围回显（打开既有只读会话）
 			ui.Spacer()
 			ui.Show(ready, func() {
 				components.ButtonOf(components.ButtonAccent, "验收", components.IconCheck, func() {
@@ -864,4 +898,19 @@ func thousands(n int) string {
 		}
 	}
 	return strings.Join(parts, ",")
+}
+
+// centerOrPage 是中栏：审阅队列 / 产物页打开时显示对应页面，否则是会话 / 新对话面板。
+// 产物页优先于审阅队列（两者都由左栏入口切换，入口互斥）。
+func centerOrPage(m *Model, a Actions, compact *ui.Signal[bool]) {
+	rs := reviewFor(m)
+	ui.Show(func() bool { return m.ArtifactsOpen() }, func() {
+		artifactsCenter(m, a)
+	}, func() {
+		ui.Show(rs.open.Get, func() {
+			reviewPage(m, a, rs)
+		}, func() {
+			center(m, a, compact)
+		})
+	})
 }

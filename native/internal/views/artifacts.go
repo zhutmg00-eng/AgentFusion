@@ -110,22 +110,82 @@ type ArtifactsModel struct {
 	Project *ui.Signal[*ArtifactProject]
 	// Filter 是项目页的名称筛选（本地过滤已加载数据，零模型调用）。
 	Filter *ui.Signal[string]
+	// projectID 是项目页当前请求的项目 ID（"" = 首页）。入口按它决定拉首页还是项目分页。
+	projectID *ui.Signal[string]
+	// Loading 为真表示正在拉取产物数据（首页或项目页）；错误只显示一句灰字。
+	Loading  *ui.Signal[bool]
+	Error    *ui.Signal[string]
+	// ThumbLoaders 记录已经发起过缩略图回填的成果 ID，避免同一条反复解码。
+	thumbRequested map[string]bool
 }
 
 // NewArtifactsModel 创建空产物模型。
 func NewArtifactsModel() *ArtifactsModel {
 	return &ArtifactsModel{
-		Groups:  ui.NewSignalFunc[[]ArtifactGroup](nil, artifactsGroupsEqual),
-		Project: ui.NewSignal[*ArtifactProject](nil),
-		Filter:  ui.NewSignal(""),
+		Groups:         ui.NewSignalFunc[[]ArtifactGroup](nil, artifactsGroupsEqual),
+		Project:        ui.NewSignal[*ArtifactProject](nil),
+		Filter:         ui.NewSignal(""),
+		projectID:      ui.NewSignal(""),
+		Loading:        ui.NewSignal(false),
+		Error:          ui.NewSignal(""),
+		thumbRequested: map[string]bool{},
 	}
 }
+
+// ProjectID 返回项目页当前的项目 ID（"" = 还没选项目）。
+func (m *ArtifactsModel) ProjectID() string { return m.projectID.Peek() }
 
 // SetGroups 换一份首页快照。
 func (m *ArtifactsModel) SetGroups(gs []ArtifactGroup) { m.Groups.Set(cloneGroups(gs)) }
 
 // SetProject 换一份项目页快照。
 func (m *ArtifactsModel) SetProject(p *ArtifactProject) { m.Project.Set(p) }
+
+// SetThumb 回填一份成果的缩略图（首页分组与项目页里的同一份成果一起更新）。
+// 只换快照里的那一条，其余行保持原值，ui.List 按稳定键只重建这一行。
+func (m *ArtifactsModel) SetThumb(id string, thumb *ui.Bitmap) {
+	if gs := m.Groups.Peek(); len(gs) > 0 {
+		next := cloneGroups(gs)
+		changed := false
+		for i := range next {
+			for j := range next[i].Latest {
+				if next[i].Latest[j].ID == id && next[i].Latest[j].Thumb != thumb {
+					next[i].Latest[j].Thumb = thumb
+					changed = true
+				}
+			}
+		}
+		if changed {
+			m.Groups.Set(next)
+		}
+	}
+	if p := m.Project.Peek(); p != nil {
+		next := *p
+		next.Items = append([]ArtifactItem(nil), p.Items...)
+		changed := false
+		for i := range next.Items {
+			if next.Items[i].ID == id && next.Items[i].Thumb != thumb {
+				next.Items[i].Thumb = thumb
+				changed = true
+			}
+		}
+		if changed {
+			m.Project.Set(&next)
+		}
+	}
+}
+
+// thumbPending 报告这份成果的缩略图是否已经请求过（图片类成果按需回填，只发起一次）。
+func (m *ArtifactsModel) thumbPending(id string) bool {
+	if m.thumbRequested == nil {
+		m.thumbRequested = map[string]bool{}
+	}
+	if m.thumbRequested[id] {
+		return false
+	}
+	m.thumbRequested[id] = true
+	return true
+}
 
 func cloneGroups(gs []ArtifactGroup) []ArtifactGroup {
 	out := make([]ArtifactGroup, len(gs))
@@ -167,6 +227,9 @@ type ArtifactsActions struct {
 	OnOpenArtifact func(id string)
 	// OnRemove 从项目产物移除（保留会话文件与历史版本）。
 	OnRemove func(id string)
+	// OnThumb 按需回填一份图片类成果的缩略图（GET /api/artifacts/:id/raw 解码为位图）；
+	// 视图对每份成果只请求一次，回调拿到 nil 表示没有缩略图（缺省仍能打开）。
+	OnThumb func(id string)
 }
 
 // ArtifactsPage 渲染产物首页：按项目分组，每组项目名 + 灰字总数 + 最近三份
@@ -178,12 +241,18 @@ func ArtifactsPage(m *ArtifactsModel, a ArtifactsActions) func() {
 				s.Gap(components.SpaceM), s.MinWidth(0), s.MaxWidth(720),
 				s.Align(s.Start), s.Padding(components.SpaceL, 0),
 			).Children(func() {
-				ui.Show(func() bool { return len(m.Groups.Get()) == 0 }, func() {
+				ui.Show(func() bool { return m.Error.Get() != "" }, func() {
+					ui.Text(func() string { return m.Error.Get() }).Style(components.MetaText)
+				})
+				ui.Show(func() bool { return m.Loading.Get() && len(m.Groups.Get()) == 0 }, func() {
+					components.Muted("正在读取产物…")
+				})
+				ui.Show(func() bool { return len(m.Groups.Get()) == 0 && !m.Loading.Get() }, func() {
 					artifactsEmpty(a)
 				}, func() {
 					groups := ui.NewMemoFunc(func() []ArtifactGroup { return m.Groups.Get() }, artifactsGroupsEqual)
 					ui.For(groups, func(g ArtifactGroup) string { return g.ProjectID }, func(g ArtifactGroup) {
-						artifactGroupBlock(g, a)
+						artifactGroupBlock(g, a, m)
 					})
 				})
 			})
@@ -204,8 +273,13 @@ func artifactsEmpty(a ArtifactsActions) {
 
 // artifactGroupBlock 是一个项目分组：标题行（项目名半粗 + 灰字总数 + 查看全部）
 // 与最近三份成果的紧凑横行。层级靠字重与灰阶，没有卡片描边与彩色竖条。
-func artifactGroupBlock(g ArtifactGroup, a ArtifactsActions) {
-	ui.Column().Style(s.Gap(components.SpaceXS+2), s.MinWidth(0), s.Width(s.Fill)).Children(func() {
+// 分组整体挂 MotionArtifact（淡入 + 上移 4 DIP）：挂在分组这一层的外面，
+// 不与卡内 TrInteractive 的行抢过渡。
+func artifactGroupBlock(g ArtifactGroup, a ArtifactsActions, m *ArtifactsModel) {
+	ui.Column().Style(
+		s.Gap(components.SpaceXS+2), s.MinWidth(0), s.Width(s.Fill),
+		components.MotionArtifact,
+	).Children(func() {
 		ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
 			ui.Text(g.ProjectName).Style(
 				s.FontSize(components.FontSizeBody), s.FontWeight(s.Semibold),
@@ -219,7 +293,7 @@ func artifactGroupBlock(g ArtifactGroup, a ArtifactsActions) {
 		})
 		ui.Column().Style(s.Gap(2), s.MinWidth(0), s.MarginX(-components.SpaceS)).Children(func() {
 			for _, item := range g.Latest {
-				artifactRow(item, a, false)
+				artifactRow(item, a, false, m)
 			}
 		})
 	})
@@ -227,10 +301,16 @@ func artifactGroupBlock(g ArtifactGroup, a ArtifactsActions) {
 
 // artifactRow 是一份成果的紧凑横行：文件图标（有真实缩略图时替换为位图）、
 // 标题、行尾灰字（版本 · 类型 · 交付时间），点击打开预览。withRemove 为真
-// （项目页）时行尾带「移除」行内操作。
-func artifactRow(item ArtifactItem, a ArtifactsActions, withRemove bool) {
+// （项目页）时行尾带「移除」行内操作。图片类成果在首次出现时请求一次缩略图
+// （OnThumb），回填后只重建这一行。
+func artifactRow(item ArtifactItem, a ArtifactsActions, withRemove bool, m *ArtifactsModel) {
 	meta := item.MetaLabel()
 	session := item.SessionLabel()
+	// 缩略图只对图片类、还没有位图、且入口提供了回调的成果请求；每份成果只请求一次。
+	if item.Type == "image" && item.Thumb == nil && a.OnThumb != nil && m != nil && m.thumbPending(item.ID) {
+		id := item.ID
+		ui.Effect(func() { a.OnThumb(id) })
+	}
 	ui.Button("").Label(item.Title).OnClick(func() {
 		if a.OnOpenArtifact != nil {
 			a.OnOpenArtifact(item.ID)
@@ -315,26 +395,39 @@ func ArtifactsProjectPage(m *ArtifactsModel, a ArtifactsActions) func() {
 				s.Gap(components.SpaceM), s.MinWidth(0), s.MaxWidth(720),
 				s.Align(s.Start), s.Padding(components.SpaceL, 0),
 			).Children(func() {
+				ui.Show(func() bool { return m.Error.Get() != "" }, func() {
+					ui.Text(func() string { return m.Error.Get() }).Style(components.MetaText)
+				})
 				ui.Show(func() bool { return project.Get() == nil }, func() {
-					components.Muted("还没有选择项目")
+					if m.Loading.Get() {
+						components.Muted("正在读取产物…")
+					} else {
+						components.Muted("还没有选择项目")
+					}
 					if a.OnBack != nil {
 						components.SubtleButton("返回产物", a.OnBack)
 					}
 				}, func() {
 					// 项目头跟随快照换指针：读取包在 Dynamic 里保持信号跟踪。
+					// 项目页整体挂 MotionArtifact（外层），不与行内 TrInteractive 抢过渡。
 					ui.Dynamic(func() {
 						p := project.Get()
-						ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
-							ui.Text(p.ProjectName).Style(
-								s.FontSize(components.FontSizeBody), s.FontWeight(s.Semibold),
-								s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-							)
-							components.MetaCount(func() int { return p.Total })
-							ui.Text("份成果").Style(components.MetaText, s.NoWrap(true))
+						ui.Column().Style(components.MotionArtifact, s.Gap(components.SpaceM), s.MinWidth(0)).Children(func() {
+							ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
+								if a.OnBack != nil {
+									components.IconButton("返回产物", components.IconChevL, a.OnBack).Tooltip("返回产物")
+								}
+								ui.Text(p.ProjectName).Style(
+									s.FontSize(components.FontSizeBody), s.FontWeight(s.Semibold),
+									s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+								)
+								components.MetaCount(func() int { return p.Total })
+								ui.Text("份成果").Style(components.MetaText, s.NoWrap(true))
+							})
+							// 名称筛选：本地过滤已加载数据，零模型调用。
+							ui.TextInput(m.Filter).Placeholder("按名称筛选").Label("名称筛选").Style(s.MaxWidth(280))
 						})
 					})
-					// 名称筛选：本地过滤已加载数据，零模型调用。
-					ui.TextInput(m.Filter).Placeholder("按名称筛选").Label("名称筛选").Style(s.MaxWidth(280))
 					ui.Show(func() bool { return len(filtered.Get()) == 0 }, func() {
 						components.Muted("没有匹配的成果")
 						ui.Show(hasFilter.Get, func() {
@@ -343,7 +436,7 @@ func ArtifactsProjectPage(m *ArtifactsModel, a ArtifactsActions) func() {
 					}, func() {
 						ui.Column().Style(s.Gap(2), s.MinWidth(0), s.MarginX(-components.SpaceS)).Children(func() {
 							ui.For(filtered, func(item ArtifactItem) string { return item.ID }, func(item ArtifactItem) {
-								artifactRow(item, a, true)
+								artifactRow(item, a, true, m)
 							})
 						})
 					})
@@ -352,3 +445,96 @@ func ArtifactsProjectPage(m *ArtifactsModel, a ArtifactsActions) func() {
 		})
 	}
 }
+
+// ---------- 工作台接线（Wave 2）：导航入口与中栏页面 ----------
+
+// artifactsActionsOf 把工作台的 Actions 桥接成产物页入口：打开成果走 OnOpenArtifact
+// （入口打开预览），移除走 OnRemoveArtifact，缩略图走 LoadArtifactThumb；
+// 返回对话 / 返回产物直接切页面，不需要入口参与。
+func artifactsActionsOf(m *Model, a Actions) ArtifactsActions {
+	out := ArtifactsActions{
+		OnBack: func() {
+			if m.Page.Peek() == PageArtifactsProject {
+				m.Page.Set(PageArtifacts)
+				return
+			}
+			m.CloseArtifacts()
+		},
+		OnOpenProject: func(id string) { m.OpenArtifactsProject(id) },
+		OnOpenArtifact: func(id string) {
+			if a.OnOpenArtifact != nil {
+				a.OnOpenArtifact(id)
+			}
+		},
+	}
+	if a.OnRemoveArtifact != nil {
+		out.OnRemove = a.OnRemoveArtifact
+	}
+	if a.LoadArtifactThumb != nil {
+		out.OnThumb = func(id string) { requestArtifactThumb(m, a, id) }
+	}
+	return out
+}
+
+// requestArtifactThumb 异步读取一份图片类成果的原始字节并解码为位图回填模型。
+// 读取与解码都在后台 goroutine，回填通过 Post 回到主线程；失败或没有位图时什么都不做
+// （缺省文件图标仍能打开该成果）。
+func requestArtifactThumb(m *Model, a Actions, id string) {
+	go func() {
+		thumb := a.LoadArtifactThumb(id)
+		if thumb == nil {
+			return
+		}
+		a.post(func() { m.Artifacts.SetThumb(id, thumb) })
+	}()
+}
+
+// artifactsCenter 是中栏里的产物页：首页（PageArtifacts）或项目页（PageArtifactsProject）。
+// 页面切换用 MotionFade 淡入淡出；页面内容沿用 Lane A 的两个渲染器。
+func artifactsCenter(m *Model, a Actions) {
+	page := m.Page
+	aa := artifactsActionsOf(m, a)
+	ui.ZStack().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Align(s.Stretch)).Children(func() {
+		ui.Show(func() bool { return page.Get() == PageArtifacts }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), components.MotionFade).Children(func() {
+				ArtifactsPage(m.Artifacts, aa)()
+			})
+		})
+		ui.Show(func() bool { return page.Get() == PageArtifactsProject }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), components.MotionFade).Children(func() {
+				ArtifactsProjectPage(m.Artifacts, aa)()
+			})
+		})
+	})
+}
+
+// navArtifactsItem 是左栏顶部的「产物」入口：选中态跟随 Page（首页或项目页都算在产物页）。
+func (n navCtx) navArtifactsItem() ui.Element {
+	return n.navItem("产物", components.IconFolder, func() bool {
+		return n.m.Page.Get() != PageConversation
+	}, func() {
+		n.rs.open.Set(false)
+		n.m.OpenArtifacts()
+		if n.a.OnOpenArtifacts != nil {
+			n.a.OnOpenArtifacts()
+		}
+	}, nil)
+}
+
+// railArtifactsItem 是图标栏里的「产物」入口。
+func (n navCtx) railArtifactsItem() ui.Element {
+	return n.railItem(func() string { return "产物" }, func() bool {
+		return n.m.Page.Get() != PageConversation
+	}, func() {
+		n.rs.open.Set(false)
+		n.m.OpenArtifacts()
+		if n.a.OnOpenArtifacts != nil {
+			n.a.OnOpenArtifacts()
+		}
+	}, func() {
+		components.Icon(components.IconFolder, components.IconMd, components.TextColor)
+	}, nil)
+}
+
+// navArtifactsLabel 是左栏与图标栏「产物」入口的可访问名（测试用）。
+const navArtifactsLabel = "产物"

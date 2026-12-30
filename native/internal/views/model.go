@@ -612,6 +612,21 @@ type Model struct {
 	InspectorOpen *ui.Signal[bool]
 	// Live 是最后一条流式正文。
 	Live *ui.Signal[Live]
+	// Artifacts 是产物页的模型（首页分组 / 项目分页 / 筛选）；导航入口见 artifacts.go。
+	Artifacts *ArtifactsModel
+	// Page 是中栏当前显示的页面：对话 / 审阅队列 / 产物（首页或某个项目）。
+	Page *ui.Signal[Page]
+	// Recap 是当前会话进入时拉到的回顾（nil = 没有可展示的回顾）；
+	// RecapLoading 只在进入会话后的首次读取期间为真。
+	Recap        *ui.Signal[*Recap]
+	RecapLoading *ui.Signal[bool]
+	// ReflectionCandidates 是待确认的复盘候选（设置开启复盘时由入口填入）。
+	ReflectionCandidates *ui.Signal[[]ReflectionCandidate]
+	// RecapDismissed 记录已经收起过的回顾 ID：同一份回顾切回会话时不重复展开。
+	recapDismissed map[string]bool
+	// projectUnavailableDismissed 是用户已收起的不可用项目目录路径（非阻塞提示，路径变了再出现）。
+	// Signal 而非普通字段：横幅的 ui.Show 条件读它，收起后要立即重绘。
+	projectUnavailableDismissed *ui.Signal[string]
 
 	// New task form state (when Selected == ""). Prompt reuses Draft/NewTaskKey.
 	Presets           *ui.Signal[[]PresetOption]
@@ -670,53 +685,60 @@ func NewModelWithEffort(e Effort) *Model {
 
 func newModelWithEffort(e Effort) *Model {
 	return &Model{
-		Projects:                  ui.NewSignalFunc[[]Project](nil, slices.Equal[[]Project]),
-		ProjectID:                 ui.NewSignal(""),
-		Sessions:                  ui.NewSignalFunc[[]SessionSummary](nil, slices.Equal[[]SessionSummary]),
-		Selected:                  ui.NewSignal(""),
-		Detail:                    ui.NewSignal[*SessionDetail](nil),
-		Conn:                      ui.NewSignal(ConnStarting),
-		ModelReady:                ui.NewSignal(false),
-		Draft:                     ui.NewSignal(""),
-		Drafts:                    NewDraft(),
-		Markdown:                  ui.NewSignal(""),
-		markdownDrafts:            NewDraft(),
-		Effort:                    ui.NewSignal(e),
-		Inspector:                 ui.NewSignal(int(InspectorFiles)),
-		InspectorOpen:             ui.NewSignal(false),
-		Live:                      ui.NewSignal(Live{}),
-		Presets:                   ui.NewSignalFunc[[]PresetOption](defaultPresetOptions(), slices.Equal[[]PresetOption]),
-		NewTaskPreset:             ui.NewSignal("collaborate"),
-		NewTaskProjectID:          ui.NewSignal(""),
-		NewTaskTitle:              ui.NewSignal(""),
-		NewTaskInputs:             ui.NewSignalFunc[[]Attachment](nil, slices.Equal[[]Attachment]),
-		NewTaskError:              ui.NewSignal(""),
-		NewTaskSubmitting:         ui.NewSignal(false),
-		SettingsOpen:              ui.NewSignal(false),
-		SettingsSection:           ui.NewSignal(SettingsModel),
-		Settings:                  ui.NewSignalFunc(SettingsState{ApprovalMode: "smart"}, settingsStateEqual),
-		SettingsAPIKey:            ui.NewSignal(""),
-		SettingsProvider:          ui.NewSignal("custom"),
-		SettingsGatewayURL:        ui.NewSignal(""),
-		SettingsManualModel:       ui.NewSignal(""),
-		SettingsMemorySearch:      ui.NewSignal(""),
-		SettingsMemoryDraft:       ui.NewSignal(""),
-		SettingsMemoryEditID:      ui.NewSignal(""),
-		SettingsMemoryEditBody:    ui.NewSignal(""),
-		SettingsMCPName:           ui.NewSignal(""),
-		SettingsMCPCommand:        ui.NewSignal(""),
-		SettingsMCPArgs:           ui.NewSignal(""),
-		SettingsPluginDir:         ui.NewSignal(""),
-		SettingsMemoryPinDraft:    ui.NewSignal(false),
-		SettingsAutomationConfirm: ui.NewSignal(false),
-		SessionNotice:             ui.NewSignal(""),
-		SessionError:              ui.NewSignal(""),
-		DeleteConfirmOpen:         ui.NewSignal(false),
-		RenameDialogOpen:          ui.NewSignal(false),
-		RenameDraft:               ui.NewSignal(""),
-		ApprovalAlwaysConfirm:     ui.NewSignal[*Approval](nil),
-		ExitConfirmOpen:           ui.NewSignal(false),
-		details:                   map[string]*SessionDetail{},
+		Projects:                    ui.NewSignalFunc[[]Project](nil, slices.Equal[[]Project]),
+		ProjectID:                   ui.NewSignal(""),
+		Sessions:                    ui.NewSignalFunc[[]SessionSummary](nil, slices.Equal[[]SessionSummary]),
+		Selected:                    ui.NewSignal(""),
+		Detail:                      ui.NewSignal[*SessionDetail](nil),
+		Conn:                        ui.NewSignal(ConnStarting),
+		ModelReady:                  ui.NewSignal(false),
+		Draft:                       ui.NewSignal(""),
+		projectUnavailableDismissed: ui.NewSignal(""),
+		Drafts:                      NewDraft(),
+		Markdown:                    ui.NewSignal(""),
+		markdownDrafts:              NewDraft(),
+		Effort:                      ui.NewSignal(e),
+		Inspector:                   ui.NewSignal(int(InspectorFiles)),
+		InspectorOpen:               ui.NewSignal(false),
+		Live:                        ui.NewSignal(Live{}),
+		Presets:                     ui.NewSignalFunc[[]PresetOption](defaultPresetOptions(), slices.Equal[[]PresetOption]),
+		NewTaskPreset:               ui.NewSignal("collaborate"),
+		NewTaskProjectID:            ui.NewSignal(""),
+		NewTaskTitle:                ui.NewSignal(""),
+		NewTaskInputs:               ui.NewSignalFunc[[]Attachment](nil, slices.Equal[[]Attachment]),
+		NewTaskError:                ui.NewSignal(""),
+		NewTaskSubmitting:           ui.NewSignal(false),
+		SettingsOpen:                ui.NewSignal(false),
+		SettingsSection:             ui.NewSignal(SettingsModel),
+		Settings:                    ui.NewSignalFunc(SettingsState{ApprovalMode: "smart"}, settingsStateEqual),
+		SettingsAPIKey:              ui.NewSignal(""),
+		SettingsProvider:            ui.NewSignal("custom"),
+		SettingsGatewayURL:          ui.NewSignal(""),
+		SettingsManualModel:         ui.NewSignal(""),
+		SettingsMemorySearch:        ui.NewSignal(""),
+		SettingsMemoryDraft:         ui.NewSignal(""),
+		SettingsMemoryEditID:        ui.NewSignal(""),
+		SettingsMemoryEditBody:      ui.NewSignal(""),
+		SettingsMCPName:             ui.NewSignal(""),
+		SettingsMCPCommand:          ui.NewSignal(""),
+		SettingsMCPArgs:             ui.NewSignal(""),
+		SettingsPluginDir:           ui.NewSignal(""),
+		SettingsMemoryPinDraft:      ui.NewSignal(false),
+		SettingsAutomationConfirm:   ui.NewSignal(false),
+		SessionNotice:               ui.NewSignal(""),
+		SessionError:                ui.NewSignal(""),
+		DeleteConfirmOpen:           ui.NewSignal(false),
+		RenameDialogOpen:            ui.NewSignal(false),
+		RenameDraft:                 ui.NewSignal(""),
+		ApprovalAlwaysConfirm:       ui.NewSignal[*Approval](nil),
+		ExitConfirmOpen:             ui.NewSignal(false),
+		Artifacts:                   NewArtifactsModel(),
+		Page:                        ui.NewSignal(PageConversation),
+		Recap:                       ui.NewSignal[*Recap](nil),
+		RecapLoading:                ui.NewSignal(false),
+		ReflectionCandidates:        ui.NewSignalFunc[[]ReflectionCandidate](nil, reflectionCandidatesEqual),
+		recapDismissed:              map[string]bool{},
+		details:                     map[string]*SessionDetail{},
 	}
 }
 
@@ -766,6 +788,9 @@ func (m *Model) SelectSession(id string) bool {
 	m.SessionError.Set("")
 	m.DeleteConfirmOpen.Set(false)
 	m.RenameDialogOpen.Set(false)
+	// 回顾属于上一个会话：切换时先清掉，入口拉到新会话的回顾后再填入。
+	m.Recap.Set(nil)
+	m.RecapLoading.Set(false)
 	if d, ok := m.details[id]; ok {
 		m.Detail.Set(d)
 	} else {
@@ -1078,4 +1103,118 @@ func (m *Model) ToggleInspector() { m.InspectorOpen.Set(!m.InspectorOpen.Peek())
 func (m *Model) Current() *SessionDetail { return m.Detail.Peek() }
 
 // TrimmedDraft 是去掉首尾空白的当前草稿，用来判断能否提交。
-func (m *Model) TrimmedDraft() string { return strings.TrimSpace(m.Draft.Peek()) }
+// TrimmedDraft 返回去掉首尾空白的草稿。用 Get 而非 Peek：它会在渲染条件里被读取
+// （回顾卡按「草稿是否为空」切换按钮组），需要建立对 Draft 的依赖追踪。
+func (m *Model) TrimmedDraft() string { return strings.TrimSpace(m.Draft.Get()) }
+
+// ---------- 页面导航（对话 / 审阅队列 / 产物） ----------
+
+// Page 是中栏显示的页面。审阅队列沿用 review.go 自己的 open 信号（Lane C 的结构）；
+// 产物页由 Page 表达，两者互斥。
+type Page int
+
+const (
+	// PageConversation 是会话 / 新对话（默认）。
+	PageConversation Page = iota
+	// PageArtifacts 是产物首页（按项目分组）。
+	PageArtifacts
+	// PageArtifactsProject 是某个项目的全部成果。
+	PageArtifactsProject
+)
+
+// OpenArtifacts 打开产物首页；ProjectID 清空、筛选清空。
+func (m *Model) OpenArtifacts() {
+	m.Artifacts.Filter.Set("")
+	m.Artifacts.SetProject(nil)
+	m.Page.Set(PageArtifacts)
+}
+
+// OpenArtifactsProject 打开某个项目的产物页（ProjectID 是项目 ID）。
+func (m *Model) OpenArtifactsProject(projectID string) {
+	m.Artifacts.Filter.Set("")
+	m.Artifacts.projectID.Set(projectID)
+	m.Page.Set(PageArtifactsProject)
+}
+
+// CloseArtifacts 回到对话（产物首页空态与项目页「返回产物」共用）。
+func (m *Model) CloseArtifacts() { m.Page.Set(PageConversation) }
+
+// ArtifactsOpen 报告当前是否在产物页（首页或项目页）。用 Get 而非 Peek：
+// 它在 ui.Show 的条件里被读取，需要建立依赖追踪，Page 变化时中栏才会切换。
+func (m *Model) ArtifactsOpen() bool {
+	return m.Page.Get() != PageConversation
+}
+
+// ---------- 会话回顾 ----------
+
+// SetRecap 安装当前会话的回顾（nil 表示没有）。切回同一会话时已收起过的回顾不再展开。
+func (m *Model) SetRecap(r *Recap) {
+	if r != nil && m.recapDismissed[r.ID] {
+		r = nil
+	}
+	m.Recap.Set(r)
+}
+
+// DismissRecap 收起当前回顾并记住 ID：同一份回顾切回会话时不重复展开，
+// 新的一份回顾（ID 不同）仍可展示。
+func (m *Model) DismissRecap() {
+	if r := m.Recap.Peek(); r != nil {
+		m.recapDismissed[r.ID] = true
+	}
+	m.Recap.Set(nil)
+}
+
+// FillDraft 把回顾的「下一步」填入输入框：没有草稿时直接写入；已有草稿时
+// 返回 false，由界面提供「追加 / 取消」，绝不自动发送。
+func (m *Model) FillDraft(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	if strings.TrimSpace(m.Draft.Peek()) != "" {
+		return false
+	}
+	m.SetDraft(text)
+	return true
+}
+
+// AppendDraft 把回顾的「下一步」追加到已有草稿后面（用户在「追加 / 取消」里选了追加）。
+func (m *Model) AppendDraft(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	cur := m.Draft.Peek()
+	if strings.TrimSpace(cur) == "" {
+		m.SetDraft(text)
+		return
+	}
+	sep := "\n\n"
+	if strings.HasSuffix(cur, "\n") {
+		sep = ""
+	}
+	m.SetDraft(cur + sep + text)
+}
+
+// SetReflectionCandidates 换入待确认的复盘候选快照。
+func (m *Model) SetReflectionCandidates(cs []ReflectionCandidate) {
+	m.ReflectionCandidates.Set(slices.Clone(cs))
+}
+
+// ResolveReflectionCandidate 把一条候选从待确认列表里移除（确认或驳回后）。
+func (m *Model) ResolveReflectionCandidate(id string) {
+	cur := m.ReflectionCandidates.Peek()
+	out := make([]ReflectionCandidate, 0, len(cur))
+	for _, c := range cur {
+		if c.ID != id {
+			out = append(out, c)
+		}
+	}
+	m.ReflectionCandidates.Set(out)
+}
+
+// DismissProjectUnavailable 收起「项目目录不可用」横幅：只记住当前这条路径，
+// 路径变化（用户重新选择目录或切到别的项目）后横幅再次出现。
+func (m *Model) DismissProjectUnavailable() {
+	m.projectUnavailableDismissed.Set(strings.TrimSpace(field(m.Detail.Peek(), func(d *SessionDetail) string { return d.ProjectUnavailable })))
+}

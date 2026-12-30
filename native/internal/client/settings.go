@@ -12,17 +12,39 @@ import (
 // The API key is write-only: the server never returns it, only
 // APIKeyConfigured and CredentialPersistence ("os", "session", "none").
 type Settings struct {
-	Model                 string          `json:"model"`
-	Provider              string          `json:"provider"`
-	GatewayURL            string          `json:"gateway_url"`
-	APIKeyConfigured      bool            `json:"api_key_configured"`
-	CredentialPersistence string          `json:"credential_persistence"`
-	WorkspaceRoot         string          `json:"workspace_root"`
-	DataRoot              string          `json:"data_root"`
-	Kernel                string          `json:"kernel"`
-	KernelVersion         string          `json:"kernel_version"`
-	Version               string          `json:"version"`
-	Theme                 string          `json:"theme"`
+	Model                 string `json:"model"`
+	Provider              string `json:"provider"`
+	GatewayURL            string `json:"gateway_url"`
+	APIKeyConfigured      bool   `json:"api_key_configured"`
+	CredentialPersistence string `json:"credential_persistence"`
+	WorkspaceRoot         string `json:"workspace_root"`
+	DataRoot              string `json:"data_root"`
+	Kernel                string `json:"kernel"`
+	KernelVersion         string `json:"kernel_version"`
+	Version               string `json:"version"`
+	Theme                 string `json:"theme"`
+	// Aux 是辅助模型配置块（aux.* 键）。Node 侧未就绪时为 nil，界面按「未配置」处理：
+	// 标题回退本地短标题、回顾与复盘关闭。
+	Aux *AuxSettings `json:"aux"`
+}
+
+// AuxSettings 是 /api/settings 里的辅助模型配置（docs/product-update/03-aux-model.md §04）：
+// 单独选择的已验证辅助模型（空 = 关闭）、会话回顾与任务复盘开关（复盘默认关）、
+// 以及可调的预算 / 回顾时间参数。0 值表示「服务端用默认」，客户端按文档试用值显示。
+type AuxSettings struct {
+	// Model 是已验证的辅助模型 ID；空串表示未配置（零模型调用，回退本地）。
+	Model string `json:"model"`
+	// RecapEnabled 开启会话回顾；ReflectionEnabled 开启任务复盘（默认关）。
+	RecapEnabled      bool `json:"recap_enabled"`
+	ReflectionEnabled bool `json:"reflection_enabled"`
+	// IdleDelayMinutes 是末轮结束后多久准备总结（默认 10）；
+	// DisplayIntervalHours 是距上次实际打开多久后自动展开回顾（默认 72）。
+	IdleDelayMinutes     int `json:"idle_delay_minutes"`
+	DisplayIntervalHours int `json:"display_interval_hours"`
+	// 日计划调用次数（默认 标题 50 / 总结 10 / 复盘 2），用于日预算预留。
+	DailyTitles      int `json:"daily_titles"`
+	DailySummaries   int `json:"daily_summaries"`
+	DailyReflections int `json:"daily_reflections"`
 }
 
 // UpdateSettingsRequest is the PUT /api/settings body.
@@ -37,6 +59,9 @@ type UpdateSettingsRequest struct {
 	APIKey     *string `json:"api_key,omitempty"`
 	Model      *string `json:"model,omitempty"`
 	Theme      *string `json:"theme,omitempty"`
+	// Aux 是辅助模型配置块（aux.* 键）；nil 表示不改。与 Node 侧约定：PUT /api/settings
+	// 接受 {aux:{...}} 整块覆盖，返回完整 settings。
+	Aux *AuxSettings `json:"aux,omitempty"`
 }
 
 // String redacts APIKey so %v / %+v can never leak a secret into logs.

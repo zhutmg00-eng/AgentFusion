@@ -58,6 +58,9 @@ func navPane(m *Model, a Actions, compact *ui.Signal[bool]) {
 	queueLen := ui.NewMemo(func() int { return len(ReviewQueue(m.Sessions.Get())) })
 
 	newTask := func() {
+		if m.ArtifactsOpen() {
+			m.CloseArtifacts()
+		}
 		rs.open.Set(false)
 		if a.OnNewTask != nil {
 			a.OnNewTask()
@@ -66,6 +69,9 @@ func navPane(m *Model, a Actions, compact *ui.Signal[bool]) {
 	ui.Shortcut(ui.Cmd, ui.KeyN, newTask)
 
 	selectTask := func(id string) {
+		if m.ArtifactsOpen() {
+			m.CloseArtifacts()
+		}
 		rs.open.Set(false)
 		if m.SelectSession(id) && a.OnSelectSession != nil {
 			a.OnSelectSession(id)
@@ -100,11 +106,11 @@ type navCtx struct {
 }
 
 func (n navCtx) newTaskSelected() bool {
-	return n.m.Selected.Get() == "" && !n.rs.open.Get()
+	return n.m.Selected.Get() == "" && !n.rs.open.Get() && !n.m.ArtifactsOpen()
 }
 
 func (n navCtx) taskSelected(id string) bool {
-	return n.m.Selected.Get() == id && !n.rs.open.Get()
+	return n.m.Selected.Get() == id && !n.rs.open.Get() && !n.m.ArtifactsOpen()
 }
 
 // ---------- 展开态（264） ----------
@@ -144,6 +150,8 @@ func (n navCtx) pane() {
 				components.MetaCount(n.queueLen.Get).Style(components.MotionAppear)
 			})
 		})
+		// 「产物」入口（02-artifacts.md §01）：与 Lane C 的「新对话 / 审阅队列 / 按项目组织的任务」共存。
+		n.navArtifactsItem()
 
 		// 分组标题行：灰色小字「任务」+ 项目筛选（无边框文字下拉）。
 		ui.Row().Style(components.HRow, s.Padding(components.SpaceL, 0, components.SpaceXS, components.NavRowPadX), s.Shrink(0)).Children(func() {
@@ -309,6 +317,7 @@ func (n navCtx) rail() {
 					components.MetaCount(n.queueLen.Get).Style(components.MotionAppear)
 				})
 			})
+		n.railArtifactsItem()
 		ui.Box().Style(s.Height(1), s.MarginX(components.SpaceS+2), s.MarginY(components.SpaceXS), s.Background(components.DividerColor), s.Shrink(0))
 
 		ui.Show(func() bool { return len(n.shown.Get()) == 0 }, func() {

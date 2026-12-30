@@ -74,10 +74,13 @@ func (p panelLayout) toolbar(m *Model) {
 	rs := reviewFor(m)
 	title := func() string {
 		if m.Selected.Get() == "" {
+			if m.ArtifactsOpen() {
+				return "产物"
+			}
 			if rs.open.Get() {
 				return "审阅队列"
 			}
-			return "新建任务"
+			return "新对话"
 		}
 		if d := m.Detail.Get(); d != nil && d.Title != "" {
 			return d.Title
@@ -87,6 +90,9 @@ func (p panelLayout) toolbar(m *Model) {
 	// 面包屑「项目 / 任务标题」：项目灰字、标题正文色；状态是小圆点 + 灰字（不再是彩色胶囊）。
 	project := func() string {
 		if m.Selected.Get() == "" {
+			if m.ArtifactsOpen() {
+				return ""
+			}
 			return ""
 		}
 		if d := m.Detail.Get(); d != nil {
