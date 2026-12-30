@@ -74,9 +74,6 @@ func ToneColor(t Tone) s.Color {
 	}
 }
 
-// ToneLine 用于装饰性连线和卡片边条。状态文字和图形仍用全强度色。
-func ToneLine(t Tone) s.Color { return ToneColor(t).Alpha(0.62) }
-
 // ToneSoft 返回状态的浅底，用于状态胶囊、InfoBar 与行内提示的背景。
 func ToneSoft(t Tone) s.Color {
 	switch t {

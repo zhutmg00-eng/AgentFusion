@@ -213,10 +213,6 @@ func parseMessageMeta(raw json.RawMessage) messageMeta {
 	return m
 }
 
-// messageBlocks 把一条持久消息渲染成消息块：用户要求是纯文本块，
-// 模型消息按 meta.timeline 展开成正文 / 工具 / 子代理块。
-func messageBlocks(m state.Message) []views.Block { return messageBlocksWithRuns(m, nil) }
-
 func messageBlocksWithRuns(m state.Message, runs map[string]subrunView) []views.Block {
 	base := "m" + strconv.Itoa(m.Seq) + ":"
 	if strings.EqualFold(m.Speaker, "user") {

@@ -92,16 +92,6 @@ func reviewIndex(q []SessionSummary, id string) int {
 	return -1
 }
 
-// centerOrReview 是中栏：审阅队列打开时显示审阅页，否则是原来的会话 / 新任务面板。
-func centerOrReview(m *Model, a Actions, compact *ui.Signal[bool]) {
-	rs := reviewFor(m)
-	ui.Show(rs.open.Get, func() {
-		reviewPage(m, a, rs)
-	}, func() {
-		center(m, a, compact)
-	})
-}
-
 var reviewMdOptions = markdown.Options{
 	PreserveLineBreaks: true,
 	Theme:              mdOptions.Theme,

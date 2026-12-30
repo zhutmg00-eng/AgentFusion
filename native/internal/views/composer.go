@@ -63,30 +63,6 @@ func ReadOnlyScopeOf(wire string) ReadOnlyScope {
 // AllReadOnlyScopes 是下拉的取值顺序。
 var AllReadOnlyScopes = []ReadOnlyScope{ReadOnlyOff, ReadOnlyTurn, ReadOnlySession}
 
-// composerState 是输入区的界面状态（按 Model 隔离，工作台销毁时清理）：
-// 仅保留新对话项目的「一次性沿用」标记；只读范围已移入 Model（按会话 ID 隔离，
-// 避免 A 会话的选择泄漏到 B，且失败重试不丢选择）。
-type composerState struct {
-}
-
-var composerStates = map[*Model]*composerState{}
-
-func composerFor(m *Model) *composerState {
-	if cs, ok := composerStates[m]; ok {
-		return cs
-	}
-	cs := &composerState{}
-	composerStates[m] = cs
-	ui.OnCleanup(func() { forgetComposer(m, cs) })
-	return cs
-}
-
-func forgetComposer(m *Model, cs *composerState) {
-	if composerStates[m] == cs {
-		delete(composerStates, m)
-	}
-}
-
 // serverReadOnlyLabel 把服务端生效的 read_only wire 值映射成顶部状态文案。
 func serverReadOnlyLabel(wire string) string {
 	switch strings.TrimSpace(wire) {

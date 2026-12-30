@@ -1066,17 +1066,6 @@ func settingsAboutSection(m *Model, a Actions) {
 	})
 }
 
-// settingsSectionItem returns the navigation entry for sec (used by section
-// renderers to reuse the label/summary of their section).
-func settingsSectionItem(sec SettingsSection) SettingsSectionItem {
-	for _, item := range SettingsSections {
-		if item.Section == sec {
-			return item
-		}
-	}
-	return SettingsSectionItem{Section: sec, Label: "设置", Summary: ""}
-}
-
 // settingsNextStageSection 是尚未接通后端的分区：只说明状态与计划，不放任何假开关。
 // 五个已接通后端的分区各自有 settingsXSection 渲染器；在它们的真实界面落地之前，
 // 这些渲染器暂时回落到这里，因此界面上不会出现任何假数据或假开关。

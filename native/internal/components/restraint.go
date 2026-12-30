@@ -351,17 +351,6 @@ func MetaCount(count func() int) ui.Element {
 		ContentTransition(ui.ContentTransition{Numeric: true, Animation: SpringBase})
 }
 
-// SectionHeading 是「灰色小字 + 细分隔线」的分段标题（时间轴阶段头）。
-func SectionHeading(text string, children func()) ui.Element {
-	return ui.Row().Style(HRow, s.Gap(SpaceS), s.MinWidth(0)).Children(func() {
-		ui.Text(text).Unselectable().Style(MetaText, s.NoWrap(true))
-		if children != nil {
-			children()
-		}
-		ui.Box().Style(s.Height(1), s.Grow(1), s.MinWidth(SpaceL), s.Background(DividerColor))
-	})
-}
-
 // RoundButton 是 32 DIP 圆形图标按钮（发送）。accent 为真时是强调蓝的垂直渐变实底
 // （浅色 #387FBE→#2D6CA8 配白箭头，深色 #84BFF1→#5CA3E3 配 #0E1A26 箭头），
 // 顶缘一条 1 DIP 细高光，静止带浅影；按下阴影变浅、缩至 0.97（≈90 ms，不引起重排）；

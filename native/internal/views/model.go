@@ -538,9 +538,6 @@ func (t InspectorTab) String() string {
 	return "文件"
 }
 
-// InspectorTabs 是全部标签页，按显示顺序。
-var InspectorTabs = []InspectorTab{InspectorFiles, InspectorContext}
-
 // Live 是最后一条流式正文的目标与文本。字段可比，因此用普通信号即可。
 type Live struct {
 	BlockID string

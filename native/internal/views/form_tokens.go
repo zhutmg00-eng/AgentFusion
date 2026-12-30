@@ -38,12 +38,8 @@ const (
 	projectNameWidth       = 192
 	attachmentMaxWidth     = 232
 	inboxMaxHeight         = 176
-	// presetCardMinWidth 是任务方式卡片换行前的最小宽度。
-	presetCardMinWidth = 120
 	// chipHeight 是资料胶囊高度（= 控件高）。
 	chipHeight = components.ControlHeight
-	// checkMarkSize 是方式卡片右上角选中勾的圆底边长。
-	checkMarkSize = 16
 )
 
 // ---------- 动效 ----------
@@ -51,8 +47,6 @@ const (
 const (
 	// dialogEnterScale 是弹窗出现时的起始缩放（Win11 ContentDialog 约 1.05→1 的反向、更克制的 0.96→1）。
 	dialogEnterScale = 0.96
-	// optionSelectedScale 是方式卡片被选中时的轻微放大（选中态的「抬起」，减少动效时不缩放、只换色）。
-	optionSelectedScale = 1.015
 )
 
 var (

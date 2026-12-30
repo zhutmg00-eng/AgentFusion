@@ -201,21 +201,10 @@ func ThemeSwitchButton(onClick func()) ui.Element {
 
 // ---------- 状态件与徽标 ----------
 
-// Dot 画一个行内尺寸的六态状态形状。它总是和相邻的状态文字一起出现。
-func Dot(tone Tone) ui.Element { return Glyph(tone, GlyphSm) }
-
-// DynamicDot 是跟随绑定的状态形状：tone 变化时只重绘这个小盒子。
-func DynamicDot(tone func() Tone) ui.Element { return DynamicGlyph(tone, GlyphSm) }
-
 // Status 是「状态点 + 文字」的行内状态件：文字始终可见，屏幕阅读器读到的也是文字。
 // ui-polish-2 起与 QuietStatus 同一外观（8 DIP 点 + 灰字）：设置页、扩展、关于里的状态不再
 // 各自用彩色形状与彩色文字；颜色只留在点上，文字统一元信息灰。
 func Status(label string, tone Tone) ui.Element { return QuietStatus(label, tone) }
-
-// DynamicStatus 是跟随绑定的行内状态件：label 与 tone 一起变。
-func DynamicStatus(label func() string, tone func() Tone) ui.Element {
-	return DynamicQuietStatus(label, tone)
-}
 
 // StatusBadge 是状态标识。ui-polish-2 起与 QuietStatus 同一外观：8 DIP 状态点 + 灰字，
 // 不再画浅底胶囊（UI_RESTRAINT §2「状态色只是点缀」）；保留函数名给现有调用方。
@@ -311,23 +300,6 @@ func Card(children func()) ui.Element {
 // Panel 是无边框的内容块（检查器与左栏的分组），只有间距。
 func Panel(children func()) ui.Element {
 	return ui.Column().Style(s.Gap(SpaceS), s.MinWidth(0)).Children(children)
-}
-
-// selectionMatch 是选中指示条的共享身份：同一 key 的指示条在行之间滑动。
-type selectionMatch struct{ key any }
-
-// SelectionIndicator 是 NavigationView 的 3×16 强调色竖条，画在行的左缘（行需 s.Position 相对定位，
-// 本元素是绝对定位）。同一个 key 的指示条在选中行变化时从旧行滑到新行（Match 共享元素）；
-// 减少动效时直接出现在新行。
-func SelectionIndicator(key any, selected func() bool) {
-	tr := &ui.Transition{Animation: SpringBase, Match: selectionMatch{key}, Pose: true, Opacity: true, Position: true}
-	ui.Show(selected, func() {
-		ui.Box().Style(
-			s.Position(s.Absolute), s.Left(0), s.Top(s.Percent(50)), s.Y(-8),
-			s.Width(3), s.Height(16), s.Radius(RadiusXs), s.Background(AccentColor),
-			ui.Animate(tr), s.Enter(s.Opacity(0), s.ScaleY(0.4)), s.Exit(s.Opacity(0)),
-		)
-	})
 }
 
 // ---------- 设置卡片行 ----------

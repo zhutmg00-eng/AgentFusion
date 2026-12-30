@@ -50,8 +50,6 @@ var (
 
 	// inputGlowNear 是聚焦近层柔光（8/1）。
 	inputGlowNear = s.Shadow(s.BoxShadow{Blur: FocusGlowNearBlur, Spread: FocusGlowNearSpread, Color: FocusGlowNearColor})
-	// inputGlowFar 是聚焦远层柔光（28/2）。
-	inputGlowFar = s.Shadow(s.BoxShadow{Blur: FocusGlowFarBlur, Spread: FocusGlowFarSpread, Color: FocusGlowFarColor})
 	// inputGlowBoth 是近 + 远两层一起（全效档）。
 	inputGlowBoth = s.Shadow(
 		s.BoxShadow{Blur: FocusGlowNearBlur, Spread: FocusGlowNearSpread, Color: FocusGlowNearColor},
@@ -60,9 +58,6 @@ var (
 	// keyboardRing 是键盘焦点的 2 DIP 实线环：0 模糊、外扩 2 DIP 的硬边强调色阴影，
 	// 不占布局（描边宽度不变、内容不动）。
 	keyboardRing = s.Shadow(s.BoxShadow{Spread: FocusRingWidth, Color: AccentColor})
-
-	// FocusHalo 是输入盒聚焦时的外观：描边加深一档 + 近层柔光（远层与降级开关见 InputSurface）。
-	FocusHalo = s.Of(s.BorderColor(StrokeStrongColor), inputGlowNear)
 )
 
 // RingSurface 是键盘焦点环外包盒的外观：只带与输入盒同值的 16 DIP 圆角，没有任何
@@ -88,6 +83,7 @@ var RingSurface = s.Of(s.Radius(RadiusInput))
 //     放在没有焦点状态的外包盒上。
 //   - 接线不能放进 Children 闭包：在那里创建的绑定会被过期的响应式 owner 收
 //     养，永不求值；Children 之后的链式调用才进入正确的响应式作用域。
+//
 // 外包盒带 RingSurface 的圆角使环贴住输入盒的圆角。绑定经 ta.FocusVisible()
 // 的焦点信号驱动：键盘聚焦画环、点击聚焦只有柔光、焦点内的模态翻转（点击聚
 // 焦后 Tab 回同一元素）也会正确切换。降级各档与高对比下环保留（可辨认的聚

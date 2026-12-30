@@ -91,16 +91,6 @@ func (r *Recap) hasSections() bool {
 	return false
 }
 
-// recapItemsEqual 比较三个区块。
-func recapItemsEqual(a, b [3][]RecapItem) bool {
-	for i := range a {
-		if !slices.Equal(a[i], b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
 // ReflectionCandidate 是一条待确认的复盘候选（设置开启复盘时出现）。
 type ReflectionCandidate struct {
 	ID       string

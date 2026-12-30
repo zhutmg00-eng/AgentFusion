@@ -1,8 +1,6 @@
 package components
 
 import (
-	"strconv"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -42,33 +40,6 @@ func (o RailOpts) gap() float32 {
 func RailRow(o RailOpts, content func()) ui.Element {
 	return ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Shrink(0), s.PaddingBottom(o.gap()), s.Gap(SpaceXS)).
 		Children(content)
-}
-
-// PhaseHead 是阶段标题行：「阶段 3 · 委派」灰色小字 + 当前阶段的小圆点与说明 + 一条细分隔线。
-// 没有编号方块；当前阶段只靠字重与小圆点区分。
-func PhaseHead(num int, name, meta string, tone Tone, current, head bool) ui.Element {
-	top := float32(SpaceL)
-	if head {
-		top = SpaceXS
-	}
-	return ui.Row().Label("阶段 "+strconv.Itoa(num)+" "+name).Style(
-		HRow, s.Gap(SpaceS), s.MinWidth(0), s.Shrink(0), s.MinHeight(ControlHeight-4),
-		s.MarginTop(top), s.PaddingBottom(SpaceXS),
-	).Children(func() {
-		title := ui.Text("阶段 "+strconv.Itoa(num)+" · "+name).Unselectable().Style(MetaText, s.NoWrap(true))
-		if current {
-			title.Style(s.TextColor(Text2Color), s.FontWeight(s.Semibold))
-		}
-		if meta != "" {
-			ui.Row().Style(HRow, s.Gap(QuietGap), s.MinWidth(0), s.Shrink(1)).Children(func() {
-				if current {
-					StatusDot(tone, DotSize)
-				}
-				ui.Text(meta).Unselectable().Style(MetaText, s.SingleLine(true), s.MinWidth(0))
-			})
-		}
-		ui.Box().Style(s.Height(1), s.Grow(1), s.MinWidth(SpaceL), s.Background(DividerColor))
-	})
 }
 
 var foldTrigger = s.Of(
@@ -179,40 +150,6 @@ func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 // StepDetailText 是步骤详情里的一段可选取文字（代码等宽、弱色）。
 func StepDetailText(text string) ui.Element {
 	return ui.Text(text).Selectable().Style(s.Font(FontMono), s.FontSize(FontSizeMono), s.LineHeight(1.5), s.TextColor(Text2Color), s.MinWidth(0))
-}
-
-// ConclusionCard 是主代理在一个阶段的结论：克制版没有卡片外框与彩色竖条，正文直接排版
-// （和助手回复正文一样），首块上方是一行灰色「主代理结论 · 阶段」。长结论被分块成多行时，
-// first/last 控制上下留白，几块读起来是一段。tone 只留给调用方的 header 使用。
-func ConclusionCard(tone Tone, first, last, tail bool, header, body func()) ui.Element {
-	_ = tone
-	gap := float32(-1)
-	if last {
-		gap = RailRowGap + SpaceXS
-	}
-	return RailRow(RailOpts{Gap: gap, Tail: tail && last}, func() {
-		col := ui.Column().Style(s.Gap(SpaceXS), s.MinWidth(0), s.Shrink(0))
-		if first {
-			col.Style(s.PaddingTop(SpaceS))
-		}
-		col.Children(func() {
-			if first && header != nil {
-				ui.Row().Style(HRow, s.Gap(QuietGap)).Children(header)
-			}
-			body()
-		})
-	})
-}
-
-// ConclusionHeader 是结论上方的一行灰字：「主代理结论 · 阶段」；运行中前面一个小圆点。
-func ConclusionHeader(title, phase string, tone Tone) {
-	if tone == ToneRunning {
-		StatusDot(ToneRunning, DotSize)
-	}
-	if phase != "" {
-		title += " · " + phase
-	}
-	ui.Text(title).Unselectable().Style(MetaText)
 }
 
 // watchExpand 在 open 由假变真时调用 fn（挂载时已展开不算），用于让跟随列表暂停跟随。

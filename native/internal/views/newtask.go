@@ -15,8 +15,6 @@ import (
 )
 
 const (
-	// MaxTitleChars matches server title truncation.
-	MaxTitleChars = 80
 	// MaxAttachments matches POST /api/sessions limit (at most 3 files).
 	MaxAttachments = 3
 	// MaxAttachmentBytes matches POST /api/sessions limit (100 KiB per file).

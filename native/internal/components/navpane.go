@@ -10,8 +10,6 @@ const (
 	// 取 NavPaneWidth + MinCenterWidth + InspectorWidth 再留出约 16 DIP 余量，
 	// 保证展开态下中栏总是不少于 MinCenterWidth（≥1180 时检查器仍是右栏）。
 	NavCompactThreshold = 1180
-	// NavTaskRowHeight 是两行任务项（标题 + 状态说明）的最小高度。
-	NavTaskRowHeight = 48
 	// NavCompactItemSize 是图标栏里每个按钮的边长。
 	NavCompactItemSize = 40
 )

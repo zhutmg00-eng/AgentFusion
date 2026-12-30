@@ -1,14 +1,10 @@
 package views
 
 import (
-	"slices"
 	"strings"
 	"time"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"agentfusion/native/internal/components"
 )
@@ -64,10 +60,6 @@ func (r railItem) Equal(o railItem) bool {
 		r.PhaseName == o.PhaseName && r.PhaseMeta == o.PhaseMeta && r.PhaseTone == o.PhaseTone &&
 		r.Current == o.Current && r.Steps == o.Steps && r.Digest == o.Digest && r.FoldKey == o.FoldKey &&
 		r.First == o.First && r.Last == o.Last && r.Head == o.Head && r.Tail == o.Tail && r.Reveal == o.Reveal
-}
-
-func railItemsEqual(a, b []railItem) bool {
-	return slices.EqualFunc(a, b, railItem.Equal)
 }
 
 // phaseFoldable 报告阶段是否默认折叠：已完成、不是当前阶段、步骤 ≥ 2。
@@ -266,236 +258,8 @@ func taskStepper(m *Model) {
 	})
 }
 
-// sessionTimeline 是会话时间轴（替换旧的 timeline/blockRow）。
-func sessionTimeline(m *Model, a Actions) {
-	folds := &foldSet{m: map[string]*ui.Signal[bool]{}}
-	// liveActiveID 只在流式开始/封口时变化，避免每次文本增量触发行重算。
-	liveActiveID := ui.NewMemo(func() string {
-		l := m.Live.Get()
-		if l.Done {
-			return ""
-		}
-		return l.BlockID
-	})
-	phases := ui.NewMemoFunc(func() []Phase { return DetailPhases(m.Detail.Get()) }, phasesEqual)
-	items := ui.NewMemoFunc(func() []railItem {
-		return BuildRailItems(m.Detail.Get(), phases.Get(), liveActiveID.Get(), func(k string) bool { return folds.get(k).Get() })
-	}, railItemsEqual)
-	rows := ui.NewMemoFunc(func() []TimelineRow {
-		its := items.Get()
-		out := make([]TimelineRow, len(its))
-		for i, it := range its {
-			out[i] = it.Row
-		}
-		return out
-	}, timelineRowsEqual)
-	lanes := ui.NewMemoFunc(func() map[PhaseID][]components.LaneSub {
-		return laneSubs(m.Detail.Get(), phases.Get())
-	}, func(x, y map[PhaseID][]components.LaneSub) bool {
-		if len(x) != len(y) {
-			return false
-		}
-		for k, v := range x {
-			if !slices.Equal(v, y[k]) {
-				return false
-			}
-		}
-		return true
-	})
-	laneMore := map[string]*ui.Signal[bool]{}
-	var list *ui.ListElement[railItem, string]
-	// hold 在用户展开某一行时暂停跟随：列表离开底部 1 DIP，展开撑高的内容向下长，
-	// 刚点的行留在原处；新输出到来时出现「回到最新」，点它或滚到底部恢复跟随。
-	hold := func() {
-		if list != nil {
-			list.ScrollBy(-1)
-		}
-	}
-
-	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
-		ui.Show(func() bool { return m.Detail.Get() != nil }, func() {
-			ui.Show(func() bool { return len(items.Get()) > 0 }, func() {
-				ui.ZStack().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Align(s.Stretch), s.Justify(s.Start)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0)).
-						Selectable().
-						CopyData(func(parts []ui.SelectedText) transfer.Data {
-							return CopyTimelineSelection(rows.Peek(), parts)
-						}).
-						Children(func() {
-							list = ui.List(items, func(r railItem) string { return r.Key }, func(r railItem, _ ui.ListRow) {
-								railRow(m, r, folds, lanes, laneMore, hold)
-							}).FollowEnd().Label("消息时间线").
-								RowStyle(s.Padding(0, components.SpaceS, 0, components.SpaceS)).
-								Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
-						})
-					// 上滚查历史时不抢回位置，在右下角提供「回到最新」入口。
-					ui.Show(func() bool { return list != nil && !list.AtEnd() }, func() {
-						ui.Row().Style(
-							s.Position(s.Absolute), s.Right(components.SpaceM), s.Bottom(components.SpaceM),
-							components.MotionAppear,
-						).Children(func() {
-							components.ButtonOf(components.ButtonStandard, "回到最新", components.IconChevD, func() {
-								if list != nil {
-									list.ScrollToEnd()
-								}
-							}).Style(s.Background(components.CardColor), s.Radius(components.RadiusPill), components.ShadowFlyout)
-						})
-					})
-				})
-			}, func() {
-				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
-					components.BodyStrong("这个任务还没有消息").Style(s.TextColor(components.Text2Color))
-					components.Muted("在下面写下要求，Enter 发送，Shift+Enter 换行。")
-				})
-			})
-		}, func() {
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
-				components.Muted("正在加载任务内容…")
-			})
-		})
-	})
-}
-
-// railRow 按行种类渲染一行时间轴。
-func railRow(m *Model, r railItem, folds *foldSet, lanes *ui.Memo[map[PhaseID][]components.LaneSub], laneMore map[string]*ui.Signal[bool], hold func()) {
-	switch r.Kind {
-	case railHead:
-		components.PhaseHead(int(r.Phase)+1, r.PhaseName, r.PhaseMeta, r.PhaseTone, r.Current, r.Head)
-	case railFold:
-		open := folds.get(r.FoldKey)
-		steps, digest := itoa(r.Steps), r.Digest
-		components.FoldRow(open, r.PhaseName+"阶段步骤", func() string {
-			if open.Get() {
-				return "收起 " + steps + " 个步骤"
-			}
-			if digest == "" {
-				return steps + " 个步骤"
-			}
-			return steps + " 个步骤 · " + digest
-		}, hold)
-	case railUser:
-		components.RailRow(components.RailOpts{Head: r.Head, Tail: r.Tail}, func() {
-			ui.Column().Style(
-				components.WashSurface,
-				s.Padding(components.WashPadY, components.WashPadX), s.Gap(components.SpaceXS), s.Shrink(0),
-			).Children(func() {
-				ui.Text("我的要求").Unselectable().Style(components.MetaText)
-				ui.Text(r.Row.Block.Body).Selectable().Style(s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightReading), s.TextColor(components.TextColor))
-			})
-		})
-	case railText:
-		conclusionRow(m, r)
-	case railStep:
-		stepRow(r, hold)
-	case railLanes:
-		phase := r.Phase
-		key := r.Key
-		more, ok := laneMore[key]
-		if !ok {
-			more = ui.NewSignal(false)
-			laneMore[key] = more
-		}
-		subs := func() []components.LaneSub { return lanes.Get()[phase] }
-		components.Lanes(subs, components.LanesOpts{
-			More:     more,
-			Tail:     r.Tail,
-			OnExpand: hold,
-			Join: func() string {
-				ss := subs()
-				done := 0
-				for _, x := range ss {
-					if x.Tone == components.ToneDone {
-						done++
-					}
-				}
-				if done == len(ss) {
-					return itoa(len(ss)) + " 个子代理已全部返回"
-				}
-				return itoa(done) + "/" + itoa(len(ss)) + " 已返回，主代理等待其余子代理"
-			},
-		})
-	}
-}
-
-// conclusionRow 是主代理正文：直接排版的阶段结论（上方一行灰色「主代理结论 · 阶段」）；
-// 最后一条流式正文按字揭示，封口后切为完成态。
-func conclusionRow(m *Model, r railItem) {
-	b := r.Row.Block
-	srcID := r.Row.SourceBlockID
-	live := func() bool {
-		l := m.Live.Get()
-		return l.BlockID == srcID && !l.Done
-	}
-	tone := r.PhaseTone
-	if tone == components.TonePending {
-		tone = components.ToneRunning
-	}
-	components.ConclusionCard(tone, r.First, r.Last, r.Tail, func() {
-		ui.Show(live, func() {
-			components.ConclusionHeader("主代理", "正在输出 · "+r.PhaseName, components.ToneRunning)
-		}, func() {
-			components.ConclusionHeader("主代理结论", r.PhaseName, tone)
-		})
-	}, func() {
-		ui.Column().Style(s.Gap(6), s.MinWidth(0), s.Shrink(0)).Children(func() {
-			ui.Show(live, func() {
-				markdown.Stream(
-					func() string { return m.Live.Get().Text },
-					func() bool { return m.Live.Get().Done },
-					&mdOptions,
-				)
-			}, func() {
-				if b.Body != "" {
-					markdown.View(b.Body, &mdChunkOptions)
-				}
-			})
-		})
-	})
-}
-
 var verbIcons = map[string]components.IconName{
 	"读取": components.IconRead, "搜索": components.IconSearch, "运行": components.IconTerminal,
 	"写入": components.IconEdit, "调用": components.IconPlug, "思考": components.IconBrain,
 	"委派": components.IconBranch, "审批": components.IconShield,
-}
-
-// stepRow 是一行步骤：工具调用、思考或审批记录（只读，绝不生成可操作的审批按钮）。
-func stepRow(r railItem, hold func()) {
-	b := r.Row.Block
-	verb := StepVerb(b)
-	p := components.StepProps{
-		Icon: verbIcons[verb], Tone: b.Status.Tone(), Time: b.ElapsedLabel(),
-		Head: r.Head, Tail: r.Tail, Reveal: r.Reveal, OnExpand: hold,
-	}
-	if b.Status != StatusDone {
-		p.Status = b.Status.Label()
-	}
-	switch b.Kind {
-	case KindThinking:
-		p.Label, p.Target, p.Italic = "思考过程", firstLine(b.Body, 48), true
-	case KindApproval:
-		p.Label = "审批记录 · " + b.Title
-		p.Target = b.Target
-		p.Status = ""
-	default:
-		p.Label = b.Title
-		if b.Target != "" {
-			p.Label = b.Title + " " + b.Target
-		}
-	}
-	open := ui.NewSignal(false)
-	components.StepRow(open, p, func() {
-		switch {
-		case b.Kind == KindApproval && b.Decision != "":
-			components.StepDetailText("裁决：" + b.Decision)
-		case b.Body == "" && b.Kind == KindThinking:
-			components.Muted("没有可展示的思考内容。")
-		case b.Body == "":
-			components.Muted("暂无详情。")
-		case b.Kind == KindThinking:
-			ui.Text(b.Body).Selectable().Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody), s.TextColor(components.Text2Color))
-		default:
-			components.StepDetailText(b.Body)
-		}
-	})
 }

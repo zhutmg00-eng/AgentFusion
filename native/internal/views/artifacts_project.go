@@ -234,6 +234,3 @@ func (n navCtx) railArtifactsItem() ui.Element {
 		components.Icon(components.IconFolder, components.IconMd, components.TextColor)
 	}, nil)
 }
-
-// navArtifactsLabel 是左栏与图标栏「产物」入口的可访问名（测试用）。
-const navArtifactsLabel = "产物"
