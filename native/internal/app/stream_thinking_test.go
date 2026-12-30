@@ -186,17 +186,17 @@ func TestDetailSignatureIgnoresBodyContentOnly(t *testing.T) {
 		return detailSignature(&d)
 	}
 	cases := map[string]func(*views.SessionDetail){
-		"新增块":   func(d *views.SessionDetail) { d.Blocks = append(d.Blocks, views.Block{ID: "x", Kind: views.KindText}) },
-		"删除块":   func(d *views.SessionDetail) { d.Blocks = d.Blocks[:3] },
-		"状态":    func(d *views.SessionDetail) { d.Blocks[3].Status = views.StatusDone },
-		"Kind":  func(d *views.SessionDetail) { d.Blocks[3].Kind = views.KindSubagent },
-		"工具标题":  func(d *views.SessionDetail) { d.Blocks[3].Title = "grep" },
-		"工具目标":  func(d *views.SessionDetail) { d.Blocks[3].Target = "b.txt" },
-		"正文长度":  func(d *views.SessionDetail) { d.Blocks[0].Body += strings.Repeat("长", 50) },
-		"裁决":    func(d *views.SessionDetail) { d.Blocks[3].Decision = "once" },
-		"耗时":    func(d *views.SessionDetail) { d.Blocks[3].Elapsed = 120000000 },
-		"会话标题":  func(d *views.SessionDetail) { d.Title = "改名" },
-		"用户标记":  func(d *views.SessionDetail) { d.Blocks[3].User = true },
+		"新增块":  func(d *views.SessionDetail) { d.Blocks = append(d.Blocks, views.Block{ID: "x", Kind: views.KindText}) },
+		"删除块":  func(d *views.SessionDetail) { d.Blocks = d.Blocks[:3] },
+		"状态":   func(d *views.SessionDetail) { d.Blocks[3].Status = views.StatusDone },
+		"Kind": func(d *views.SessionDetail) { d.Blocks[3].Kind = views.KindSubagent },
+		"工具标题": func(d *views.SessionDetail) { d.Blocks[3].Title = "grep" },
+		"工具目标": func(d *views.SessionDetail) { d.Blocks[3].Target = "b.txt" },
+		"正文长度": func(d *views.SessionDetail) { d.Blocks[0].Body += strings.Repeat("长", 50) },
+		"裁决":   func(d *views.SessionDetail) { d.Blocks[3].Decision = "once" },
+		"耗时":   func(d *views.SessionDetail) { d.Blocks[3].Elapsed = 120000000 },
+		"会话标题": func(d *views.SessionDetail) { d.Title = "改名" },
+		"用户标记": func(d *views.SessionDetail) { d.Blocks[3].User = true },
 	}
 	for name, m := range cases {
 		if got := mutate(m); got == sig {

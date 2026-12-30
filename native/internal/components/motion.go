@@ -101,13 +101,13 @@ var (
 	// 让完成、失败和停止立即取消运行光，不留蓝色残影。
 	TrWorkState = &ui.Transition{
 		Animation: ui.Animation{Duration: DurationWorkState, Ease: ui.EaseOut},
-		Opacity: true, ExitDuration: -1,
+		Opacity:   true, ExitDuration: -1,
 	}
 	// TrArtifact：新产物首次出现（180 ms）：淡入 + 上移 4 DIP；离场 140 ms 只淡出。
 	// 历史回放、滚动复用不重播——视图用 ui.Show 按产物 ID 只在首次出现时挂 Enter。
 	TrArtifact = &ui.Transition{
 		Animation: ui.Animation{Duration: DurationArtifact, Ease: ui.EaseOut},
-		Opacity: true, Pose: true,
+		Opacity:   true, Pose: true,
 		ExitDuration: DurationExit, ExitEase: ui.EaseIn,
 	}
 	// TrPreview：打开预览（≈220 ms）：右栏短距离滑入并淡入；关闭 160 ms。

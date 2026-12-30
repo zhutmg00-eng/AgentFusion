@@ -123,9 +123,9 @@ type palette struct {
 	// 光效（docs/product-update/04-light-polish.md §02）：环境光源与聚焦近/远光都自带叠加
 	// 不透明度（hex 的 alpha 通道，按文档区间下限取值）；发送按钮是垂直渐变 + 箭头色；
 	// Gloss 是按钮与产物卡顶缘的 1 DIP 细高光。
-	Ambient, GlowNear, GlowFar       string
-	SendTop, SendBottom, SendIcon    string
-	Gloss                            string
+	Ambient, GlowNear, GlowFar    string
+	SendTop, SendBottom, SendIcon string
+	Gloss                         string
 	// 发丝线（ui-polish-2）：对话里代码块、表格、输入盒、浮层提示的低对比细描边；
 	// InputEdge 是鼠标聚焦输入盒时的描边（带一点主色，远低于键盘环的对比）。
 	Hairline, InputEdge string
@@ -151,7 +151,7 @@ var light = palette{
 	// 顶部细高光 35% 白（#FFFFFFB8 更亮一档会压过渐变，先取下限）。
 	Ambient: "#82B8E80D", GlowNear: "#3478B81A", GlowFar: "#3478B80D",
 	SendTop: "#387FBE", SendBottom: "#2D6CA8", SendIcon: "#FFFFFF",
-	Gloss: "#FFFFFF59",
+	Gloss:    "#FFFFFF59",
 	Hairline: "#E6E6E9", InputEdge: "#C3D3E4",
 }
 
@@ -175,7 +175,7 @@ var dark = palette{
 	// （在渐变最弱端 #5CA3E3 上 ≥ 3:1，见 theme_test）；高光 25% 白。
 	Ambient: "#568FCA0F", GlowNear: "#6AAEEA21", GlowFar: "#6AAEEA12",
 	SendTop: "#84BFF1", SendBottom: "#5CA3E3", SendIcon: "#0E1A26",
-	Gloss: "#FFFFFF40",
+	Gloss:    "#FFFFFF40",
 	Hairline: "#333337", InputEdge: "#3D5168",
 }
 
@@ -394,8 +394,8 @@ var (
 	}
 	// SendGradientHover 是悬停档：两端各向白靠 7%，读作「可以按下」而不是换色。
 	SendGradientHover = ui.LinearGradient{
-		From: SendButtonTopColor.Mix(s.Hex("#FFFFFF"), 0.07),
-		To:   SendButtonBottomColor.Mix(s.Hex("#FFFFFF"), 0.07),
+		From:  SendButtonTopColor.Mix(s.Hex("#FFFFFF"), 0.07),
+		To:    SendButtonBottomColor.Mix(s.Hex("#FFFFFF"), 0.07),
 		Angle: 180,
 	}
 )

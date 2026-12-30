@@ -110,9 +110,9 @@ func TestEffectsDegradationOrder(t *testing.T) {
 // 过渡与属性包接线到这些常量。
 func TestMotionDurationRanges(t *testing.T) {
 	type rng struct {
-		name     string
-		got      time.Duration
-		lo, hi   time.Duration
+		name   string
+		got    time.Duration
+		lo, hi time.Duration
 	}
 	for _, r := range []rng{
 		{"输入框聚焦", DurationFocus, 180 * time.Millisecond, 220 * time.Millisecond},
