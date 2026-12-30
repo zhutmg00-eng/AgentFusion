@@ -223,8 +223,7 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 func newTaskInputCard(m *Model, a Actions, submit func(), promptLen *ui.Memo[int], promptTooLong, canCreate *ui.Memo[bool]) *ui.TextAreaElement {
 	var ta *ui.TextAreaElement
 	ui.Column().Style(
-		components.CardSurface, s.Radius(components.RadiusOverlay), s.Gap(0), s.MinWidth(0), s.Shrink(0),
-		ui.Animate(components.TrFocusHalo), s.FocusWithin(components.FocusHalo),
+		components.InputSurface, s.Gap(0), s.MinWidth(0), s.Shrink(0),
 	).Children(func() {
 		ui.TextInput(m.NewTaskTitle).
 			Placeholder("标题（可选，留空则根据首句自动生成）").
@@ -351,7 +350,7 @@ func presetCard(m *Model, p PresetOption) {
 		components.CardInteractive, ui.Animate(components.TrOption),
 		s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.Start), s.Gap(components.SpaceXS),
 		s.Grow(1), s.Basis(0), s.MinWidth(presetCardMinWidth),
-		s.Padding(components.PadOptionY, components.PadOptionY), s.Radius(components.RadiusOverlay),
+		s.Padding(components.PadOptionY, components.PadOptionY), s.Radius(components.RadiusCard),
 		s.When(selected, components.SelectedAccent, s.Scale(optionSelectedScale)),
 	).Children(func() {
 		ui.Row().Style(components.HRow, s.Width(s.Fill)).Children(func() {
@@ -438,17 +437,16 @@ func newTaskInbox(m *Model, a Actions, inline bool) {
 	entries := ui.NewMemoFunc(func() []inboxEntry { return newTaskInboxEntries(m.Sessions.Get()) }, slices.Equal[[]inboxEntry])
 	header := func() {
 		ui.Row().Style(components.HRow, s.PaddingBottom(components.SpaceXS)).Children(func() {
-			components.Icon(components.IconInbox, components.IconLg, components.TextColor)
-			components.BodyLarge("等你处理")
-			components.CountBadge(func() int { return len(entries.Get()) }, components.ToneNeedsMe, true)
+			components.BodyStrong("等你处理")
+			components.MetaCount(func() int { return len(entries.Get()) })
 			ui.Spacer()
-			components.Caption("跨全部项目")
+			ui.Text("跨全部项目").Style(components.MetaText)
 		})
 	}
 	empty := func() {
 		ui.Show(func() bool { return len(entries.Get()) == 0 }, func() {
-			ui.Column().Style(components.CardSurface, s.Padding(components.PadCardY, components.PadCardX), s.Gap(components.SpaceXS), s.Grow(1), components.MotionAppear).Children(func() {
-				components.Status("都处理完了", components.ToneDone)
+			ui.Column().Style(components.WashSurface, s.Padding(components.WashPadY, components.WashPadX), s.Gap(components.SpaceXS), s.Grow(1), components.MotionAppear).Children(func() {
+				components.QuietStatus("都处理完了", components.ToneDone)
 				components.Caption("需要审批、处理失败或验收的任务会出现在这里。")
 			})
 		})
@@ -483,25 +481,19 @@ func newTaskInbox(m *Model, a Actions, inline bool) {
 
 func inboxCard(m *Model, a Actions, e inboxEntry, extra ...s.Attr) {
 	ui.Column().Style(
-		components.CardSurface, s.Position(s.Relative), s.Overflow(s.Clip), s.MinWidth(0),
-		s.Padding(components.SpaceM, components.SpaceM, components.SpaceM, components.SpaceL), s.Gap(components.SpaceXS),
+		components.WashSurface, s.Position(s.Relative), s.Overflow(s.Clip), s.MinWidth(0),
+		s.Padding(components.WashPadY, components.WashPadX), s.Gap(components.SpaceXS),
 		components.MotionAppear,
 	).Style(extra...).Children(func() {
-		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(accentEdge), s.Background(components.ToneLine(e.Tone)))
-		ui.Row().Style(components.HRow, s.Gap(components.SpaceXS+components.GapTight)).Children(func() {
-			components.Glyph(e.Tone, components.GlyphSm)
-			ui.Text(e.Kind).Style(s.FontSize(components.FontSizeCaption), s.FontWeight(s.Semibold), s.TextColor(components.ToneText(e.Tone)))
-		})
+		components.QuietStatus(e.Kind, e.Tone)
 		components.BodyStrong(e.Title).Style(s.MaxLines(2))
 		if e.Detail != "" {
-			components.Caption(e.Detail)
+			ui.Text(e.Detail).Style(components.MetaText)
 		}
 		ui.Row().Style(components.HRow, s.PaddingTop(components.SpaceXS)).Children(func() {
 			ui.Spacer()
+			// ui-restraint：收件箱里不放实底按钮，页面唯一的主按钮是「开始任务」。
 			kind := components.ButtonStandard
-			if e.Tone == components.ToneNeedsMe {
-				kind = components.ButtonAccent
-			}
 			id := e.ID
 			btn := components.ButtonOf(kind, e.Action, "", func() {
 				if m.SelectSession(id) && a.OnSelectSession != nil {

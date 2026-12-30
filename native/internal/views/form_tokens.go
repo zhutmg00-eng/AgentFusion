@@ -48,8 +48,6 @@ const (
 	presetCardMinWidth = 120
 	// chipHeight 是资料胶囊高度（= 控件高）。
 	chipHeight = components.ControlHeight
-	// accentEdge 是收件箱卡片左缘状态色条的宽度。
-	accentEdge = 3
 	// checkMarkSize 是方式卡片右上角选中勾的圆底边长。
 	checkMarkSize = 16
 )

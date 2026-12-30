@@ -35,10 +35,11 @@ func inspector(m *Model, a Actions, extra ...s.Attr) {
 	})
 }
 
-// inspectorCard 是检查器里的一张圆角卡：图标 + 标题 + 计数（有数据才显示），下方是内容。
+// inspectorCard 是检查器里的一块浅底分组（ui-restraint：无描边、无阴影）：单色图标 + 标题 + 灰色计数
+// （有数据才显示），下方是内容。tint 只给图标（交付物沿用青色文件图标）。
 func inspectorCard(title string, icon components.IconName, tint s.Color, count func() int, body func()) {
 	ui.Column().Style(
-		components.CardSurface, s.Padding(components.SpaceM, components.SpaceL), s.Gap(components.SpaceS+2),
+		components.WashSurface, s.Padding(components.SpaceM, components.WashPadX), s.Gap(components.SpaceS),
 		s.MinWidth(0), s.Shrink(0), components.MotionAppear,
 	).Label(title).Children(func() {
 		ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
@@ -46,7 +47,7 @@ func inspectorCard(title string, icon components.IconName, tint s.Color, count f
 			ui.Text(title).Style(s.FontSize(components.FontSizeBody), s.FontWeight(s.Semibold), s.TextColor(components.TextColor), s.Grow(1))
 			if count != nil {
 				ui.Show(func() bool { return count() > 0 }, func() {
-					components.CountBadge(count, components.TonePending, false).Style(components.MotionAppear)
+					components.MetaCount(count).Style(components.MotionAppear)
 				})
 			}
 		})
@@ -77,7 +78,7 @@ func inspectorFilesPage(m *Model, a Actions) func() {
 		}, slices.Equal[[]FileItem])
 
 		inspectorScroll(func() {
-			inspectorCard("交付物", components.IconDoc, components.TealColor, func() int { return len(deliverables.Get()) }, func() {
+			inspectorCard("交付物", components.IconDoc, components.Text2Color, func() int { return len(deliverables.Get()) }, func() {
 				fileList(deliverables, a)
 			})
 			inspectorCard("输入资料", components.IconAttach, components.Text2Color, func() int { return len(inputs.Get()) }, func() {
