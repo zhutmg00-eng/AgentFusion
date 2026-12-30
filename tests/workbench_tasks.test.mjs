@@ -47,9 +47,10 @@ test("desktop task gives one harness time to finish successive successful action
   const session = server.app.harness.get(task.session_id);
   await session.waitForIdle();
   assert.ok(completed);
-  assert.equal(session.state, "ready");
+  // 新语义：多步执行完成回正常会话（idle），不进待验收。
+  assert.equal(session.state, "idle");
   const snapshot = session.snapshot();
-  assert.equal(snapshot.state, "ready");
+  assert.equal(snapshot.state, "idle");
   assert.equal(snapshot.active, null);
   const assistant = snapshot.messages.find((message) => message.speaker === "assistant");
   assert.equal(assistant.content, "已保存表格");
@@ -92,7 +93,9 @@ test("harness sessions bind a project, persist inputs and outputs, and reopen af
     request_id: "01020304050607080910111213141516",
     preset: "document",
     project_id: projectId,
-    prompt: "撰写项目说明。",
+    // 明确请求审阅 + 回合中交付产物（下方 finish 前保存交接.md）→ 新语义下唯一进入
+    // ready/验收队列的路径（01-natural-dialog §03「明确要求审阅」）。
+    prompt: "撰写项目说明，完成后请审阅。",
     inputs: [{ name: "项目.txt", content: "项目名称：松枝。" }],
   };
   assert.equal((await request("/api/sessions", "POST", { ...payload, project_id: "missing" })).status, 400);

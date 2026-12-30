@@ -214,7 +214,8 @@ test("sessions API: validation, create/dedupe, live turn, files, artifacts, mess
   await session.waitForIdle();
   const settled = await http(`/api/sessions/${sessionId}`);
   assert.equal(settled.status, 200);
-  assert.equal(settled.json.state, "ready");
+  // 新语义（01-natural-dialog §03）：普通回合完成后停在 idle，不进待验收。
+  assert.equal(settled.json.state, "idle");
   assert.equal(settled.json.busy, false);
   assert.deepEqual(settled.json.messages.map((m) => [m.speaker, m.content]), [["user", "撰写项目说明。\n更多细节"], ["assistant", "答复内容"]]);
   assert.equal(settled.json.messages[1].meta.usage.input, 10);
@@ -227,7 +228,7 @@ test("sessions API: validation, create/dedupe, live turn, files, artifacts, mess
   const stats = await http("/api/stats");
   assert.equal(stats.status, 200);
   assert.equal(stats.json.counts.sessions, 1);
-  assert.equal(stats.json.counts.sessions_by_state.ready, 1);
+  assert.equal(stats.json.counts.sessions_by_state.idle, 1);
   assert.equal(stats.json.counts.subruns, 0);
   assert.equal(stats.json.counts.agents, 4);
   assert.ok(stats.json.tokens.prompt >= 10);
@@ -255,7 +256,7 @@ test("sessions API: validation, create/dedupe, live turn, files, artifacts, mess
   assert.ok(ids.includes(sessionId));
   assert.ok(ids.includes("blank_task-1"));
   const summary = list.json.sessions.find((item) => item.session_id === sessionId);
-  assert.equal(summary.state, "ready");
+  assert.equal(summary.state, "idle");
   assert.equal(summary.preset, "document");
   assert.equal(summary.file_count, 1);
   assert.equal(summary.last_speaker, "assistant");
@@ -317,18 +318,16 @@ test("sessions API: validation, create/dedupe, live turn, files, artifacts, mess
   assert.equal(followUp.json.session_id, sessionId);
   await session.waitForIdle();
   const afterFollowUp = await http(`/api/sessions/${sessionId}`);
-  assert.equal(afterFollowUp.json.state, "ready");
+  assert.equal(afterFollowUp.json.state, "idle");
   assert.deepEqual(afterFollowUp.json.messages.map((m) => m.speaker), ["user", "assistant", "user", "assistant"]);
   assert.equal(afterFollowUp.json.usage.turns, 2);
 
   assert.deepEqual((await http(`/api/sessions/${sessionId}/abort`, "POST", {})).json, { ok: true, session_id: sessionId, aborted: false });
   assert.deepEqual((await http(`/api/sessions/${sessionId}/abort`, "POST", { turn_id: "stale-turn" })).json, { ok: true, session_id: sessionId, aborted: false });
 
-  const accepted = await http(`/api/sessions/${sessionId}/accept`, "POST");
-  assert.equal(accepted.status, 200);
-  assert.equal(accepted.json.state, "accepted");
-  assert.equal(accepted.json.settings.workbench.state, "accepted");
-  assert.equal((await http(`/api/sessions/${sessionId}/accept`, "POST")).json.state, "accepted");
+  // 新语义：未明确请求审阅的会话停在 idle，验收被 409 拒绝（不自动确认交付）；
+  // ready→accepted 的完整验收链路由 workbench_tasks 的「请审阅」场景覆盖。
+  assert.equal((await http(`/api/sessions/${sessionId}/accept`, "POST")).status, 409);
   assert.equal((await http("/api/sessions/no-such-session/accept", "POST")).status, 404);
 
   const deleted = await http(`/api/sessions/${sessionId}`, "DELETE");
@@ -395,7 +394,7 @@ test("restart restores sessions (running → interrupted) and approvals/memory a
   http = client(server);
   const restored = await http("/api/sessions/keep-1");
   assert.equal(restored.status, 200);
-  assert.equal(restored.json.state, "ready");
+  assert.equal(restored.json.state, "idle");
   assert.deepEqual(restored.json.messages.map((m) => [m.speaker, m.content]), [["user", "第一项任务"], ["assistant", "答复内容"]]);
   const restoredStuck = await http("/api/sessions/stuck-1");
   assert.equal(restoredStuck.json.state, "interrupted");

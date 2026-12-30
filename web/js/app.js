@@ -1316,6 +1316,13 @@ function handleEvent(evt) {
     if (isCurrent) scheduleSnapshotRefresh();
     return;
   }
+  if (kind === "project_unavailable") {
+    // 项目目录不可用：明确提示重新选择，不弹阻塞对话框；
+    // 会话仍可继续，代理只在隔离工作区执行（01-natural-dialog §02）。
+    toast(payload.note || "项目目录不可用，请重新选择项目或解绑。", "error");
+    if (isCurrent) scheduleSnapshotRefresh();
+    return;
+  }
   if (kind === "turn_completed") {
     if (isCurrent) scheduleSnapshotRefresh();
     scheduleRefreshSessions();

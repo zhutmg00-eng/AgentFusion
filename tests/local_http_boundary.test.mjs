@@ -111,6 +111,7 @@ test("stopping a harness session only aborts the matching active turn", { timeou
   await session.waitForIdle();
   assert.equal(signal.aborted, true);
   assert.equal(session.snapshot().busy, false);
-  assert.equal(session.snapshot().state, "interrupted");
+  // 新语义：用户主动停止不记失败——保留已完成内容，状态回 idle（区别于超时/异常的 attention）。
+  assert.equal(session.snapshot().state, "idle");
   assert.equal((await post(abortPath, {})).aborted, false);
 });

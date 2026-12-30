@@ -111,7 +111,7 @@ test("GET /api/sessions/:id/messages pages history backwards; POST on the same p
   const list = await http("/api/sessions");
   const summary = list.json.sessions.find((item) => item.session_id === "page-1");
   assert.equal(summary.message_count, 10);
-  assert.equal(summary.state, "ready");
+  assert.equal(summary.state, "idle");
 });
 
 test("fs/promises rewrite keeps preview / artifact / static behaviour identical", { timeout: 30_000 }, async (t) => {
