@@ -44,3 +44,12 @@
 - **B**：标题首条有效文字触发一次、手动命名锁定不被迟到结果覆盖；回顾仅 72h+ 未打开时展开、71h 不弹；预算上限（标题 320/32，总结 1600/240，复盘 2000/320 tokens）；辅助请求无工具权限、purpose 隔离。
 - **C**：普通问答不产生待审阅/六阶段；只读约束覆盖工具注册、执行、委派三处；技能声明不能恢复已禁用工具；预设迁移映射（document/review/deep-research）。
 - **D**：两套主题色值与层次表落地组件层；焦点环/状态点/按钮规格按 DIP 值；动效时长区间与降级顺序；静止状态不持续重绘。
+
+## 完成记录（2026-12-30）
+
+- Wave 1 四条 lane 全部完成并合并（D→C→A→B，零冲突）：`f4ec28a`/`a8269db`（光效）、`c0208b2`/`f2d15a5`/`9600570`（自然对话化）、`610a9ad`（产物系统）、`f730357`（辅助模型）。
+- 合并语义收口 `7c898b9`：新会话状态断言（普通回合 idle、主动停止不记失败、未请求审阅的会话 accept 返回 409）、web 端处理 `project_unavailable` 事件。
+- Wave 2 集成：`1cab8b9`（Node 侧：只读透传、aux 三服务接线、preset 迁移、store 字段）与 `9f2128a`（原生侧：产物页导航与数据、回顾卡、辅助模型设置、光效接线、只读回显与目录不可用横幅）合并为 `a7cf7fb`。
+- 最终验证：Node 923/923、Go 11 包全绿。
+- 集成阶段修复的真 bug：`compareAndSaveTitle` 绑定参数顺序颠倒；标题任务 `baseRevision` 迟到保护与 CAS 修订号语义不一致（任务状态流转不再推进 revision）；`_notifyAux` 与 hook 的参数签名错位；无显式 title 的会话被误标为 `titleSource:"api"`；回顾卡「填入下一步」在渲染期产生副作用导致按钮永不创建；`ArtifactsOpen`/`TrimmedDraft`/`projectUnavailableDismissed` 用 `Peek` 读 Signal 导致 `ui.Show` 条件不响应。
+- 仍未做（后续）：消息级 `read_only` 在原生端的发送（目前会话级随创建发送）；未读计数（RowTrailingNote 传 0）；性能自动降级判定；`MotionPreview` 预览右栏滑入；辅助模型设置页的原生表单（client 字段已就绪）；删除会话前列出关联成果；跨项目副本与版本冲突处理；真机 IME / 多屏 DPI / 五场景截图验收。
