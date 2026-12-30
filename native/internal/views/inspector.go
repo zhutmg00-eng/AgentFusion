@@ -3,6 +3,7 @@ package views
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -221,4 +222,65 @@ func stepCount(blocks []Block) int {
 		}
 	}
 	return n
+}
+
+// fileRow 是检查器里的一行文件：名称、大小与状态，点击打开预览。
+func fileRow(f FileItem, a Actions) {
+	label := f.Name
+	if st := f.Status.Label(); st != "" {
+		label = f.Name + "（" + st + "）"
+	}
+	ui.Button("").Label(label).OnClick(func() {
+		if a.OnOpenFile != nil {
+			a.OnOpenFile(f.ID)
+		}
+	}).Style(
+		components.ListRow,
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.SpaceS+2),
+		s.Padding(components.SpaceS, components.SpaceS+2), s.Width(s.Fill), s.MinWidth(0),
+		s.Justify(s.Start),
+	).Children(func() {
+		if f.Status == FileReady {
+			tint := components.Text2Color
+			if f.Role == FileDeliverable {
+				tint = components.TealColor // 交付物用「待验收」的青
+			}
+			components.Icon(components.FileIcon(f.Name), components.IconMd, tint)
+		} else {
+			components.Glyph(fileTone(f.Status), components.GlyphMd)
+		}
+		ui.Text(f.Name).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		if size := f.SizeLabel(); size != "" {
+			components.Mono(size)
+		}
+		if st := f.Status.Label(); st != "" {
+			components.Caption(st)
+		}
+	})
+}
+
+// fileTone 把异常文件状态映射成六态：已移除是灰虚线环、损坏是红（正常文件画文档图标，不画状态）。
+func fileTone(st FileStatus) components.Tone {
+	if st == FileBroken {
+		return components.ToneFailed
+	}
+	return components.TonePending
+}
+
+// thousands 把 token 计数写成 30,720 这样的千分位文本。
+func thousands(n int) string {
+	if n <= 0 {
+		return "0"
+	}
+	var parts []string
+	for n > 0 {
+		chunk := n % 1000
+		n /= 1000
+		if n > 0 {
+			parts = append([]string{fmt.Sprintf("%03d", chunk)}, parts...)
+		} else {
+			parts = append([]string{fmt.Sprintf("%d", chunk)}, parts...)
+		}
+	}
+	return strings.Join(parts, ",")
 }

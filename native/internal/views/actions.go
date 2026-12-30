@@ -1,0 +1,144 @@
+// Actions：视图向外发出的全部回调（由 app 层注入；视图本身不做 I/O）。
+
+package views
+
+import (
+	"context"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// Actions 是视图上抛给入口的动作回调。
+//
+// 视图不在内部假装任何决定已经生效：提交、停止、验收、审批裁决、设置保存、
+// 删除与重命名都只调用这里，由入口发请求、等服务确认、再更新 Model。
+// 没有接线时（回调为 nil）点击什么都不发生，界面也不会自己改状态。
+type Actions struct {
+	// OnSubmit 提交追问（或在未提供 OnCreateTask 时提交新任务）。
+	// 只有服务端受理成功后，调用方才 ClearDraft。
+	OnSubmit func(text, markdown string)
+	// OnSubmitScoped 是带只读范围的提交（01-natural-dialog.md §02「用户对权限有最终控制」）：
+	// scope ∈ {ReadOnlyOff, ReadOnlyTurn, ReadOnlySession}，wire 值 "" / "turn" / "session"。
+	OnSubmitScoped func(text, markdown string, scope ReadOnlyScope)
+	// OnSetReadOnly 在既有会话中直接切换/关闭「会话只读」（PATCH /api/sessions/:id）。
+	OnSetReadOnly func(scope ReadOnlyScope)
+	// OnCreateTask 提交新任务表单（含预设、项目、标题、资料条、思考强度）。
+	OnCreateTask func(req NewTaskSubmit)
+	// OnPickAttachments 打开系统文件对话框选择并校验参考资料。
+	OnPickAttachments func()
+	// OnStop 停止当前回合（需要从快照取得 turn_id，由入口决定）。
+	OnStop func()
+	// OnAccept 验收当前会话。
+	OnAccept func()
+	// OnDeleteSession 确认删除某个会话（DELETE /api/sessions/:id）。
+	OnDeleteSession func(id string)
+	// OnRenameSession 重命名某个会话（PATCH /api/sessions/:id {title}）。
+	OnRenameSession func(id, title string)
+	// OnApproval 上报一条审批裁决：请求 ID 与决定。
+	OnApproval func(id string, d ApprovalDecision)
+	// OnNewTask 开始新任务。
+	OnNewTask func()
+	// OnSelectSession 切换到某个会话（模型已切好，入口去拉最新快照）。
+	OnSelectSession func(id string)
+	// OnSelectProject 项目筛选变化（模型已改好，入口可按需刷新）。
+	OnSelectProject func(id string)
+	// OnRefresh 重试连接或重新拉取快照。
+	OnRefresh func()
+	// OnOpenSettings 打开设置（默认打开模型连接区）。
+	OnOpenSettings func()
+	// OnOpenSettingsSection 打开设置并定位到指定区。
+	OnOpenSettingsSection func(sec SettingsSection)
+	// OnSelectSettingsSection 在设置弹窗内切换分区（模型已切好，入口按需预取该区数据）。
+	OnSelectSettingsSection func(sec SettingsSection)
+	// OnSaveConnection 保存模型连接配置（apiKey==nil 保留现有密钥；"" 清除；非空写入/替换）。
+	OnSaveConnection func(provider, gatewayURL string, apiKey *string)
+	// OnSaveAuxSettings 保存辅助模型配置（PUT /api/settings {aux:...}，BUG-05）。
+	OnSaveAuxSettings func(req AuxSettingsSubmit)
+	// OnSelectModel 设置默认模型（PUT /api/settings {model}）。
+	OnSelectModel func(modelID string)
+	// OnRefreshModels 刷新模型目录（POST /api/models/refresh + GET /api/models）。
+	OnRefreshModels func()
+	// OnVerifyModel 显式验证手动模型 ID（POST /api/models/verify）。
+	OnVerifyModel func(modelID string)
+	// OnSetApprovalMode 切换审批模式（PUT /api/approval/mode）。
+	OnSetApprovalMode func(mode string)
+	// OnCheckUpdate 显式检查版本更新（GET /api/update/status）。
+	OnCheckUpdate func()
+
+	// Subagents
+	OnRefreshSubagents func() // GET /api/agents
+	// Skills
+	OnRefreshSkills       func()                    // GET /api/skills + /api/skills/proposals
+	OnReviewSkillProposal func(id, decision string) // POST /api/skills/proposals/:id/review {decision}
+	OnAdoptSkillProposal  func(id string)           // POST /api/skills/proposals/:id/adopt
+	// Memory
+	OnRefreshMemory func()                                       // GET /api/memory
+	OnSearchMemory  func(query string)                           // GET /api/memory/search?q=
+	OnAddMemory     func(content string, pinned bool)            // POST /api/memory
+	OnUpdateMemory  func(id string, content string, pinned bool) // PUT /api/memory/:id
+	OnDeleteMemory  func(id string)                              // DELETE /api/memory/:id
+	// Extensions
+	OnRefreshExtensions func()                           // GET /api/mcp + GET /api/plugins
+	OnReloadMCP         func()                           // POST /api/mcp/reload
+	OnReloadPlugins     func()                           // POST /api/plugins/reload
+	OnAddMCPServer      func(name, command, args string) // POST /api/mcp/servers
+	OnRemoveMCPServer   func(name string)                // DELETE /api/mcp/servers/:name
+	OnToggleMCPServer   func(name string, enable bool)   // POST /api/mcp/servers/:name/(connect|disconnect)
+	OnInstallPlugin     func(sourceDir string)           // POST /api/plugins/install
+	OnRemovePlugin      func(id string)                  // DELETE /api/plugins/:id
+	// Automation
+	OnRefreshAutomation func() // GET /api/automation/status?refresh=1
+	OnAutomationKill    func() // POST /api/automation/kill {stopped:true}
+	OnAutomationResume  func() // POST /api/automation/kill {stopped:false} 清除紧急停止
+	// OnToggleTheme 切换明暗主题。
+	OnToggleTheme func()
+	// OnOpenFile 打开检查器里的文件预览。
+	OnOpenFile func(id string)
+	// LoadPreview 由 MyGo 异步调用，切换文件或关闭预览时取消请求。
+	LoadPreview func(ctx context.Context, sessionID, fileID string) Preview
+	// OnChangeEffort 本轮思考强度变化。
+	OnChangeEffort func(e Effort)
+	// OnConfirmExit 在退出确认弹层里用户点击「停止并退出」。
+	OnConfirmExit func()
+	// OnCancelExit 在退出确认弹层里用户取消退出。
+	OnCancelExit func()
+
+	// 产物页（Wave 2 / BUG-04 接线）。
+	// OnOpenArtifacts 在用户点左栏「产物」后调用（入口拉首页分组；页面已切好）。
+	OnOpenArtifacts func()
+	// OnOpenArtifactsProject 点击项目分组进入项目产物页（入口拉项目分页）。
+	OnOpenArtifactsProject func(projectID string)
+	// OnLoadMoreArtifacts 项目页加载下一页。
+	OnLoadMoreArtifacts func(projectID string)
+	// OnOpenArtifact 打开一份成果的预览（入口从产物预览端点填版本列表、内容与来源会话）。
+	OnOpenArtifact func(id string)
+	// OnSelectArtifactVersion 在产物预览对话框里切换到指定历史版本。
+	OnSelectArtifactVersion func(artifactID string, version int)
+	// OnRemoveArtifact 从项目产物移除（DELETE /api/artifacts/:id）。
+	OnRemoveArtifact func(id string)
+	// LoadArtifactThumb 读取并解码一份图片类成果的缩略图；没有位图时返回 nil。
+	LoadArtifactThumb func(id string) *ui.Bitmap
+	// LoadArtifactExcerpt 读取一份文档 / 网页 / 代码 / 表格类成果开头的原文（卡片首屏预览）；
+	// 读不到或是二进制时返回空串。
+	LoadArtifactExcerpt func(id string) string
+	// PostToMain 把缩略图回填投回主线程（入口注入 ui.Context.Post；nil 时同步执行）。
+	PostToMain func(fn func())
+
+	// 会话回顾 / 复盘（Wave 2 接线）。
+	// OnRecapJump 按依据定位原消息（seq）。
+	OnRecapJump func(seq int)
+	// OnRecapJumpArtifact 打开依据引用的产物。
+	OnRecapJumpArtifact func(artifactID string)
+	// OnReflectionConfirm / OnReflectionDismiss 确认或驳回一条复盘候选。
+	OnReflectionConfirm func(id string)
+	OnReflectionDismiss func(id string)
+}
+
+// post 把 fn 投回主线程（缩略图回填用）。入口未注入时同步执行。
+func (a Actions) post(fn func()) {
+	if a.PostToMain != nil {
+		a.PostToMain(fn)
+		return
+	}
+	fn()
+}

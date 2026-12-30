@@ -193,3 +193,17 @@ func alwaysConfirmCard(m *Model, ap Approval, a Actions) {
 		})
 	})
 }
+
+// approvalTitle 是审批条上的一行标题：来源 + 工具。
+func approvalTitle(ap Approval) string {
+	switch {
+	case ap.Source != "" && ap.Tool != "":
+		return ap.Source + " 请求 " + ap.Tool
+	case ap.Tool != "":
+		return "请求 " + ap.Tool
+	case ap.Source != "":
+		return ap.Source + " 请求审批"
+	default:
+		return "需要审批"
+	}
+}

@@ -370,3 +370,8 @@ func projectUnavailableBanner(m *Model) {
 			components.TonePending, "知道了", func() { m.DismissProjectUnavailable() })
 	})
 }
+
+// composer 是底部输入区，实现见 composer.go（sessionComposer）。
+func composer(m *Model, a Actions) {
+	sessionComposer(m, a)
+}
