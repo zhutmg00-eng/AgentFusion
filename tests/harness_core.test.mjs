@@ -624,7 +624,8 @@ test("HarnessSession lifecycle: queued/running → ready, busy guards, subruns, 
   t.after(() => store.close());
   const timelineOf = [];
   let release = null;
-  const fakeRunner = () => ({
+  let reviewTurn = false;
+  const fakeRunner = (options) => ({
     engine: null,
     run: async ({ onEvent }) => {
       onEvent({ type: "text_delta", delta: "你好" });
@@ -637,13 +638,19 @@ test("HarnessSession lifecycle: queued/running → ready, busy guards, subruns, 
       onEvent({ type: "subagent_finished", run_id: "sr_00000001", tool_call_id: "t2", agent: "explore", task: "看看目录", status: "done", result: "找到了 3 个文件", error: null, usage: { input: 5, output: 3, cacheRead: 1, cacheWrite: 0 }, model: "deepseek-flash", ms: 7, activity: [{ type: "tool_start", tool: "ls" }] });
       onEvent({ type: "tool_end", tool: "subagent", toolCallId: "t2", error: false, ms: 7 });
       if (release) await release;
+      // 审阅回合：模型加载 review 技能并交付审阅报告（进入待验收的唯一路径）。
+      if (reviewTurn) {
+        onEvent({ type: "tool_start", tool: "skill_invoke", args: { name: "review" }, toolCallId: "t3" });
+        onEvent({ type: "tool_end", tool: "skill_invoke", toolCallId: "t3", error: false, ms: 3 });
+        await options.fileSpace.save({ name: "审阅报告.md", content: "# 审阅报告\n通过。", description: "审阅交付", tags: ["deliverable"], actor: "main" });
+      }
       return {
-        text: "你好，世界",
-        segments: ["你好，世界"],
+        text: reviewTurn ? "已按 review 技能完成审阅，报告见附件。" : "你好，世界",
+        segments: [reviewTurn ? "已按 review 技能完成审阅，报告见附件。" : "你好，世界"],
         usage: { input: 100, output: 20, cacheRead: 50, cacheWrite: 0 },
         ms: 42,
         model: "deepseek-flash",
-        toolsUsed: ["grep", "subagent"],
+        toolsUsed: reviewTurn ? ["grep", "subagent", "skill_invoke"] : ["grep", "subagent"],
         toolCalls: [],
       };
     },
@@ -670,7 +677,7 @@ test("HarnessSession lifecycle: queued/running → ready, busy guards, subruns, 
   await session.waitForIdle();
   release = null;
 
-  assert.equal(session.state, "ready");
+  assert.equal(session.state, "idle");
   assert.equal(session.error, null);
   const snap = session.snapshot();
   assert.deepEqual(snap.messages.map((m) => [m.speaker, m.content]), [["user", "整理一下项目"], ["assistant", "你好，世界"]]);
@@ -714,6 +721,17 @@ test("HarnessSession lifecycle: queued/running → ready, busy guards, subruns, 
     assert.ok(topics.includes(kind), `missing persisted session event ${kind}`);
   }
 
+  // 自然对话化：普通回合结束是 idle（保留在最近会话、可继续输入），不进待验收；
+  // 只有「明确要求审阅」并交付了产物的回合才进入 ready（审阅队列）。
+  assert.throws(() => session.accept(), (err) => err.status === 409 && /还未完成执行/.test(err.message));
+  reviewTurn = true;
+  await session.say({ content: "请审阅这份材料，给出带证据的审阅报告" });
+  await session.waitForIdle();
+  reviewTurn = false;
+  assert.equal(session.state, "ready");
+  assert.equal(session.error, null);
+  assert.equal(session.snapshot().files.filter((f) => !f.path.startsWith("inputs/")).length, 1, "审阅回合交付了产物");
+
   const acceptedSnap = session.accept();
   assert.equal(acceptedSnap.state, "accepted");
   assert.equal(acceptedSnap.settings.workbench.state, "accepted");
@@ -728,7 +746,7 @@ test("HarnessSession lifecycle: queued/running → ready, busy guards, subruns, 
   assert.equal(restored.state, "interrupted");
   assert.match(restored.error, /服务重启/);
   assert.equal(restored.busy, false);
-  assert.equal(restored.messages.length, 2);
+  assert.equal(restored.messages.length, 4);
   assert.equal(restored.subruns.get("sr_00000001").result, "找到了 3 个文件");
   restoredManager.dispose();
 
@@ -765,7 +783,7 @@ test("HarnessSession failure, abort and watchdog outcomes", async (t) => {
   assert.throws(() => failSession.accept(), (err) => err.status === 409);
   failing.dispose();
 
-  // Manual abort → interrupted, aborted flag set, stop is idempotent.
+  // Manual abort → 主动停止不记失败（自然对话化 §03）：状态是 idle，停止原因留在消息 meta。
   const { promise: started, resolve: signalStarted } = Promise.withResolvers();
   const aborting = new HarnessManager({
     store, events, engine: null,
@@ -785,14 +803,15 @@ test("HarnessSession failure, abort and watchdog outcomes", async (t) => {
   assert.equal(abortSession.abort(), false, "aborting twice is a no-op");
   await abortSession.waitForIdle();
   assert.equal(signal.aborted, true);
-  assert.equal(abortSession.state, "interrupted");
+  assert.equal(abortSession.state, "idle");
+  assert.equal(abortSession.error, null, "主动停止不把会话标成异常");
   const abortMsg = abortSession.snapshot().messages.at(-1);
   assert.equal(abortMsg.meta.aborted, true);
   assert.match(abortMsg.meta.error, /已手动停止/);
   assert.equal(abortMsg.content, "部分输出");
   aborting.dispose();
 
-  // Idle watchdog → interrupted with a timeout message.
+  // Idle watchdog → attention（超时是异常，给出失败原因）。
   const slow = new HarnessManager({
     store, events, engine: null,
     runnerFactory: () => ({
@@ -806,7 +825,7 @@ test("HarnessSession failure, abort and watchdog outcomes", async (t) => {
   const slowSession = slow.create({ session_id: "out-slow", preset: "collaborate", settings: { watchdog_timeout_ms: 60 } });
   await slowSession.say({ content: "很慢的任务" });
   await slowSession.waitForIdle();
-  assert.equal(slowSession.state, "interrupted");
+  assert.equal(slowSession.state, "attention");
   assert.match(slowSession.snapshot().messages.at(-1).meta.error, /执行超时/);
   slow.dispose();
 });
@@ -873,7 +892,8 @@ test("real kernel session (mocked LLM): main harness delegates parallel explore 
   await session.waitForIdle();
 
   const snap = session.snapshot();
-  assert.equal(snap.state, "ready", snap.error || "");
+  // 自然对话化：多步委派回合没有交付产物也不是「明确要求审阅」→ 回到正常会话（idle）。
+  assert.equal(snap.state, "idle", snap.error || "");
   assert.equal(snap.error, null);
   const assistant = snap.messages.at(-1);
   assert.equal(assistant.speaker, "assistant");
@@ -942,8 +962,7 @@ test("real kernel session (mocked LLM): main harness delegates parallel explore 
   }
   assert.ok(persisted.some((evt) => evt.topic === "harness.main.tool_result" && evt.payload.tool === "subagent"));
 
-  // Accept the finished task.
-  const accepted = session.accept();
-  assert.equal(accepted.state, "accepted");
+  // 自然对话化：idle 状态没有可验收的交付，accept 拒绝；用户可直接继续对话。
+  assert.throws(() => session.accept(), (err) => err.status === 409);
   assert.equal(calls.filter((call) => call.isChild).length >= 4, true);
 });

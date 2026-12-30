@@ -1,10 +1,18 @@
 /**
  * Task presets for the single-harness architecture.
  *
+ * 自然对话化（docs/product-update/01-natural-dialog.md §02）后预设只是兼容层：
+ *   - 协作执行并入默认行为（DEFAULT_PRESET_KEY 保持 collaborate，话术改为自然对话）；
+ *   - 文档交付 / 资料审阅 / 深度调研分别映射到 document / review / deep-research 技能
+ *     （PRESET_SKILL_MAP），主模型从技能索引按需加载具体步骤；
+ *   - 桌面操作由浏览器与计算机工具承担（operate 保留 allowBrowser/allowComputer）；
+ *   - 子代理仍由主模型按需委派（allowSubagents 默认开）。
+ * 旧客户端仍可提交原有 preset 值，旧会话保留既有权限；新客户端可省略 preset。
+ *
  * A preset is NOT a group of agents. Every task runs on one harness (one main
  * agent session). A preset only configures that harness:
  *   - `prompt`             — extra system-prompt block for this kind of work
- *   - `readOnly`           — hard-block write/edit/bash/powershell
+ *   - `readOnly`           — hard-block write/edit/bash/powershell + desktop tools
  *   - `disabledToolsets`   — tool names/toolsets removed at the end of the chain
  *   - `allowSubagents`     — whether the native `subagent` tool is mounted
  *   - `subagents`          — optional allow-list of agent profile names
@@ -50,18 +58,18 @@ export const HARNESS_PRESETS = Object.freeze({
   collaborate: preset({
     key: "collaborate",
     label: "协作执行",
-    tagline: "通用任务 · 可委派子代理",
-    description: "面向本地项目的通用执行：直接读代码、改文件、跑命令，按需用子代理并行推进并交付结果。",
-    prompt: `你是当前项目的主代理（harness）。直接理解目标并动手完成，对可并行或需要隔离上下文的子任务用 subagent 工具委派。汇总子代理结论并核对后再交付，不把未经验证的声明当作事实。`,
+    tagline: "自然对话 · 按需委派子代理",
+    description: "默认工作方式：普通问题直接回答，需要时再查资料、写报告、改项目或委派子代理。",
+    prompt: `与用户在同一段对话里协作：讨论、查资料、写报告、修改项目可以随时切换，不需要用户预先选择工作方式。普通问题直接回答，不要逐条做意图分类，也不要输出与任务无关的客套。需要动手（改文件、跑命令、委派子代理）时先核对用户授权范围；用户只说「先分析」就按保守范围（只读）开展，表达含糊时保持既有约束。委派子代理时写清目标、范围与验收标准，结论核对后再交付，不把未经验证的声明当作事实。`,
     disabledToolsets: [],
     allowSubagents: true,
   }),
   document: preset({
     key: "document",
     label: "文档交付",
-    tagline: "撰写可下载的 Markdown 文档",
-    description: "按目标撰写文档并用任务文件保存交付物，可下载、可验收；不修改项目源码。",
-    prompt: `本任务以文档交付为主：先梳理资料与目标读者，再写出结构清晰、可直接使用的 Markdown 文档，用 task_file_save 保存最终稿并返回 file_id（尊重用户指定的文件名）。不要修改项目源码或执行命令；需要查证时可用 subagent(agent=researcher/explore)。对话资料与交付物只使用任务文件工具，不为它们扫描项目目录。`,
+    tagline: "按 document 技能撰写可下载的文档",
+    description: "以文档交付为目标时加载 document 技能，按其流程撰写并用任务文件保存交付物；不修改项目源码。",
+    prompt: `本对话以文档交付为目标：先用 skill_invoke 加载 document 技能，按其步骤梳理资料与读者、写出结构清晰的 Markdown 文档，用 task_file_save 保存最终稿并返回 file_id（尊重用户指定的文件名）。不修改项目源码或执行命令；需要查证时可委派 explore / researcher 只读子代理。`,
     disabledToolsets: ["exec", "file_write"],
     allowSubagents: true,
     subagents: ["explore", "researcher", "reviewer"],
@@ -69,9 +77,9 @@ export const HARNESS_PRESETS = Object.freeze({
   review: preset({
     key: "review",
     label: "资料审阅",
-    tagline: "只读审查 · 给出带证据的发现",
-    description: "检查指定的项目材料或变更，保留源文件，指出具体发现与依据，并用任务文件交付审阅报告。",
-    prompt: `本任务是只读审阅：检查用户指定的项目材料或变更，保留源文件。先确定审查范围，再用 grep/read 等只读工具逐项核对；每条发现给出位置（路径:行号或 file_id）、问题、依据与修改建议。需要并行核对时可委派 explore / reviewer / researcher 子代理。最后用 task_file_save 保存审阅报告，并在回复中给出结论先行摘要。`,
+    tagline: "按 review 技能只读审查 · 给出带证据的发现",
+    description: "以审阅为目标时加载 review 技能：只读检查指定材料或变更，交付带位置与依据的审阅报告。",
+    prompt: `本对话以资料审阅为目标：先用 skill_invoke 加载 review 技能，按其步骤确定审查范围、逐项核对并给出带位置（路径:行号或 file_id）与依据的发现。源文件一律保留；需要并行核对时可委派 explore / reviewer / researcher 只读子代理。最后用 task_file_save 保存审阅报告，回复中结论先行。`,
     readOnly: true,
     disabledToolsets: ["exec", "file_write", "mcp", "plugins", "web"],
     allowSubagents: true,
@@ -80,9 +88,9 @@ export const HARNESS_PRESETS = Object.freeze({
   research: preset({
     key: "research",
     label: "深度调研",
-    tagline: "多线取证 · 交叉核对 · 附来源",
-    description: "按 deep-research 流程分线取证与核对，交付带来源、时间范围与未解决问题的调研报告。",
-    prompt: `本任务是深度调研：按内置 deep-research 流程先界定问题、时间范围与证据标准，再拆分互不重复的调研线。用 subagent 工具并行委派 researcher 子代理取证（复杂课题可先让 explore 梳理已有材料或让 reviewer 核对关键结论），再由你汇总核对。任务附件用 task_file_list / task_file_read 按 file_id 读取；只使用已授权的只读材料和公开来源，不得为了联网授予权限、跑命令或登录网站。没有可用的只读搜索工具时，如实说明仅基于附件/项目材料，并列出待验证事项。最后用 task_file_save 保存 Markdown 报告（结论先行，附来源、时间范围、未解决问题）。`,
+    tagline: "deep-research 技能 · 分线取证 · 附来源",
+    description: "以深度调研为目标时按 deep-research 技能分线取证与核对，交付带来源与未解决问题的调研报告。",
+    prompt: `本对话以深度调研为目标：按内置 deep-research 技能流程先界定问题、时间范围与证据标准，再拆分互不重复的调研线。用 subagent 工具并行委派 researcher 子代理取证（复杂课题可先让 explore 梳理已有材料或让 reviewer 核对关键结论），再由你汇总核对。任务附件用 task_file_list / task_file_read 按 file_id 读取；只使用已授权的只读材料和公开来源，不得为了联网授予权限、跑命令或登录网站。没有可用的只读搜索工具时，如实说明仅基于附件/项目材料，并列出待验证事项。最后用 task_file_save 保存 Markdown 报告（结论先行，附来源、时间范围、未解决问题）。`,
     readOnly: true,
     disabledToolsets: ["exec", "file_write"],
     allowSubagents: true,
@@ -93,8 +101,8 @@ export const HARNESS_PRESETS = Object.freeze({
     key: "operate",
     label: "桌面操作",
     tagline: "已授权的浏览器与桌面工具",
-    description: "使用已授权的浏览器与桌面操控工具完成任务，不写文件系统、不跑终端命令，并核对交付结果。",
-    prompt: `本任务是桌面操作：直接使用已授权的浏览器与桌面操控工具完成任务并核对交付结果。不要写文件系统或执行终端命令；桌面接管与敏感操作会在审批面板中请求确认，被拒绝时如实说明。需要保存结果时用 task_file_save。`,
+    description: "用已授权的浏览器与桌面操控工具完成任务并核对结果，不写文件系统、不跑终端命令。",
+    prompt: `本对话以桌面操作为目标：直接使用已授权的浏览器与桌面操控工具完成任务并核对交付结果。不要写文件系统或执行终端命令；桌面接管与敏感操作会在审批面板中请求确认，被拒绝时如实说明。需要保存结果时用 task_file_save。`,
     disabledToolsets: ["exec", "file_write"],
     allowSubagents: false,
     allowBrowser: true,
@@ -103,6 +111,71 @@ export const HARNESS_PRESETS = Object.freeze({
 });
 
 export const DEFAULT_PRESET_KEY = "collaborate";
+
+/**
+ * 预设 → 技能迁移映射（docs/product-update/01-natural-dialog.md §02「原有五种预设如何迁移」）：
+ * 文档交付交给 document 技能、资料审阅交给 review 技能、深度调研交给 deep-research 技能；
+ * 协作执行并入默认行为（无对应技能）、桌面操作由浏览器与计算机工具承担。
+ * 键是旧 preset key，值是技能名；没有映射的预设走默认行为。
+ */
+export const PRESET_SKILL_MAP = Object.freeze({
+  document: "document",
+  review: "review",
+  research: "deep-research",
+});
+
+/** 旧 preset 值对应技能时给出加载指引；否则返回 null（默认行为）。 */
+export function presetSkillPointer(presetKey) {
+  const skill = PRESET_SKILL_MAP[String(presetKey || "").trim().toLowerCase()];
+  return skill || null;
+}
+
+/* --------------------------------------------------------------- 只读闸门 */
+
+/**
+ * 只读（本轮 / 会话）在工具执行层的硬拒绝名单：
+ *   - 终端与文件写入：write / edit / bash / powershell 及常见别名；
+ *   - 桌面副作用：browser_* / computer_*（浏览器导航之外的一切桌面接管）；
+ *   - 间接写入经由终端/插件路径已被上面覆盖（mcp__/plugin__ 变更类工具在注册层
+ *     被 filterDynamicTools({readOnly}) 排除，不进入工具面）。
+ * 会话文件空间（task_file_save / task_file_move）**不在**名单里：交付物空间与项目
+ * 文件分开管理，只读会话仍可保存报告（见 01-natural-dialog.md「把结论另存为报告，源码别动」）。
+ * 应用自身保存消息与标题不走工具闸门，与代理写文件天然分开。
+ */
+export const READ_ONLY_DENY_TOOL_NAMES = Object.freeze([
+  "write", "edit", "bash", "powershell", "shell", "command", "exec", "terminal", "pwsh",
+]);
+export const READ_ONLY_DENY_TOOL_PREFIXES = Object.freeze(["browser_", "computer_"]);
+
+/** 只读约束是否拒绝该工具（纯函数，注册层与执行层共用同一份名单）。 */
+export function isReadOnlyDeniedTool(name) {
+  const clean = String(name || "").trim().toLowerCase();
+  if (!clean) return false;
+  if (READ_ONLY_DENY_TOOL_NAMES.includes(clean)) return true;
+  return READ_ONLY_DENY_TOOL_PREFIXES.some((prefix) => clean.startsWith(prefix));
+}
+
+/** 只读拒绝规则的 tool match 模式（hooks.js matchTool 的 `|` + glob 语法）。 */
+export const READ_ONLY_DENY_MATCH = [...READ_ONLY_DENY_TOOL_NAMES, "browser_*", "computer_*"].join("|");
+
+/**
+ * 只读（scope = "turn" | "session"）的 hooks 拒绝规则（原始形状）。
+ * 由调用方经 normalizeRule 规整后塞进工具闸门的规则表（src/hooks.js createToolCallGate
+ * 的第一步静态策略，先于插件与审批），因此「明确的禁写在第一次工具执行前生效，
+ * 审批与插件都不能放行」。
+ */
+export function readOnlyDenyRule(scope = "session") {
+  const kind = scope === "turn" ? "turn" : "session";
+  const label = scope === "turn" ? "本轮只读" : "会话只读";
+  return {
+    id: `builtin.read-only.${kind}`,
+    event: "tool_call",
+    match: READ_ONLY_DENY_MATCH,
+    action: "deny",
+    reason: `${label}：已禁用写入、终端与桌面操作类工具。任务文件（交付物）不受影响，可用 task_file_save 保存报告。`,
+    builtin: true,
+  };
+}
 
 /** Heading of the skills index block (`<available_skills>`), H-11 (a). */
 export const SKILLS_INDEX_TITLE = "# 可用技能";

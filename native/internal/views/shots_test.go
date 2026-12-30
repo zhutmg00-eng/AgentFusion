@@ -115,6 +115,10 @@ func TestShots(t *testing.T) {
 			{
 				m := demoModel(StateRunning)
 				tt := openShell(t, m, mode.dark, 1320, 860)
+				if err := tt.Click("本回合步骤"); err != nil {
+					t.Fatalf("展开合并步骤: %v", err)
+				}
+				tt.Advance(300 * time.Millisecond)
 				if err := tt.Click("运行 python check_release.py"); err != nil {
 					t.Fatalf("展开工具行: %v", err)
 				}
@@ -158,7 +162,7 @@ func TestShots(t *testing.T) {
 				writeShot(t, tt, "05-settings-approval-"+mode.suffix+".png")
 				tt.Close()
 			}
-			// lane-forms：新任务页——大输入卡 + 资料胶囊 + 方式卡 + 右栏「等你处理」。
+			// lane-forms：新对话页——大输入卡 + 资料胶囊 + 右栏「等你处理」（方式卡已随预设迁移到技能移除）。
 			{
 				m := demoModel(StateRunning)
 				m.SetSessions([]SessionSummary{
@@ -172,12 +176,9 @@ func TestShots(t *testing.T) {
 				_ = m.AddAttachment("检查器抽屉草图.md", []byte("# 草图\n"+string(make([]byte, 2048))))
 				_ = m.AddAttachment("MYGO_SCREENS.md", []byte("# 验收\n"))
 				tt := openShell(t, m, mode.dark, 1320, 860)
-				if err := tt.Click("文档交付"); err != nil {
-					t.Fatalf("选方式: %v", err)
-				}
 				writeShot(t, tt, "forms-newtask-"+mode.suffix+".png")
 				if !tt.HasText("等你处理") || !tt.HasText("去审批") || !tt.HasText("去验收") || !tt.HasText("需要处理") {
-					t.Errorf("新任务页缺「等你处理」: %q", tt.Texts())
+					t.Errorf("新对话页缺「等你处理」: %q", tt.Texts())
 				}
 				tt.Close()
 				// 宽窗：「等你处理」独立成右栏。
@@ -321,11 +322,11 @@ func TestShotsTimeline(t *testing.T) {
 				tt := openShell(t, missionModel(5), mode.dark, 1320, 860)
 				scrollTimelineBy(tt, -200)
 				writeShot(t, tt, "tl-02-5lanes-more-"+mode.suffix+".png")
-				if !tt.HasText("+3 个子代理") {
-					t.Errorf("缺 +N 卡: %q", tt.Texts())
+				if !tt.HasText("已执行") {
+					t.Errorf("缺合并步骤行: %q", tt.Texts())
 				}
-				if err := tt.Click("更多子代理"); err != nil {
-					t.Fatalf("展开 +N: %v", err)
+				if err := tt.Click("本回合步骤"); err != nil {
+					t.Fatalf("展开合并步骤: %v", err)
 				}
 				scrollTimelineBy(tt, 170)
 				writeShot(t, tt, "tl-03-5lanes-expanded-"+mode.suffix+".png")
@@ -347,8 +348,8 @@ func TestShotsTimeline(t *testing.T) {
 			{
 				tt := openShell(t, missionModel(3), mode.dark, 1320, 860)
 				scrollTimelineTop(tt)
-				if err := tt.Click("理解阶段步骤"); err != nil {
-					t.Fatalf("展开阶段: %v", err)
+				if err := tt.Click("本回合步骤"); err != nil {
+					t.Fatalf("展开合并步骤: %v", err)
 				}
 				tt.Advance(time.Second)
 				if err := tt.Click("思考过程"); err != nil {

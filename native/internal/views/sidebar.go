@@ -24,9 +24,9 @@ func newNavState() *navState {
 	return ns
 }
 
-// navPane 是左栏（PR4，ui-restraint 克制版）：顶部「新任务」（Ctrl+N）与「审阅队列」两条平实入口，
+// navPane 是左栏（PR4，ui-restraint 克制版）：顶部「新对话」（Ctrl+N）与「审阅队列」两条平实入口，
 // 四个可折叠分组（需要我处理 / 运行中 / 待验收 / 已完成）。分组标题是 12 号灰字 + 灰色计数；
-// 任务行单行：8 DIP 状态点 + 标题 + 右侧灰色时间或短状态；选中是灰色圆角底，没有竖条与彩色徽标。
+// 任务行单行：8 DIP 状态点 + 标题 + 右侧唯一优先状态；选中是灰色圆角底，没有竖条与彩色徽标。
 // 窗口窄于 NavCompactThreshold 时收成 56 DIP 图标栏：分组变成「小圆点 + 灰色计数」按钮，点开弹出该组任务。
 //
 // 本函数直接在 workbench 的视图体里调用（只运行一次），所以这里建的状态与 Ctrl+N 快捷键
@@ -116,7 +116,7 @@ var navItemStyle = s.Of(
 	s.Padding(0, components.NavRowPadX), s.Radius(components.RadiusRow), s.Shrink(0),
 )
 
-// navItem 是顶部固定入口（新任务、审阅队列、设置）：单色图标 + 文字 + 右侧灰色附件，选中时灰色圆角底。
+// navItem 是顶部固定入口（新对话、审阅队列、设置）：单色图标 + 文字 + 右侧灰色附件，选中时灰色圆角底。
 func (n navCtx) navItem(label string, icon components.IconName, selected func() bool, onClick func(), trailing func()) ui.Element {
 	return ui.Button("").Label(label).OnClick(onClick).Selected(selected).Style(
 		navItemStyle, s.When(selected, components.ListRowSelected),
@@ -135,7 +135,8 @@ func (n navCtx) pane() {
 		s.Width(components.NavPaneWidth), s.Shrink(0), s.Background(s.Transparent), s.MinHeight(0),
 		s.Padding(components.SpaceXS, components.SpaceS+2, components.SpaceM, components.SpaceS+2), s.Gap(2),
 	).Hidden(n.hidden).Children(func() {
-		n.navItem("新任务", components.IconAdd, n.newTaskSelected, n.newTask, func() {
+		// 自然对话化 §01「把『新任务』改为『新对话』」：入口文案与面板标题一致。
+		n.navItem("新对话", components.IconAdd, n.newTaskSelected, n.newTask, func() {
 			ui.Text("Ctrl+N").Style(components.MetaText, s.NoWrap(true))
 		}).KeyShortcuts(ui.Cmd, ui.KeyN)
 		n.navItem("审阅队列", components.IconReview, n.rs.open.Get, func() { openReview(m, n.a, n.rs) }, func() {
@@ -237,21 +238,8 @@ var taskRowStyle = s.Of(
 	s.Padding(0, components.NavRowPadX), s.Radius(components.RadiusRow),
 )
 
-// rowTrailing 是任务行右侧的灰字：有时间标签就显示时间（3d、昨天、10:24）；
-// 否则只在需要用户动手时给一个短状态（待审批 N、需要处理），运行中等常态不写字。
-func rowTrailing(item SessionSummary) string {
-	switch {
-	case item.UpdatedAt != "":
-		return item.UpdatedAt
-	case item.Approvals > 0:
-		return "待审批 " + itoa(item.Approvals)
-	case item.State == StateNeedsAttention:
-		return item.State.Label()
-	}
-	return ""
-}
-
-// taskRow 是分组里的一条任务：8 DIP 状态点 + 标题 + 右侧灰字；完整状态说明在提示里
+// taskRow 是分组里的一条任务：8 DIP 状态点 + 标题 + 右侧唯一优先状态
+// （groups.RowTrailingNote：待审批 > 异常 > 运行中 > 未读 > 时间）；完整状态说明在提示里
 // （分组标题本身就是状态文字，行内不再重复第二行）。
 func (n navCtx) taskRow(item SessionSummary, g TaskGroup) {
 	selected := func() bool { return n.taskSelected(item.ID) }
@@ -260,7 +248,9 @@ func (n navCtx) taskRow(item SessionSummary, g TaskGroup) {
 		note += " · " + item.ProjectName
 	}
 	tone := RowTone(item)
-	trailing := rowTrailing(item)
+	// TODO(未读接线)：会话未读计数进入 summary 后传真实值；当前先传 false，
+	// 行尾按前四档（待审批 / 异常 / 运行中 / 时间）取优先级。
+	trailing := RowTrailingNote(item, false)
 	ui.Button("").Label(item.Title).Tooltip(item.Title+"\n"+note).OnClick(func() { n.selectTask(item.ID) }).Selected(selected).Style(
 		taskRowStyle, s.When(selected, components.ListRowSelected),
 	).Children(func() {
@@ -308,7 +298,7 @@ func (n navCtx) rail() {
 		s.Width(components.NavCompactWidth), s.Shrink(0), s.Background(s.Transparent), s.MinHeight(0),
 		s.Padding(components.SpaceXS, 0, components.SpaceM, 0), s.Gap(components.SpaceXS), s.Align(s.Stretch),
 	).Hidden(n.hidden).Children(func() {
-		n.railItem(func() string { return "新任务" }, n.newTaskSelected, n.newTask, func() {
+		n.railItem(func() string { return "新对话" }, n.newTaskSelected, n.newTask, func() {
 			components.Icon(components.IconAdd, components.IconMd, components.TextColor)
 		}, nil).KeyShortcuts(ui.Cmd, ui.KeyN)
 		n.railItem(func() string { return "审阅队列（" + itoa(n.queueLen.Get()) + " 项）" }, n.rs.open.Get,

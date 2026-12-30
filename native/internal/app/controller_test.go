@@ -780,6 +780,9 @@ func TestTimeLabelAndTaskState(t *testing.T) {
 	if taskState("interrupted") != views.StateNeedsAttention || taskState("running") != views.StateRunning {
 		t.Fatal("状态映射不对")
 	}
+	if taskState("idle") != views.StateIdle || taskState("nosuch") != views.StateStopped {
+		t.Fatal("idle 应是中性的可继续输入，未知状态保守按已停止")
+	}
 	if state.NewDedupe(0) == nil {
 		t.Fatal("dedupe")
 	}

@@ -134,6 +134,6 @@ test("HarnessSession applies an explicit thinking_level strictly per turn and ke
     { thinkingLevel: undefined, strict: false, prompt: "default" },
     { thinkingLevel: "off", strict: false, prompt: "off" },
   ]);
-  assert.equal(session.state, "ready");
+  assert.equal(session.state, "idle");
   manager.dispose();
 });

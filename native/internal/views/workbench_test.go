@@ -142,13 +142,13 @@ func TestWorkbenchLayouts(t *testing.T) {
 			if tt.HasText("AgentFusion") || !tt.HasText(titleFirst) {
 				t.Fatalf("缺少关键文本: %q", tt.Texts())
 			}
-			for _, name := range []string{"新任务", "停止", "发送", "切换主题", "设置"} {
+			for _, name := range []string{"新对话", "停止", "发送", "切换主题", "设置"} {
 				if _, ok := tt.AccessNamed(name); !ok {
 					t.Errorf("缺少可访问名称 %q", name)
 				}
 			}
-			if _, ok := tt.AccessByRole(ui.RoleButton, "新任务"); !ok {
-				t.Error("新任务不是按钮角色")
+			if _, ok := tt.AccessByRole(ui.RoleButton, "新对话"); !ok {
+				t.Error("新对话不是按钮角色")
 			}
 			// 状态用文字给出，不只靠颜色。
 			if !tt.HasText("等待审批") {
@@ -195,8 +195,11 @@ func TestWorkbenchLayouts(t *testing.T) {
 			if tt.HasText(toolDetail) {
 				t.Error("工具详情默认不应展开")
 			}
-			// PR6：时间轴多了阶段头与车道，首屏放不下全部行（列表跟随最新、停在底部），
-			// 不在视野里时先像用户一样上滚把工具行滚进视野再点（clickInTimeline）。
+			// 自然时间轴：已完成步骤默认合并成「已执行 N 个步骤」，先展开合并行再点工具行。
+			if err := clickInTimeline(tt, "本回合步骤"); err != nil {
+				t.Fatalf("展开步骤合并行: %v", err)
+			}
+			tt.Advance(300 * time.Millisecond)
 			if err := clickInTimeline(tt, "运行 python check_release.py"); err != nil {
 				t.Fatalf("展开工具行: %v", err)
 			}

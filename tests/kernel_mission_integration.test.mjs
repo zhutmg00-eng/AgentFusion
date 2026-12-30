@@ -197,7 +197,7 @@ test("kernel mission ledger (mocked LLM): a handoff reaches the child prompt and
   await session.waitForIdle();
 
   const snap = session.snapshot();
-  assert.equal(snap.state, "ready", snap.error || "");
+  assert.equal(snap.state, "idle", snap.error || "");
   assert.equal(snap.messages.at(-1).content, "让我派两个子代理并行探查。\n\n主代理汇总完成。");
   assert.equal(snap.subruns.length, 2);
   assert.ok(snap.subruns.every((run) => run.status === "done"));
@@ -312,7 +312,7 @@ test("kernel mission ledger (mocked LLM): a handoff reaches the child prompt and
   await session.waitForIdle();
 
   const snap2 = session.snapshot();
-  assert.equal(snap2.state, "ready", snap2.error || "");
+  assert.equal(snap2.state, "idle", snap2.error || "");
   assert.equal(snap2.messages.at(-1).content, "再派一个子代理复查。\n\n主代理汇总完成。");
   const singlePrompts = childCalls.flatMap((call) => call.prompts).filter((text) => text.startsWith("单任务再看一眼"));
   assert.ok(singlePrompts.length, "the single-mode job reached the child");
@@ -374,7 +374,7 @@ test("kernel mission ledger (mocked LLM): a failed child marks run, handoff and 
   await session.waitForIdle();
 
   const snap = session.snapshot();
-  assert.equal(snap.state, "ready", snap.error || "");
+  assert.equal(snap.state, "idle", snap.error || "");
   assert.equal(snap.messages.at(-1).content, "子代理失败了，我如实汇报。");
   const subrun = snap.subruns.at(-1);
   assert.notEqual(subrun.status, "done", "the child did not succeed");

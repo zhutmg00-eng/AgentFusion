@@ -54,8 +54,8 @@ func TestNewTaskPanelInboxCtrlEnterAndIME(t *testing.T) {
 	}
 
 	// 输入法组合期间 Ctrl+Enter 不提交；提交组合后 Ctrl+Enter 提交。
-	if err := tt.Focus("任务描述"); err != nil {
-		t.Fatalf("聚焦任务描述: %v", err)
+	if err := tt.Focus("新对话输入"); err != nil {
+		t.Fatalf("聚焦输入框: %v", err)
 	}
 	tt.Type("整理")
 	tt.Compose("fabu", 4)
@@ -82,12 +82,13 @@ func TestNewTaskPanelInboxCtrlEnterAndIME(t *testing.T) {
 	}
 }
 
-// TestFormsMotionSettles：新任务方式切换、设置弹窗开合在 600 ms 内静止，之后不出帧；减少动效同样静止。
+// TestFormsMotionSettles：新对话页与会话之间的切换、设置弹窗开合在 600 ms 内静止，
+// 之后不出帧；减少动效同样静止。（方式卡片已随预设迁移到技能移除，动效场景改为视图切换。）
 func TestFormsMotionSettles(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		m := demoModel(StateReady)
 		m.SelectSession("")
-		tt := openTester(t, m, Actions{}, 1320, 860)
+		tt := openTester(t, m, Actions{OnNewTask: func() { m.SelectSession("") }}, 1320, 860)
 		tt.SetReduceMotion(reduce)
 		settle := func(what string) {
 			t.Helper()
@@ -98,14 +99,19 @@ func TestFormsMotionSettles(t *testing.T) {
 				t.Fatalf("reduce=%v %s 后仍在出帧: %d", reduce, what, got)
 			}
 		}
-		if err := tt.Click("深度调研"); err != nil {
-			t.Fatalf("切方式: %v", err)
+		if err := tt.Click("整理新版交付清单"); err != nil {
+			t.Fatalf("切到会话: %v", err)
 		}
-		settle("切换任务方式")
+		settle("切换到会话")
+		if err := tt.Click("新对话"); err != nil {
+			t.Fatalf("回到新对话: %v", err)
+		}
+		// 新对话页自动聚焦输入框，光标常驻闪烁是预期行为（§01「光标直接落在输入框」，
+		// 减少动效下不闪）：零帧断言前把焦点移到按钮上，闪烁不进断言。
 		if err := tt.Click("设置"); err != nil {
 			t.Fatalf("打开设置: %v", err)
 		}
-		settle("打开设置")
+		settle("回到新对话页并打开设置")
 		if err := tt.Click("审批"); err != nil {
 			t.Fatalf("切审批: %v", err)
 		}
@@ -147,9 +153,9 @@ func TestNewTaskHidesInspector(t *testing.T) {
 	if !ok {
 		t.Fatalf("缺「等你处理」: %q", tt.Texts())
 	}
-	prompt, ok := tt.Find("任务描述")
+	prompt, ok := tt.Find("新对话输入")
 	if !ok {
-		t.Fatal("缺任务描述")
+		t.Fatal("缺输入框")
 	}
 	if inbox.X < prompt.X+prompt.W {
 		t.Fatalf("1320 宽「等你处理」应在主列右侧: inbox=%+v prompt=%+v", inbox, prompt)

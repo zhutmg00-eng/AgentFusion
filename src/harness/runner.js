@@ -30,7 +30,7 @@ import {
 import { scopeTaskEffort, formatUnsupportedEffortError } from "../engine/task_effort.js";
 import { createBrowserTools } from "../automation/browser.js";
 import { createComputerTools } from "../automation/computer.js";
-import { COMMON_GUIDE, DEFAULT_PRESET_KEY, getPreset, presetPrompt, skillsIndexBlock } from "./presets.js";
+import { COMMON_GUIDE, DEFAULT_PRESET_KEY, getPreset, isReadOnlyDeniedTool, presetPrompt, presetSkillPointer, skillsIndexBlock } from "./presets.js";
 import { agentSystemPrompt, listAgents, SUBAGENT_PREAMBLE } from "./agents.js";
 import { SUBAGENT_TOOL_NAME } from "./subagent.js";
 import { memoryTools, skillTools, taskFileTools } from "./tools.js";
@@ -138,6 +138,10 @@ export class HarnessRunner {
     // Preset flags are the default surface; callers (HarnessSession / subagent spawn)
     // pass explicit overrides when settings or child isolation narrow it further.
     this.readOnly = options.readOnly === undefined ? Boolean(this.preset.readOnly) : Boolean(options.readOnly);
+    // 只读来源（"turn" | "session" | null）：仅用于提示文案；硬约束看 this.readOnly。
+    this.readOnlyScope = options.readOnlyScope || (this.readOnly ? "preset" : null);
+    // 已绑定项目目录不可用时的原路径（null = 项目可用 / 未绑定项目）。
+    this.projectUnavailable = options.projectUnavailable || null;
     this.disabledToolsets = Array.isArray(options.disabledToolsets)
       ? [...options.disabledToolsets]
       : [...(this.preset.disabledToolsets || [])];
@@ -196,6 +200,35 @@ export class HarnessRunner {
     return Boolean(this.session);
   }
 
+  /**
+   * 会话中切换只读（本轮 / 会话 / 关闭）。硬约束立即生效于三处：
+   * 注册（activeToolNames 重算并弃掉内核注册表缓存）、执行（工具闸门的只读拒绝规则）、
+   * 委派（_availableSubagentAgents 把子代理压成只读）。只收紧不放松：preset.readOnly
+   * 的会话不能靠这里解开（01-natural-dialog.md「技能和子代理只能在现有权限内取用工具」）。
+   * @param {boolean|"turn"|"session"} value
+   */
+  setReadOnly(value) {
+    const scope = value === "turn" || value === "session" ? value : null;
+    const next = Boolean(value);
+    if (!next && this.preset?.readOnly) {
+      // 预设自带只读（review / research）：用户关闭开关不能恢复写权限。
+      this.readOnlyScope = "preset";
+      return false;
+    }
+    const changed = this.readOnly !== next || this.readOnlyScope !== scope;
+    this.readOnly = next;
+    this.readOnlyScope = scope || (next ? "session" : null);
+    if (changed) {
+      // 只读改变工具面（去掉写入 / 终端 / 桌面工具）；系统提示每次 prompt 重建，无需失效。
+      try {
+        this.session?.invalidateRegistryCache?.();
+      } catch {
+        /* best effort */
+      }
+    }
+    return changed;
+  }
+
   /* ------------------------------------------------------------- prompting */
 
   _runtimeBlock() {
@@ -203,10 +236,21 @@ export class HarnessRunner {
     const lines = [
       "# 运行环境",
       `- 工作区（cwd）：${this.cwd}`,
-      `- 任务类型：${preset.label}（${preset.key}）`,
+      `- 工作方式：${preset.label}（${preset.key}）`,
       `- 平台：${process.platform}`,
     ];
-    if (this.readOnly) lines.push("- 只读约束：禁止使用 write / edit / bash / powershell 等变更类工具。");
+    const skill = presetSkillPointer(preset.key);
+    if (skill) lines.push(`- 对应技能：${skill}（需要完整步骤时用 skill_invoke 按名字加载）`);
+    if (this.readOnly) {
+      lines.push(
+        this.readOnlyScope === "turn"
+          ? "- 本轮只读：禁止 write / edit / bash / powershell 等写入与终端工具，也禁止 browser_* / computer_* 桌面操作；任务文件（交付物）保存不受影响。"
+          : "- 会话只读：禁止 write / edit / bash / powershell 等写入与终端工具，也禁止 browser_* / computer_* 桌面操作；任务文件（交付物）保存不受影响。",
+      );
+    }
+    if (this.projectUnavailable) {
+      lines.push(`- 项目目录不可用（${this.projectUnavailable}）：本轮在隔离工作区执行，未经用户重新选择项目前不要声称已读取或修改项目文件。`);
+    }
     if (this.project?.name) lines.push(`- 项目：${this.project.name}`);
     if (this.project?.git_branch) lines.push(`- Git 分支：${this.project.git_branch}`);
     return lines.join("\n");
@@ -329,10 +373,18 @@ export class HarnessRunner {
 
   _availableSubagentAgents() {
     const all = this._agentsForSession();
-    if (!this.subagentNames) return all;
-    const allow = new Set(this.subagentNames.map((n) => String(n).toLowerCase()));
-    const filtered = all.filter((agent) => allow.has(agent.name.toLowerCase()));
-    return filtered;
+    let list = all;
+    if (this.subagentNames) {
+      const allow = new Set(this.subagentNames.map((n) => String(n).toLowerCase()));
+      list = list.filter((agent) => allow.has(agent.name.toLowerCase()));
+    }
+    // 委派处的权限收口（01-natural-dialog.md：技能和子代理只能在现有权限内取用工具）：
+    // 主代理只读时，子代理一律按只读呈现——内核任务泳道据此只保留注册表里
+    // readOnly === true 的工具，子代理无法借委派恢复写入 / 终端 / 桌面工具。
+    if (this.readOnly) {
+      list = list.map((agent) => (agent.readOnly ? agent : { ...agent, readOnly: true }));
+    }
+    return list;
   }
 
   resolveCustomTools() {
@@ -440,13 +492,53 @@ export class HarnessRunner {
       extra: [...CORE_TOOLS, ...customNames],
     });
     // Custom tools whose toolset was disabled by name are already removed by resolveToolsets.
-    if (this.readOnly) names = names.filter((name) => !MUTATING_TOOLS.includes(name));
+    // 注册层的只读硬约束：MUTATING_TOOLS 之外，桌面自动化（browser_* / computer_*）
+    // 与一切 isReadOnlyDeniedTool 命中的工具都不进工具面（见 presets.js 的名单说明）。
+    if (this.readOnly) {
+      names = names.filter((name) => !MUTATING_TOOLS.includes(name) && !isReadOnlyDeniedTool(name));
+    }
     if (!delegate) names = names.filter((name) => name !== SUBAGENT_TOOL_NAME);
     if (this.toolAllowlist) {
       const allow = new Set(this.toolAllowlist);
       names = names.filter((name) => allow.has(name));
     }
     return [...new Set(names)].sort();
+  }
+
+  /**
+   * 本 runner 的策略明确拒绝的工具名集合（技能工具面收口的依据）。
+   * 覆盖三类拒绝：只读名单、disabledToolsets（含整组 mcp / plugins / exec…）、
+   * 子代理隔离的 toolAllowlist 补集。技能 frontmatter 的 allowed-tools 不能
+   * 恢复这里的任何一个（01-natural-dialog.md「技能声明不能恢复已禁用的工具」）。
+   * @param {string[]} extra 需要一并判定的名字（技能声明的工具）
+   * @returns {Set<string>}
+   */
+  policyDeniedToolNames(extra = []) {
+    const universe = [...new Set([...CORE_TOOLS, ...extra.map((name) => String(name || ""))].filter(Boolean))];
+    const denied = new Set();
+    // 1) 只读硬名单。
+    if (this.readOnly) {
+      for (const name of universe) {
+        if (MUTATING_TOOLS.includes(name) || isReadOnlyDeniedTool(name)) denied.add(name);
+      }
+    }
+    // 2) disabledToolsets：resolveToolsets 在同一输入上减掉的名字。
+    try {
+      const allowed = new Set(resolveToolsets([], { disabled: this.disabledToolsets, extra: universe }));
+      for (const name of universe) {
+        if (!allowed.has(name)) denied.add(name);
+      }
+    } catch {
+      /* resolveToolsets 不该失败；失败时保守起见不放大面（跳过这一类） */
+    }
+    // 3) 子代理隔离 allowlist 的补集。
+    if (this.toolAllowlist) {
+      const allow = new Set(this.toolAllowlist);
+      for (const name of universe) {
+        if (!allow.has(name)) denied.add(name);
+      }
+    }
+    return denied;
   }
 
   /* --------------------------------------------------------- subagent glue */
@@ -691,6 +783,11 @@ export class HarnessRunner {
    * Union of the `allowed-tools` declared by the skills invoked in this
    * thread. Names the skill registry does not know (renamed / removed since)
    * are skipped, so a stale skill can never widen the surface.
+   *
+   * 权限收口（01-natural-dialog.md）：技能只能带来「当前策略没有禁用」的工具。
+   * policyDeniedToolNames 判定只读名单、disabledToolsets 与子代理 allowlist，
+   * 命中的名字在这里直接丢掉——技能声明不能恢复已禁用的工具（内核注册表把
+   * 这份结果并入工具面，因此不可能再见到被禁用的名字）。
    * @returns {Set<string>}
    */
   invokedSkillToolNames() {
@@ -706,6 +803,11 @@ export class HarnessRunner {
         const clean = String(tool ?? "").trim();
         if (clean) names.add(clean);
       }
+    }
+    if (!names.size) return names;
+    const denied = this.policyDeniedToolNames([...names]);
+    for (const name of [...names]) {
+      if (denied.has(name)) names.delete(name);
     }
     return names;
   }

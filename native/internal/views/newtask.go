@@ -51,7 +51,7 @@ type Attachment struct {
 }
 
 // NewTaskSubmit is the immutable payload emitted when the user submits the
-// new-task panel.
+// new-conversation panel.
 type NewTaskSubmit struct {
 	Prompt    string
 	Markdown  string
@@ -60,6 +60,9 @@ type NewTaskSubmit struct {
 	Title     string
 	Effort    Effort
 	Inputs    []Attachment
+	// ReadOnly 是用户在输入盒菜单选择的只读范围（"" / "turn" / "session"）。
+	// 普通问答与执行共用这一套表单；空串沿用会话/预设既有权限。
+	ReadOnly string
 }
 
 func defaultPresetOptions() []PresetOption {
@@ -104,15 +107,16 @@ func ValidateAttachment(name string, data []byte) (Attachment, error) {
 	}, nil
 }
 
-// newTaskPanel renders the full New Task view when no session is selected
+// newTaskPanel renders the New Conversation view when no session is selected
 // (Selected == ""). It reuses m.Draft (isolated under NewTaskKey) and m.Effort.
 //
-// 版式对照 mission-fluent 01-workbench：问候标题 → 大输入卡（标题、描述、资料胶囊、
-// 添加资料 / 项目 / 思考强度 / 开始任务）→ 任务方式卡片；宽窗右侧是跨项目的「等你处理」。
-// Ctrl+Enter 提交；输入法组合期间不提交。
+// 自然对话化（docs/product-update/01-natural-dialog.md §01）：第一屏只留一次必要操作——
+// 光标直接落在输入框，可输入、粘贴长文、添加资料；没有方式卡片、可选标题与验收标准引导。
+// 空白页不创建任何会话（提交只上抛，由入口发请求）；宽窗右侧是跨项目的「等你处理」。
+// Enter 发送、Shift+Enter 换行（与会话输入区同一套快捷键）；输入法组合期间不发送。
 func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 	c := ui.Current()
-	// 右栏「等你处理」只在中栏放得下「主列 + 右栏」时出现（新任务页不显示检查器，中栏 = 窗口 − 左栏）；
+	// 右栏「等你处理」只在中栏放得下「主列 + 右栏」时出现（新对话页不显示检查器，中栏 = 窗口 − 左栏）；
 	// 更窄时收进主列底部，按卡片网格排布。
 	wide := ui.NewMemo(func() bool { return inboxBeside(c.Size().Get().Width, compact.Get()) })
 
@@ -127,6 +131,7 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 		return true
 	})
 
+	cs := composerFor(m)
 	var ta *ui.TextAreaElement
 	submit := func() {
 		if !canCreate.Peek() {
@@ -140,10 +145,10 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 			Prompt:    d.text,
 			Markdown:  d.markdown,
 			Preset:    m.NewTaskPreset.Peek(),
-			ProjectID: m.NewTaskProjectID.Peek(),
-			Title:     strings.TrimSpace(m.NewTaskTitle.Peek()),
+			ProjectID: NewTaskProjectChoice(m),
 			Effort:    m.Effort.Peek(),
 			Inputs:    slices.Clone(m.NewTaskInputs.Peek()),
+			ReadOnly:  cs.readOnlyWire(),
 		}
 		if a.OnCreateTask != nil {
 			a.OnCreateTask(req)
@@ -160,10 +165,10 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 				s.Gap(components.SpaceM), s.Width(s.Fill), s.MaxWidth(newTaskMaxWidth), s.AlignSelf(s.Center), s.MinWidth(0),
 				s.Padding(components.SpaceXL, components.SpaceXS, components.Space3XL, components.SpaceXS),
 			).Children(func() {
-				// 问候
+				// 问候：一句话说明这是对话，不是任务表单。
 				ui.Column().Style(s.Gap(components.SpaceXS), s.PaddingBottom(components.SpaceXS)).Children(func() {
-					components.Title("这次要让代理完成什么？")
-					ui.Text("描述目标、约束和验收标准。主代理会拆解阶段、按需委派子代理，交付物出现在会话右侧等你验收。").
+					components.Title("新对话")
+					ui.Text("直接说你的问题或目标。可以粘贴长文、添加资料；需要时再让代理查资料、写报告或修改项目。").
 						Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody), s.TextColor(components.Text2Color))
 				})
 
@@ -172,27 +177,6 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 				})
 
 				ta = newTaskInputCard(m, a, submit, draft, canCreate)
-
-				// 任务方式
-				ui.Row().Style(components.HRow, s.PaddingTop(components.SpaceL)).Children(func() {
-					components.BodyStrong("任务方式")
-					ui.Spacer()
-					components.Caption("决定主代理的计划方式与交付形态")
-				})
-				ui.Row().Style(s.Direction(s.Horizontal), s.Gap(components.SpaceS), s.Wrap(true), s.Align(s.Stretch)).Children(func() {
-					ui.For(m.Presets, func(p PresetOption) string { return p.Key }, func(p PresetOption) {
-						presetCard(m, p)
-					})
-				})
-				ui.Text(func() string {
-					cur := m.NewTaskPreset.Get()
-					for _, p := range m.Presets.Get() {
-						if p.Key == cur {
-							return p.Description
-						}
-					}
-					return ""
-				}).Style(s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption), s.TextColor(components.Text2Color))
 
 				ui.Show(func() bool { return !wide.Get() }, func() {
 					newTaskInbox(m, a, true)
@@ -206,32 +190,43 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 	})
 }
 
-// newTaskInputCard 是新任务的大输入卡：可选标题、任务描述、资料胶囊、工具条（添加资料 / 项目 /
-// 思考强度 / 开始任务）。聚焦时与会话输入区同款强调光环。返回描述框，供提交时判断输入法组合。
+// NewTaskProjectChoice 是新对话实际绑定的项目（纯函数 + 一次性沿用）：
+// 显式选择（含「不绑定项目」）优先；从未选择且当前在项目范围内时，一次性沿用当前项目
+// （「项目内新建对话沿用当前项目」）；都不满足即不绑定（独立会话空间）。
+// 沿用只发生一次：用户切到「不绑定项目」后不再被覆盖。
+func NewTaskProjectChoice(m *Model) string {
+	cs := composerFor(m)
+	if !cs.newTaskProjectSynced.Peek() {
+		cs.newTaskProjectSynced.Set(true)
+		if m.NewTaskProjectID.Peek() == "" {
+			if cur := strings.TrimSpace(m.ProjectID.Peek()); cur != "" {
+				m.NewTaskProjectID.Set(cur)
+			}
+		}
+	}
+	return strings.TrimSpace(m.NewTaskProjectID.Peek())
+}
+
+// newTaskInputCard 是新对话的大输入卡：输入框（自动聚焦）、资料胶囊、工具条
+// （添加资料 / 项目 / 只读 / 思考强度 / 发送）。没有可选标题：首轮标题由首条
+// 有效输入异步生成，界面不引导用户先起名。返回输入框，供提交时判断输入法组合。
 func newTaskInputCard(m *Model, a Actions, submit func(), draft *ui.Memo[messageDraft], canCreate *ui.Memo[bool]) *ui.TextAreaElement {
 	var ta *ui.TextAreaElement
 	ui.Column().Style(
 		components.InputSurface, s.Gap(0), s.MinWidth(0), s.Shrink(0),
 	).Children(func() {
-		ui.TextInput(m.NewTaskTitle).
-			Placeholder("标题（可选，留空则根据首句自动生成）").
-			Label("任务标题").
-			Style(
-				s.Width(s.Fill), s.Padding(components.PadCardY, components.PadCardX, 0, components.PadCardX),
-				s.Background(s.Transparent), s.BorderWidth(0), s.FontSize(components.FontSizeBody), s.FontWeight(s.Semibold),
-				s.TextColor(components.TextColor),
-			)
 		ta = ui.TextArea(m.Draft).
 			Lines(4, 10).
-			Placeholder("描述目标、约束和期望交付物…（Ctrl+Enter 开始任务）").
+			Placeholder("说点什么，或描述要完成的工作…（Enter 发送，Shift+Enter 换行）").
 			OnPaste(m.pasteMarkdown).OnSubmit(submit)
-		ta.Label("任务描述")
+		ta.Label("新对话输入")
+		chatEnterToSubmit(ta, submit) // Enter 发送 / Shift+Enter 换行 / 组合输入期间不发送
 		ta.Style(
 			s.MinHeight(promptMinHeight), s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
 			s.Padding(components.SpaceS, components.PadCardX),
 			s.Background(s.Transparent), s.TextColor(components.TextColor), s.BorderWidth(0),
 			s.Width(s.Fill),
-		)
+		).AutoFocus() // 光标直接落在输入框
 
 		ui.Show(func() bool { return len(m.NewTaskInputs.Get()) > 0 || draft.Get().markdown != "" }, func() {
 			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.SpaceS), s.Wrap(true),
@@ -256,37 +251,45 @@ func newTaskInputCard(m *Model, a Actions, submit func(), draft *ui.Memo[message
 			})
 			components.VRule().Style(s.Height(components.IconLg))
 			components.Caption("项目").Style(s.NoWrap(true), s.Shrink(0), s.MarginLeft(components.SpaceXS))
-			ui.SelectNamed(m.NewTaskProjectID, func() []string {
-				ps := m.Projects.Get()
-				out := make([]string, 0, len(ps)+1)
-				out = append(out, "")
-				for _, p := range ps {
-					out = append(out, p.ID)
-				}
-				return out
-			}, func(id string) string {
-				if id == "" {
-					return "不绑定项目"
-				}
-				for _, p := range m.Projects.Peek() {
-					if p.ID == id {
-						return p.Name
-					}
-				}
-				return id
-			}).Label("新任务项目").Style(s.Width(formFieldMinWidth))
+			newTaskProjectSelect(m)
+			components.Caption("只读").Style(s.NoWrap(true), s.Shrink(0), s.MarginLeft(components.SpaceXS))
+			readOnlySelect(m)
 			components.Caption("思考强度").Style(s.NoWrap(true), s.Shrink(0), s.MarginLeft(components.SpaceXS))
 			effortSegmented(m, a, "思考强度").Tooltip(func() string { return m.Effort.Get().Hint() })
 			ui.Spacer()
 			ui.Show(func() bool { return m.NewTaskSubmitting.Get() }, func() {
-				components.Status("正在创建任务…", components.ToneRunning).Style(components.MotionAppear)
+				components.Status("正在发送…", components.ToneRunning).Style(components.MotionAppear)
 			})
-			createBtn := components.ButtonOf(components.ButtonAccent, "开始任务", components.IconSend, submit)
-			createBtn.Tooltip("Ctrl+Enter")
+			createBtn := components.ButtonOf(components.ButtonAccent, "发送", components.IconSend, submit)
+			createBtn.Tooltip("Enter 发送 · Shift+Enter 换行")
 			createBtn.Disabled(func() bool { return !canCreate.Get() })
 		})
 	})
 	return ta
+}
+
+// newTaskProjectSelect 是新对话的项目选择：选项含「不绑定项目」；显示的是
+// 实际会话将绑定的项目（含「沿用当前项目」的回退），切到「不绑定」后不再回退。
+func newTaskProjectSelect(m *Model) {
+	ui.SelectNamed(m.NewTaskProjectID, func() []string {
+		ps := m.Projects.Get()
+		out := make([]string, 0, len(ps)+1)
+		out = append(out, "")
+		for _, p := range ps {
+			out = append(out, p.ID)
+		}
+		return out
+	}, func(id string) string {
+		if id == "" {
+			return "不绑定项目"
+		}
+		for _, p := range m.Projects.Peek() {
+			if p.ID == id {
+				return p.Name
+			}
+		}
+		return id
+	}).Label("新对话项目").Style(s.Width(formFieldMinWidth))
 }
 
 // attachmentChip 是一份参考资料的胶囊：出现时淡入上移，移除时原地淡出（MotionAppear）。
@@ -311,46 +314,6 @@ func attachmentChip(m *Model, att Attachment) {
 			}
 		})
 		rm.Style(s.Width(components.ControlHeight-components.SpaceS), s.Height(components.ControlHeight-components.SpaceS))
-	})
-}
-
-// presetCard 是一张任务方式卡片：选中时强调色描边 + 浅底、图标转强调色、右上角出现勾，
-// 并轻微放大（components.TrOption，减少动效时只换色不缩放）。
-func presetCard(m *Model, p PresetOption) {
-	preset := p
-	selected := func() bool { return m.NewTaskPreset.Get() == preset.Key }
-	ui.Button("").Label(preset.Label).Selected(selected).OnClick(func() {
-		m.NewTaskPreset.Set(preset.Key)
-	}).Style(
-		components.CardInteractive, ui.Animate(components.TrOption),
-		s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.Start), s.Gap(components.SpaceXS),
-		s.Grow(1), s.Basis(0), s.MinWidth(presetCardMinWidth),
-		s.Padding(components.PadOptionY, components.PadOptionY), s.Radius(components.RadiusCard),
-		s.When(selected, components.SelectedAccent, s.Scale(optionSelectedScale)),
-	).Children(func() {
-		ui.Row().Style(components.HRow, s.Width(s.Fill)).Children(func() {
-			components.Icon(presetIcon(preset.Key), components.IconLg, components.Text2Color).Style(
-				components.MotionStatus, s.When(selected, s.TextColor(components.AccentTextColor)))
-			ui.Spacer()
-			ui.Show(selected, func() {
-				ui.Box().Style(
-					s.Width(checkMarkSize), s.Height(checkMarkSize), s.Radius(components.RadiusPill), s.Background(components.AccentColor),
-					s.Align(s.Center), s.Justify(s.Center),
-					ui.Animate(components.TrOption), s.Enter(s.Scale(0.4), s.Opacity(0)), s.Exit(s.Opacity(0)),
-				).Children(func() {
-					components.Icon(components.IconCheck, components.IconSm, components.OnAccentColor)
-				})
-			})
-		})
-		ui.Row().Style(components.HRow, s.Gap(components.SpaceXS)).Children(func() {
-			components.BodyStrong(preset.Label)
-			if preset.IsDefault {
-				components.Tag("默认").Style(s.PaddingX(components.SpaceXS))
-			}
-		})
-		if preset.Tagline != "" {
-			components.Caption(preset.Tagline).Style(s.MaxLines(2))
-		}
 	})
 }
 
@@ -486,22 +449,4 @@ func attachmentSizeLabel(size int) string {
 		return fmt.Sprintf("%d B", size)
 	}
 	return fmt.Sprintf("%.1f KB", float64(size)/1024.0)
-}
-
-// presetIcon 是任务方式卡片的图标（装饰；可访问名仍是方式名）。
-func presetIcon(key string) components.IconName {
-	switch key {
-	case "collaborate":
-		return components.IconBranch
-	case "document":
-		return components.IconDoc
-	case "review":
-		return components.IconReview
-	case "research":
-		return components.IconSearch
-	case "operate":
-		return components.IconDesktop
-	default:
-		return components.IconSparkle
-	}
 }

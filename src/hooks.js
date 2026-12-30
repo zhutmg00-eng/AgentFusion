@@ -32,6 +32,7 @@ import path from "node:path";
 import { DIRS, assertNotC, ensureDirs, isCDrivePath } from "./config.js";
 import { createLogger } from "./log.js";
 import { validateSafeWindowsPath } from "./engine/tool_accuracy.js";
+import { readOnlyDenyRule } from "./harness/presets.js";
 
 const log = createLogger("hooks");
 
@@ -334,6 +335,9 @@ export function getViolations(limit = MAX_VIOLATIONS) {
  * Build the reusable `tool_call` decision gate (no pi dependency).
  *
  * 判定顺序（对齐 Hermes：地板先于模式、模式先于人工，见 tools/approval_floors.py:1-8）：
+ *   0. 只读拒绝（readOnly 选项，或调用方塞进 rules 的只读规则）：静态 deny，最先判定，
+ *      审批与插件都不能放行——「明确的禁写要求应在第一次工具执行前生效」
+ *      （docs/product-update/01-natural-dialog.md §02）
  *   1. hooks.json 静态规则 + 内置 C 盘守卫（deny 立即阻断）
  *   2. approval.evaluate()：地板 / 三态缓存 / 模式 → allow | deny | ask
  *   3. ask → 落一条审批单 → **await waitFor()**（UI/API 裁决唤醒；超时或中止按 deny 处理）
@@ -343,9 +347,14 @@ export function getViolations(limit = MAX_VIOLATIONS) {
  * (`src/harness/kernel_backend.js`) both call this one function, so both paths
  * enforce exactly the same policy.
  *
+ * 只读（本轮 / 会话）从两个入口进入这道闸门：调用方把 readOnlyDenyRule 塞进规则表
+ * （HarnessSession 每回合重算 runner.hooks），或直接传 opts.readOnly（"turn"/"session"/true）。
+ * 两者的拒绝名单都来自 src/harness/presets.js 的 READ_ONLY_DENY_*（与注册层共用一份）。
+ *
  * @param {object[]|null} hooks normalised rules; when omitted the file is read on first use
  * @param {{
  *   includeBuiltin?:boolean,
+ *   readOnly?:boolean|"turn"|"session", // 只读范围：true 视为 "session"
  *   onViolation?:Function,
  *   approval?:object,                 // createApproval() 实例（src/approval.js）
  *   approvalContext?:{roomId?:string,botId?:string},
@@ -361,6 +370,17 @@ export function getViolations(limit = MAX_VIOLATIONS) {
 export function createToolCallGate(hooks = null, opts = {}) {
   let rules = hooks;
   const includeBuiltin = opts.includeBuiltin !== false;
+  const readOnlyScope = opts.readOnly === "turn" || opts.readOnly === "session"
+    ? opts.readOnly
+    : (opts.readOnly === true ? "session" : null);
+  /** 只读拒绝规则排在规则表最前（同 id 的调用方规则只保留闸门这份）。 */
+  const effectiveRules = () => {
+    if (!rules) rules = listHooks();
+    if (!readOnlyScope) return rules;
+    const ro = normalizeRule(readOnlyDenyRule(readOnlyScope), 0, "tool_call");
+    const rest = Array.isArray(rules) ? rules.filter((r) => r?.id !== ro.id) : [];
+    return [ro, ...rest];
+  };
   const approval = opts.approval || null;
   const approvalContext = opts.approvalContext || {};
   const approvalTimeoutMs = Number(opts.approvalTimeoutMs) > 0 ? Number(opts.approvalTimeoutMs) : 10 * 60 * 1000;
@@ -391,10 +411,11 @@ export function createToolCallGate(hooks = null, opts = {}) {
     const input = event?.input || event?.args || {};
     const block = (name, reason, rule) => recordBlocked(name, reason, rule, event?.toolCallId);
 
-    // 1) 静态策略：hooks.json + 内置 C 盘写入/命令守卫（最高优先级，插件不可绕过）
+    // 0)+1) 静态策略：只读拒绝（如有）+ hooks.json + 内置 C 盘写入/命令守卫
+    // （最高优先级，插件与审批都排在后面，不能放行）
     let hit;
     try {
-      hit = checkToolCall(event, rules, { includeBuiltin });
+      hit = checkToolCall(event, effectiveRules(), { includeBuiltin });
     } catch (err) {
       log.warn("hook evaluation failed; allowing call", err?.message || err);
       hit = null;

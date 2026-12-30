@@ -80,6 +80,15 @@ type CreateSessionRequest struct {
 	SessionID  string  `json:"session_id,omitempty"`
 	AllowEmpty bool    `json:"allow_empty,omitempty"`
 	Inputs     []Input `json:"inputs,omitempty"`
+	// Settings 是可选的会话设置对象（POST /api/sessions 原样转交 harness）。
+	Settings *CreateSessionSettings `json:"settings,omitempty"`
+}
+
+// CreateSessionSettings is the optional `settings` object of a create request.
+// The service normalizes read_only: "session" persists into the session
+// settings and is enforced server-side for the whole conversation.
+type CreateSessionSettings struct {
+	ReadOnly string `json:"read_only,omitempty"`
 }
 
 // CreateSession performs POST /api/sessions. Both 201 (created) and 200 (the
