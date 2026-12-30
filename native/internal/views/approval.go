@@ -9,17 +9,18 @@ import (
 	"agentfusion/native/internal/components"
 )
 
-// 审批 InfoBar（PR8）：固定在输入区上方，只在快照里有待裁决请求时出现。
+// 审批卡（PR8；ui-restraint 克制版）：固定在输入区上方，只在快照里有待裁决请求时出现。
 //
-//   - 琥珀「需要我」InfoBar：菱形 + 「需要审批 · 工具」+ 目标 + 来源 + 「1 / N」翻页；
-//   - 按钮顺序：拒绝 / 本会话允许 / 永久允许… / 允许一次（强调色，即默认操作）；
-//     前台接管（OnceOnly）只给「拒绝」与「允许一次」；
-//   - 「永久允许…」不再弹模态：在操作行就地换成红描边的二次确认卡，「取消」在前，
-//     「确认永久允许」是危险按钮且不默认聚焦；确认状态复用 Model.ApprovalAlwaysConfirm；
+//   - 中性浅底卡（WashColor，圆角 12，无描边无阴影），不再是整块琥珀横幅：左侧一个琥珀线框警示图标
+//     是全卡唯一的颜色；标题「需要审批 · 工具」常规字重；目标路径等宽灰字、来源与原因是灰色元信息；
+//   - 按钮：「查看参数 / 拒绝 / 本会话允许 / 永久允许…」是文字按钮，只有「允许一次」是深色实底
+//     （默认操作）；前台接管（OnceOnly）只给「拒绝」与「允许一次」；多条请求时右上角「‹ 1 / N ›」翻页；
+//   - 「永久允许…」不弹模态：在操作行就地换成二次确认卡，「取消」在前，「确认永久允许」是红字危险按钮
+//     且不默认聚焦；确认状态复用 Model.ApprovalAlwaysConfirm；
 //   - 裁决只调用 Actions.OnApproval：视图不移除请求、不假装已执行，409 不重放等都在控制器层。
 //
-// 动效：整条出现/消失淡入上移（MotionAppear）；翻页时旧请求淡出收起、新请求自右 8 DIP 淡入；
-// 二次确认卡原位淡入上移（MotionAppear，不收放高度：按钮立即可点）。减少动效时位移与高度立即到位，只保留淡入淡出。
+// 动效：整卡出现/消失淡入上移（MotionAppear）；翻页时旧请求淡出收起、新请求自右 8 DIP 淡入；
+// 二次确认卡原位淡入上移。减少动效时位移与高度立即到位，只保留淡入淡出。
 func approvalBar(m *Model, a Actions) {
 	pending := ui.NewMemoFunc(func() []Approval {
 		if d := m.Detail.Get(); d != nil {
@@ -55,20 +56,24 @@ func approvalBar(m *Model, a Actions) {
 	}
 
 	ui.Show(func() bool { return len(pending.Get()) > 0 }, func() {
-		components.InfoBar(components.ToneNeedsMe, title, components.InfoBarParts{
-			Label: "审批请求",
-			Trailing: func() {
+		ui.Column().Label("审批请求").Style(
+			components.WashSurface, s.Padding(components.WashPadY, components.WashPadX, components.SpaceS+2, components.WashPadX),
+			s.Gap(components.SpaceXS+2), s.Shrink(0), s.MinWidth(0), components.MotionAppear,
+		).Children(func() {
+			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
+				components.Icon(components.IconWarn, components.IconMd, components.AmberColor)
+				ui.Text(title).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
+					s.TextColor(components.TextColor), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 				ui.Spacer()
 				ui.Show(func() bool { return len(pending.Get()) > 1 }, func() {
-					ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), components.MotionAppear).Children(func() {
+					ui.Row().Style(components.HRow, s.Gap(0), components.MotionAppear).Children(func() {
 						prev := components.IconButton("上一条审批", components.IconChevL, func() {
 							page.Set(max(0, idx.Peek()-1))
 						})
 						prev.Disabled(func() bool { return idx.Get() == 0 })
 						ui.Text(func() string {
 							return itoa(idx.Get()+1) + " / " + itoa(len(pending.Get()))
-						}).Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.NoWrap(true),
-							s.Font(components.FontMono)).
+						}).Style(components.MetaText, s.NoWrap(true), s.Font(components.FontLatin)).
 							ContentTransition(ui.ContentTransition{Numeric: true, Animation: components.SpringBase})
 						next := components.IconButton("下一条审批", components.IconChevR, func() {
 							page.Set(min(len(pending.Peek())-1, idx.Peek()+1))
@@ -76,14 +81,12 @@ func approvalBar(m *Model, a Actions) {
 						next.Disabled(func() bool { return idx.Get() >= len(pending.Get())-1 })
 					})
 				})
-			},
-			Message: func() {
-				ui.Column().Style(s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-					ui.For(current, func(ap Approval) string { return ap.ID }, func(ap Approval) {
-						approvalPage(m, ap, a)
-					})
+			})
+			ui.Column().Style(s.MinWidth(0), s.Overflow(s.Clip), s.PaddingLeft(components.IconMd+components.SpaceS)).Children(func() {
+				ui.For(current, func(ap Approval) string { return ap.ID }, func(ap Approval) {
+					approvalPage(m, ap, a)
 				})
-			},
+			})
 		})
 	})
 }
@@ -102,41 +105,42 @@ func approvalPage(m *Model, ap Approval, a Actions) {
 		return c != nil && c.ID == ap.ID
 	}
 	showDetail := ui.NewSignal(false)
-	ui.Column().Style(s.Gap(components.SpaceS), s.MinWidth(0), components.MotionApprovalPage).Children(func() {
-		ui.Row().Style(components.HRow, s.Gap(components.SpaceS+2), s.MinWidth(0)).Children(func() {
+	ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0), components.MotionApprovalPage).Children(func() {
+		ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
 			if ap.Target != "" {
-				components.Mono(ap.Target).Style(s.TextColor(components.TextColor), s.FontWeight(s.Semibold), s.SingleLine(true), s.MinWidth(0))
+				components.Mono(ap.Target).Style(s.TextColor(components.Text2Color), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 			}
 			if ap.Source != "" {
-				components.Caption("来源 "+ap.Source).Style(s.NoWrap(true), s.Shrink(0))
+				ui.Text("来源 "+ap.Source).Style(components.MetaText, s.NoWrap(true), s.Shrink(0))
 			}
 		})
 		if ap.Reason != "" {
-			components.InfoMessage("原因："+ap.Reason).Style(s.TextColor(components.Text2Color), s.FontSize(components.FontSizeCaption))
+			ui.Text("原因："+ap.Reason).Selectable().Style(components.MetaText, s.MinWidth(0))
 		}
 		if ap.Expires != "" {
 			components.Muted(ap.Expires)
 		}
-		// 操作行：普通按钮与行内二次确认互换。
+		// 操作行：普通按钮与行内二次确认互换。文字按钮在前，唯一的实底主按钮「允许一次」在最右。
 		ui.Show(confirming, func() {
 			alwaysConfirmCard(m, ap, a)
 		}, func() {
-			ui.Row().Style(components.HRow, s.Wrap(true), s.Justify(s.End), s.MarginTop(components.SpaceXS)).Children(func() {
+			ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.Wrap(true), s.Justify(s.End), s.MarginTop(components.SpaceXS),
+				s.MarginLeft(-(components.IconMd + components.SpaceS))).Children(func() {
 				if ap.Detail != "" {
 					components.ButtonOf(components.ButtonSubtle, "查看参数", components.IconEye, func() {
 						showDetail.Set(!showDetail.Peek())
-					})
+					}).Style(s.MarginLeft(-components.SpaceXS))
 				}
 				ui.Spacer()
-				components.Button("拒绝", decide(DecideDeny))
+				components.SubtleButton("拒绝", decide(DecideDeny))
 				if !ap.OnceOnly {
-					components.Button("本会话允许", decide(DecideApproveSession))
-					components.Button("永久允许…", func() {
+					components.SubtleButton("本会话允许", decide(DecideApproveSession))
+					components.SubtleButton("永久允许…", func() {
 						copied := ap
 						m.ApprovalAlwaysConfirm.Set(&copied)
 					})
 				}
-				components.AccentButton("允许一次", decide(DecideApproveOnce))
+				components.AccentButton("允许一次", decide(DecideApproveOnce)).Style(s.MarginLeft(components.SpaceXS))
 			})
 		})
 		if ap.Detail != "" {
@@ -151,22 +155,22 @@ func approvalPage(m *Model, ap Approval, a Actions) {
 	})
 }
 
-// alwaysConfirmCard 是「永久允许」的行内二次确认：红描边卡片 + 警示图标 + 后果说明，
+// alwaysConfirmCard 是「永久允许」的行内二次确认：白底发丝线卡片 + 红色警示图标 + 后果说明，
 // 「取消」在前；「确认永久允许」是危险按钮，不默认聚焦。取消不放行任何东西。
 func alwaysConfirmCard(m *Model, ap Approval, a Actions) {
 	ui.Row().Label("永久允许二次确认").Style(
 		components.HRow, s.Align(s.Start), s.Gap(components.SpaceM), s.Wrap(true),
 		s.Padding(components.SpaceM, components.SpaceL), s.Radius(components.RadiusControl),
-		s.Background(components.CardColor), s.BorderWidth(1), s.BorderColor(components.RedColor),
-		s.MarginTop(components.SpaceXS), components.MotionAppear,
+		s.Background(components.CardColor), s.BorderWidth(1), s.BorderColor(components.StrokeColor),
+		s.MarginTop(components.SpaceXS), s.MarginLeft(-(components.IconMd + components.SpaceS)), components.MotionAppear,
 	).Children(func() {
-		components.Icon(components.IconWarn, components.IconLg, components.RedColor).Style(s.MarginTop(1))
+		components.Icon(components.IconWarn, components.IconMd, components.RedColor).Style(s.MarginTop(2))
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(200), s.Gap(2)).Children(func() {
 			components.BodyStrong("永久允许「" + approvalTitle(ap) + "」？")
-			components.Caption("之后所有会话的同类请求都不再询问，请确认该操作安全可信。")
+			ui.Text("之后所有会话的同类请求都不再询问，请确认该操作安全可信。").Style(components.MetaText)
 		})
 		ui.Row().Style(components.HRow, s.Shrink(0), s.AlignSelf(s.Center)).Children(func() {
-			components.Button("取消", func() { m.ApprovalAlwaysConfirm.Set(nil) })
+			components.SubtleButton("取消", func() { m.ApprovalAlwaysConfirm.Set(nil) })
 			components.DangerButton("确认永久允许", func() {
 				id := ap.ID
 				m.ApprovalAlwaysConfirm.Set(nil)
