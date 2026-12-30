@@ -161,22 +161,21 @@ export function createEditTool(cwd) {
   return {
     name: "edit",
     label: "edit",
-    description:
-      "Edit a single file with exact text replacements. Each edits[].oldText is matched against the ORIGINAL " +
-      "file, must match exactly one region (including all whitespace and newlines) and must not overlap another " +
-      "edit. If any edit fails, nothing is written. Merge nearby changes into one edit instead of nesting them.",
+    description: "Read first. Apply non-overlapping exact replacements against the original file. If any match fails, nothing is written.",
     parameters: {
       type: "object",
+      additionalProperties: false,
       properties: {
-        path: { type: "string", description: "Path to the file to edit (relative to the working directory or absolute)" },
+        path: { type: "string", pattern: "\\S", description: "Absolute or working-directory-relative file path" },
         edits: {
           type: "array",
-          description: "One or more replacements, all matched against the original file content.",
+          minItems: 1,
           items: {
             type: "object",
+            additionalProperties: false,
             properties: {
-              oldText: { type: "string", description: "Exact text to replace; must occur exactly once in the original file." },
-              newText: { type: "string", description: "Replacement text." },
+              oldText: { type: "string", minLength: 1, description: "Exact text to replace; must occur exactly once in the original file." },
+              newText: { type: "string", description: "Replacement text. Empty string deletes the match." },
             },
             required: ["oldText", "newText"],
           },
@@ -230,7 +229,12 @@ export function createEditTool(cwd) {
     const base = normalizeToLF(text);
 
     // A failing edit throws before anything is written: all-or-nothing.
-    const updated = applyEdits(base, edits, shown);
+    let updated;
+    try {
+      updated = applyEdits(base, edits, shown);
+    } catch (err) {
+      return errorResult(`edit 失败：${err?.message || err}`, { details: { code: "EDIT_MATCH_FAILED" } });
+    }
     if (isAborted(signal)) return abortedResult();
 
     await fsp.writeFile(abs, bom + restoreLineEndings(updated, ending), "utf8");

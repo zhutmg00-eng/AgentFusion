@@ -16,8 +16,13 @@
 /** pi 内置工具全集（覆盖 READ_ONLY_TOOLS 与常见文件/执行工具）。 */
 export const CORE_TOOLS = Object.freeze(["read", "write", "edit", "bash", "powershell", "grep", "find", "ls"]);
 
-/** 只读工具。 */
+/** 工作区内置只读工具。 */
 export const READ_ONLY_TOOLS = Object.freeze(["read", "grep", "find", "ls"]);
+
+/** 只读子任务的工具上限，仍须通过父会话授权和注册表的只读检查。 */
+export const READ_ONLY_TASK_TOOLS = Object.freeze([
+  ...READ_ONLY_TOOLS, "task_file_list", "task_file_read", "skill_list", "skill_invoke",
+]);
 
 /** 会改状态或执行命令的工具。 */
 export const MUTATING_TOOLS = Object.freeze(["write", "edit", "bash", "powershell"]);

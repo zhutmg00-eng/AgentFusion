@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { TurnRunner } from "../src/kernel/turn/index.js";
 import { announcedNextStep } from "../src/kernel/turn/runner.js";
 import { KERNEL_DEFAULTS } from "../src/kernel/contracts.js";
+import { ToolExecutor, ToolRegistry } from "../src/kernel/tools/index.js";
+import { createKernelGuards } from "../src/kernel/guards/index.js";
 
 /* ------------------------------------------------------------------ fakes */
 
@@ -396,7 +398,7 @@ test("length 截断自动续推，达到 maxAutoContinue 后停止", async () =>
 
   const result = await runner.run({ input: "写长文" });
 
-  assert.equal(result.error, null);
+  assert.match(result.error, /截断.*未完成/);
   assert.equal(result.steps, 3);
   assert.equal(result.text, "前半段\n\n中段\n\n尾段");
   assert.equal(gateway.calls.length, 3);
@@ -868,6 +870,34 @@ test("重复 ID 和超大批次都不能触发写入，修复次数有上限", a
   assert.match(result.error, /重复/);
   assert.equal(gateway.calls.length, 3);
   assert.equal(tools.batches.length, 0);
+});
+
+test("混合批次保留逐项结果，连续同参失败后仅请求总结", async () => {
+  const session = createSession();
+  const registry = new ToolRegistry();
+  let writes = 0;
+  registry.register({
+    name: "write", readOnly: false, description: "write",
+    parameters: { type: "object", required: ["path", "content"], properties: { path: { type: "string" }, content: { type: "string" } } },
+    execute() { writes++; return "完成"; },
+  });
+  const bad = (id) => toolCallBlock(id, "write", { path: "missing" });
+  const step = (...calls) => [finishEvent(assistantMessage(calls, "tool_calls"))];
+  const gateway = createGateway([
+    step(toolCallBlock("ok", "write", { path: "a", content: "x" }), bad("bad")),
+    step(bad("1")), step(bad("2")), step(bad("3")), textStep("缺少 content。"),
+  ]);
+  const tools = new ToolExecutor({ registry, ...createKernelGuards() });
+  const { runner } = createRunner(session, gateway, tools, { toolSpecs: registry.specs() });
+  const result = await runner.run({ input: "写文件" });
+  assert.equal(result.error, null);
+  assert.equal(writes, 1);
+  const messages = gateway.calls[1].messages.slice(-2);
+  assert.deepEqual(messages.map((m) => [m.toolCallId, m.isError]), [["ok", false], ["bad", true]]);
+  assert.match(messages[1].content.map((b) => b.text).join(" "), /未执行[\s\S]*content[\s\S]*勿重放/);
+  assert.equal(gateway.calls[3].tools.length, 1);
+  assert.deepEqual(gateway.calls[4].tools, []);
+  assert.match(gateway.calls[4].messages.at(-1).content, /连续失败/);
 });
 
 test("批执行器异常也为每个调用补齐错误结果，保持历史可继续", async () => {

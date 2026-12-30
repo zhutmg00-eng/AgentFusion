@@ -535,6 +535,165 @@ test("kernel-session: KernelSession 构造校验与静态 create", () => {
   assert.equal(session.messagesForModel().length, 1);
 });
 
+test("kernel-session: fork 后另一分支上的更新压缩不截断本分支的 contextOnly", () => {
+  const store = openStore("ctx-fork");
+  const session = KernelSession.create(store, { id: "s-ctx-fork" });
+
+  // 主干：e1 → e2 → 压缩 C1(keepFrom=e2) → e3
+  const e1 = session.appendMessage(userMsg("一"));
+  const e2 = session.appendMessage(assistantMsg("二"));
+  session.append(ENTRY_KINDS.COMPACTION, { summary: "主干摘要", keepFromEntryId: e2.entryId });
+  const e3 = session.appendMessage(userMsg("三"));
+
+  // 从 e2 fork 一条带更新压缩 C2 的兄弟分支（C2 的 seq 比 C1 大）
+  session.setLeaf(e2.entryId);
+  const b1 = session.appendMessage(userMsg("B-1"));
+  session.append(ENTRY_KINDS.COMPACTION, { summary: "兄弟分支摘要", keepFromEntryId: b1.entryId });
+  session.appendMessage(userMsg("B-2"));
+
+  // 主干叶的 contextOnly 截断必须以链上的 C1 为准，忽略 seq 更大的 C2
+  const context = store.getBranch("s-ctx-fork", e3.entryId, { contextOnly: true });
+  assert.deepEqual(
+    context.map((entry) => entry.kind),
+    ["message", "compaction", "message"],
+    "contextOnly 只保留 [keepFrom(e2), C1, e3]，seq 更大的 C2 与 B 线不得出现",
+  );
+  assert.deepEqual(
+    context.map((entry) => entry.payload?.message?.content?.[0]?.text ?? entry.payload?.summary),
+    ["二", "主干摘要", "三"],
+  );
+
+  // 回到主干叶后 messagesForModel 同样以 C1 截断
+  session.setLeaf(e3.entryId);
+  const messages = session.messagesForModel();
+  assert.equal(messages.length, 3);
+  assert.ok(String(messages[0].content[0].text).includes("主干摘要"));
+  assert.deepEqual(messages.slice(1).map((m) => m.content?.[0]?.text), ["二", "三"]);
+  // 全量分支不含 B 线
+  assert.ok(session.getBranch().every((entry) => entry.entryId !== b1.entryId));
+});
+
+test("kernel-session: 压缩点之后的链断裂不阻断 contextOnly（截断语义），全量读取仍抛错", () => {
+  const store = openStore("ctx-break");
+  const session = KernelSession.create(store, { id: "s-ctx-break" });
+
+  const e1 = session.appendMessage(userMsg("根"));
+  const e2 = session.appendMessage(userMsg("二"));
+  session.append(ENTRY_KINDS.COMPACTION, { summary: "只留二", keepFromEntryId: e2.entryId });
+  session.appendMessage(userMsg("三"));
+
+  // 直接删除压缩点之上的祖先：contextOnly 在 stopAt 停步不应触碰它；
+  // 全量走查必须像旧实现一样报「条目链断裂」。
+  store.db.prepare("DELETE FROM kernel_entries WHERE session_id = ? AND entry_id = ?").run("s-ctx-break", e1.entryId);
+
+  const context = store.getBranch("s-ctx-break", undefined, { contextOnly: true });
+  assert.deepEqual(context.map((entry) => entry.entryId === e2.entryId ? "keep" : entry.kind), ["keep", "compaction", "message"]);
+  const breakMessages = session.messagesForModel();
+  assert.equal(breakMessages.length, 3);
+  assert.deepEqual(breakMessages.slice(1).map((m) => m.content?.[0]?.text), ["二", "三"]);
+  assert.throws(() => store.getBranch("s-ctx-break"), /条目链断裂/);
+});
+
+test("kernel-session: 环与跨会话叶的错误保持不变（批量实现下）", () => {
+  const store = openStore("ctx-cycle");
+  const session = KernelSession.create(store, { id: "s-cycle" });
+  const e1 = session.appendMessage(userMsg("一"));
+  const e2 = session.appendMessage(userMsg("二"));
+  // 原生 SQL 制造 parent 环：e1 的 parent 指回 e2
+  store.db
+    .prepare("UPDATE kernel_entries SET parent_id = ? WHERE session_id = ? AND entry_id = ?")
+    .run(e2.entryId, "s-cycle", e1.entryId);
+  assert.throws(() => store.getBranch("s-cycle"), /条目链存在环/);
+  assert.throws(() => store.getBranch("s-cycle", undefined, { contextOnly: true }), /条目链存在环/);
+  const other = KernelSession.create(store, { id: "s-cycle-other" });
+  const foreign = other.appendMessage(userMsg("外部"));
+  assert.throws(() => store.getBranch("s-cycle", foreign.entryId), /分支叶条目不存在/);
+  assert.throws(() => store.getBranch("s-cycle", foreign.entryId, { contextOnly: true }), /分支叶条目不存在/);
+});
+
+test("kernel-session: appendEntries 单事务批写，事件顺序与回滚语义", () => {
+  const store = openStore("batch");
+  const session = KernelSession.create(store, { id: "s-batch" });
+  const e1 = session.appendMessage(userMsg("起点"));
+
+  const events = [];
+  session.subscribe((event) => events.push(event));
+
+  const batch = [
+    { role: "user", content: [{ type: "text", text: "甲" }], timestamp: 1 },
+    { role: "assistant", content: [{ type: "text", text: "乙" }], timestamp: 2 },
+    { role: "tool", toolCallId: "t1", toolName: "read", content: [{ type: "text", text: "结果" }], isError: false, timestamp: 3 },
+  ];
+  const appended = session.appendMessages(batch);
+
+  // 链式 parent + leaf 落在最后一条
+  assert.equal(appended.length, 3);
+  assert.equal(appended[0].parentId, e1.entryId);
+  assert.equal(appended[1].parentId, appended[0].entryId);
+  assert.equal(appended[2].parentId, appended[1].entryId);
+  assert.equal(store.getSession("s-batch").leafEntryId, appended[2].entryId);
+  // 返回值与 DB 回读一致
+  assert.deepEqual(store.getEntry("s-batch", appended[1].entryId), appended[1]);
+  assert.deepEqual(session.getBranch().map((entry) => entry.entryId), [e1.entryId, ...appended.map((entry) => entry.entryId)]);
+  // 事件：按追加顺序逐条 entry_appended
+  assert.deepEqual(events, appended.map((entry) => ({ type: "entry_appended", entry })));
+
+  // 空批不动库
+  assert.deepEqual(session.appendMessages([]), []);
+
+  // 批中一条非法（跨会话 parent）→ 整批回滚，leaf 与事件不变
+  const other = KernelSession.create(store, { id: "s-batch-other" });
+  const foreign = other.appendMessage(userMsg("别人的"));
+  const eventsBefore = events.length;
+  const leafBefore = store.getSession("s-batch").leafEntryId;
+  const branchBefore = session.getBranch().length;
+  const items = [
+    { kind: ENTRY_KINDS.MESSAGE, payload: { message: { role: "user", content: [{ type: "text", text: "好" }] } } },
+    { kind: ENTRY_KINDS.MESSAGE, payload: { message: { role: "user", content: [{ type: "text", text: "坏" }] } }, parentId: foreign.entryId },
+  ];
+  assert.throws(() => store.appendEntries("s-batch", items), /父条目不存在/);
+  assert.equal(store.getSession("s-batch").leafEntryId, leafBefore, "回滚后 leaf 不动");
+  assert.equal(events.length, eventsBefore, "回滚后不发射事件");
+  assert.equal(session.getBranch().length, branchBefore, "批内首条也被回滚");
+  // tx 后会话缓存仍与 DB 一致，可继续追加
+  const after = session.appendMessage(userMsg("继续"));
+  assert.equal(after.parentId, leafBefore);
+});
+
+test("kernel-session: appendEntry 热路径只花 2 条语句；进程重启（缓存为空）后回退 DB 路径", () => {
+  const dbPath = dbPathFor("hotpath");
+  const store = new SessionStore({ dbPath });
+  const session = KernelSession.create(store, { id: "s-hot" });
+  session.appendMessage(userMsg("一"));
+  session.appendMessage(userMsg("二"));
+
+  const original = store.prepare.bind(store);
+  let executions = 0;
+  store.prepare = (sql) => {
+    const stmt = original(sql);
+    return {
+      run: (...args) => { executions += 1; return stmt.run(...args); },
+      get: (...args) => { executions += 1; return stmt.get(...args); },
+      all: (...args) => { executions += 1; return stmt.all(...args); },
+    };
+  };
+  const appended = session.appendMessage(userMsg("三"));
+  store.prepare = original;
+  assert.equal(executions, 2, "INSERT + leaf UPDATE，session/parent/回读全部免 SQL");
+  assert.deepEqual(store.getEntry("s-hot", appended.entryId), appended);
+  onCleanup(() => store.close());
+
+  // “崩溃恢复”：同文件重开一个全新 store（内存缓存为空）→ 全部从 DB 读
+  const reopened = new SessionStore({ dbPath });
+  onCleanup(() => reopened.close());
+  const record = reopened.getSession("s-hot");
+  assert.equal(record.leafEntryId, appended.entryId);
+  assert.deepEqual(reopened.getBranch("s-hot").map((entry) => entry.payload?.message?.content?.[0]?.text), ["一", "二", "三"]);
+  const next = reopened.appendEntry("s-hot", "message", { message: userMsg("四") });
+  assert.equal(next.parentId, appended.entryId, "重开后首条 append 走 DB 读 leaf");
+  assert.equal(reopened.getSession("s-hot").leafEntryId, next.entryId);
+});
+
 test("kernel-session: 关闭两次是安全的（onCleanup 与显式 close 共存）", () => {
   const dbPath = dbPathFor("double-close");
   const store = new SessionStore({ dbPath });

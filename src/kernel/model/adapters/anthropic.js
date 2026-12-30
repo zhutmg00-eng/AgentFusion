@@ -12,6 +12,7 @@
  * @typedef {import("../../contracts.js").KernelAssistantMessage} KernelAssistantMessage
  */
 import { STOP_REASONS, emptyUsage } from "../../contracts.js";
+import { hasImage, inputMessages } from "../tool_images.js";
 
 const ANTHROPIC_VERSION = "2023-06-01";
 const EMPTY_SCHEMA = Object.freeze({ type: "object", properties: Object.freeze({}) });
@@ -107,19 +108,21 @@ function pushBlocks(messages, role, blocks) {
   messages.push({ role, content: [...blocks] });
 }
 
-function toAnthropicMessages(request) {
+function toAnthropicMessages(request, model) {
   const messages = [];
-  for (const message of Array.isArray(request.messages) ? request.messages : []) {
-    if (!message || typeof message !== "object") continue;
+  for (const message of inputMessages(request, model)) {
     if (message.role === "user") {
       pushBlocks(messages, "user", toAnthropicBlocks(message.content));
     } else if (message.role === "assistant") {
-      const blocks = [];
+      const blocks = typeof message.content === "string" ? toAnthropicBlocks(message.content) : [];
       for (const block of Array.isArray(message.content) ? message.content : []) {
         if (!block || typeof block !== "object") continue;
         if (block.type === "text") {
           const text = String(block.text ?? "");
           if (text) blocks.push({ type: "text", text });
+        } else if (block.type === "thinking" && block.signature && message.model === model.id) {
+          // Extended thinking requires the original signed block before tool_use.
+          blocks.push({ type: "thinking", thinking: block.text, signature: block.signature });
         } else if (block.type === "tool_call") {
           blocks.push({
             type: "tool_use",
@@ -128,14 +131,13 @@ function toAnthropicMessages(request) {
             input: isPlainObject(block.args) ? block.args : {},
           });
         }
-        // Thinking blocks are not replayed: anthropic requires their signatures.
       }
       pushBlocks(messages, "assistant", blocks);
     } else if (message.role === "tool") {
       const result = {
         type: "tool_result",
         tool_use_id: String(message.toolCallId ?? ""),
-        content: textOf(message.content),
+        content: hasImage(message.content) ? toAnthropicBlocks(message.content) : textOf(message.content),
       };
       if (message.isError === true) result.is_error = true;
       pushBlocks(messages, "user", [result]);
@@ -178,9 +180,14 @@ function buildAnthropicBody(model, request) {
     if (level) {
       const mapped = map[level];
       const wanted = typeof mapped === "number" ? mapped : (THINKING_BUDGETS[level] ?? THINKING_BUDGETS.medium);
-      let budget = Math.max(1024, wanted);
-      if (maxTokens < budget + ANSWER_HEADROOM) maxTokens = budget + ANSWER_HEADROOM;
-      thinking = { type: "enabled", budget_tokens: budget };
+      const budget = Math.max(1024, wanted);
+      // An explicit output reservation covers thinking AND the final answer.
+      if (!request.maxOutputTokens) maxTokens = Math.max(maxTokens, budget + ANSWER_HEADROOM);
+      if (maxTokens > 1024) {
+        thinking = { type: "enabled", budget_tokens: Math.min(budget, Math.max(1024, maxTokens - ANSWER_HEADROOM)) };
+      } else if (map.off !== null) {
+        thinking = { type: "disabled" };
+      }
     } else if (map.off !== null) {
       thinking = { type: "disabled" };
     }
@@ -190,9 +197,13 @@ function buildAnthropicBody(model, request) {
     model: String(model?.id ?? ""),
     max_tokens: maxTokens,
     stream: true,
-    messages: toAnthropicMessages(request),
+    messages: toAnthropicMessages(request, model),
   };
-  const system = typeof request.system === "string" ? request.system : "";
+  const system = [
+    typeof request.system === "string" ? request.system : "",
+    ...(Array.isArray(request.messages) ? request.messages : [])
+      .filter((m) => m?.role === "system").map((m) => textOf(m.content)),
+  ].filter(Boolean).join("\n\n");
   if (system) body.system = system;
   const tools = toAnthropicTools(request.tools);
   if (tools.length) body.tools = tools;
@@ -447,7 +458,9 @@ export function createAnthropicAdapter() {
           if (block.type === "text") {
             if (block.text) content.push({ type: "text", text: block.text });
           } else if (block.type === "thinking") {
-            if (block.text) content.push({ type: "thinking", text: block.text });
+            if (block.text || block.signature) content.push({
+              type: "thinking", text: block.text, ...(block.signature ? { signature: block.signature } : {}),
+            });
           } else if (block.type === "tool_use") {
             hasToolCall = true;
             const { args, argumentsError } = parseToolInput(block.inputJson);
@@ -488,7 +501,7 @@ export function createAnthropicAdapter() {
             blocks.set(index, { type: "text", text: String(block.text ?? "") });
             if (block.text) yield { type: "text_delta", delta: String(block.text) };
           } else if (block?.type === "thinking") {
-            blocks.set(index, { type: "thinking", text: String(block.thinking ?? "") });
+            blocks.set(index, { type: "thinking", text: String(block.thinking ?? ""), signature: block.signature });
             if (block.thinking) yield { type: "thinking_delta", delta: String(block.thinking) };
           } else if (block?.type === "tool_use") {
             blocks.set(index, {
@@ -560,7 +573,7 @@ export function createAnthropicAdapter() {
                 blocks.set(index, { type: "text", text: String(source.text ?? "") });
                 if (source.text) yield { type: "text_delta", delta: String(source.text) };
               } else if (source.type === "thinking") {
-                blocks.set(index, { type: "thinking", text: String(source.thinking ?? "") });
+                blocks.set(index, { type: "thinking", text: String(source.thinking ?? ""), signature: source.signature });
                 if (source.thinking) yield { type: "thinking_delta", delta: String(source.thinking) };
               } else if (source.type === "tool_use") {
                 const id = String(source.id ?? `tool_${index}`);
@@ -594,6 +607,8 @@ export function createAnthropicAdapter() {
                   else blocks.set(index, { type: "thinking", text });
                   yield { type: "thinking_delta", delta: text };
                 }
+              } else if (delta.type === "signature_delta" && block?.type === "thinking") {
+                block.signature = (block.signature || "") + String(delta.signature ?? "");
               } else if (delta.type === "input_json_delta") {
                 const partial = String(delta.partial_json ?? "");
                 if (block && block.type === "tool_use") {

@@ -204,6 +204,8 @@ test("execute：string / 对象 / 块数组返回值归一", async () => {
   registry.register(tool("plain", () => "hello"));
   registry.register(tool("objString", () => ({ content: "文本", details: { a: 1 } })));
   registry.register(tool("objBlock", () => ({ content: { type: "text", text: "单块" } })));
+  const image = { type: "image", data: "aGk=", mimeType: "image/png" };
+  registry.register(tool("bareImage", () => image));
   registry.register(
     tool("objBlocks", () => ({
       content: [
@@ -220,6 +222,7 @@ test("execute：string / 对象 / 块数组返回值归一", async () => {
   const executor = new ToolExecutor({ registry });
 
   const plain = await executor.execute({ name: "plain", callId: "c1" });
+  assert.deepEqual((await executor.execute({ name: "bareImage" })).content, [image]);
   assert.deepEqual(plain.content, [{ type: "text", text: "hello" }]);
   assert.equal(plain.isError, false);
   assert.equal("details" in plain, false);

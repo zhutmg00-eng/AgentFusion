@@ -141,6 +141,7 @@ export function previewText(value, max = KERNEL_DEFAULTS.previewChars) {
  * @typedef {Object} ThinkingBlock
  * @property {'thinking'} type
  * @property {string} text
+ * @property {string} [signature] Opaque Anthropic signature for same-model replay.
  */
 
 /**
@@ -183,6 +184,7 @@ export function previewText(value, max = KERNEL_DEFAULTS.previewChars) {
  * @property {Array<TextBlock|ThinkingBlock|ToolCallBlock>} content
  * @property {string} [stopReason]   One of STOP_REASONS values.
  * @property {KernelUsage} [usage]
+ * @property {number} [promptEstimate]  Estimate of the request that produced this reply.
  * @property {string} [model]
  * @property {number} [timestamp]
  */
@@ -252,6 +254,7 @@ export function previewText(value, max = KERNEL_DEFAULTS.previewChars) {
  * @property {any} [details]
  * @property {number} durationMs
  * @property {boolean} [blocked]   True when a guard / policy rejected the call before execution.
+ * @property {{ kind: string, executed: boolean, hint: string }} [recovery]  Rendered into model-visible text by TurnRunner.
  */
 
 /**
@@ -355,7 +358,7 @@ export function previewText(value, max = KERNEL_DEFAULTS.previewChars) {
 
 /** Defaults of the context / compaction engine (docs/KERNEL_P2_P3_CONTRACT.md §P2-A). */
 export const COMPACTION_DEFAULTS = Object.freeze({
-  /** Compact when effectiveTokens / contextWindow reaches this ratio. */
+  /** Compact when effectiveTokens / availableInputTokens reaches this ratio. */
   threshold: 0.8,
   /** How many trailing message entries stay verbatim after compaction. */
   keepRecentMessages: 4,
@@ -374,11 +377,13 @@ export const COMPACTION_DEFAULTS = Object.freeze({
  * @typedef {Object} BudgetMeasurement
  * @property {number} estimatedTokens      Heuristic estimate of the whole request.
  * @property {number} measuredTokens       Last provider-reported prompt tokens (0 when unknown).
- * @property {number} effectiveTokens      max(estimatedTokens, measuredTokens).
+ * @property {number} effectiveTokens      Estimate or higher provider usage adjusted for prompt changes.
  * @property {number} contextWindow
  * @property {number} availableInputTokens contextWindow minus output/reserve tokens.
  * @property {number} ratio                effectiveTokens / contextWindow (0 when window unknown).
- * @property {boolean} shouldCompact       ratio >= threshold.
+ * @property {number} inputRatio           Fraction of the usable input budget.
+ * @property {boolean} overBudget          Cannot send without reducing the request.
+ * @property {boolean} shouldCompact       Input threshold reached or over budget.
  */
 
 /**
@@ -386,7 +391,8 @@ export const COMPACTION_DEFAULTS = Object.freeze({
  * @typedef {Object} CompactionOutcome
  * @property {boolean} compacted
  * @property {string} [reason]             Why it did or did not compact: auto | force | below_threshold |
- *                                         too_short | throttled | summary_failed | empty_summary | stale | aborted.
+ *                                         too_short | throttled | pruned | no_room | summary_failed | empty_summary | stale | aborted.
+ * @property {KernelMessage[]} [messages]   Reduced request view, without editing the stored messages.
  * @property {SessionEntry} [entry]        The appended compaction entry.
  * @property {string} [summary]
  * @property {KernelUsage} [usage]         Usage of the summarizer model call, when reported.

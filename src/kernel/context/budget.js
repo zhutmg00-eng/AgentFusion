@@ -12,12 +12,6 @@
  */
 import { COMPACTION_DEFAULTS } from "../contracts.js";
 
-/** CJK ideographs, compatibility ideographs and full-width punctuation: 1 token each. */
-const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/g;
-
-/** Every other character costs a quarter of a token (4 chars ≈ 1 token). */
-const OTHER_TOKEN_WEIGHT = 0.25;
-
 /** Fixed structural overhead of one message. */
 const MESSAGE_OVERHEAD = 4;
 
@@ -25,21 +19,32 @@ const MESSAGE_OVERHEAD = 4;
 const TOOL_OVERHEAD = 8;
 
 /**
- * Rough token count of a string (CJK = 1/char, everything else = 0.25/char,
- * rounded up, never negative).
+ * Count non-ASCII code units separately (including emoji surrogate pairs).
+ * Avoid allocating one regex match per character for large tool responses.
  * @param {unknown} text
  * @returns {number}
  */
 export function estimateTokens(text) {
   if (typeof text !== "string" || text.length === 0) return 0;
-  const cjk = (text.match(CJK_RE) || []).length;
-  const other = text.length - cjk;
-  return Math.max(0, Math.ceil(cjk + other * OTHER_TOKEN_WEIGHT));
+  let quarters = text.length;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 127) quarters += 3;
+  }
+  return Math.ceil(quarters / 4);
 }
 
-/** Token estimate of one image block (flat, provider-agnostic). */
-function imageTokens() {
-  return COMPACTION_DEFAULTS.imageTokenEstimate;
+/** Browser and desktop screenshots normally carry only base64 PNG data.
+ * Read just the signature + IHDR, never allocate the entire decoded image. */
+function imageTokens(block) {
+  let pixels = Number(block.width) * Number(block.height);
+  if (!(pixels > 0) && typeof block.data === "string" && block.data.startsWith("iVBORw0KGgo")) {
+    const header = Buffer.from(block.data.slice(0, 32), "base64");
+    if (header.length >= 24 && header.toString("ascii", 12, 16) === "IHDR") {
+      pixels = header.readUInt32BE(16) * header.readUInt32BE(20);
+    }
+  }
+  return Math.max(COMPACTION_DEFAULTS.imageTokenEstimate,
+    Number.isFinite(pixels) && pixels > 0 ? Math.ceil(pixels / 750) : 0);
 }
 
 /** `JSON.stringify` that never throws (circular / exotic args). */
@@ -65,7 +70,7 @@ function estimateBlocks(content) {
   for (const block of content) {
     if (!block || typeof block !== "object") continue;
     if (block.type === "text") total += estimateTokens(String(block.text ?? ""));
-    else if (block.type === "image") total += imageTokens();
+    else if (block.type === "image") total += imageTokens(block);
   }
   return total;
 }
@@ -78,13 +83,39 @@ function estimateBlocks(content) {
 function estimateToolCall(block) {
   return estimateTokens(String(block?.name ?? ""))
     + estimateTokens(safeJson(block?.args ?? {}))
+    + Math.max(0, estimateTokens(block?.id) - TOOL_OVERHEAD)
     + TOOL_OVERHEAD;
+}
+
+/**
+ * Token cost of a tools array (`JSON.stringify` estimate + 8 per tool),
+ * memoised by array identity. The kernel hands the model the SAME canonical
+ * specs array for every step of a turn (kernel_backend caches it with the
+ * tool registry), so a 30-step turn serialises the tool list once instead of
+ * 30 times. Identity is the key: a different array is simply re-measured, and
+ * no kernel path mutates `request.tools` in place (adapters copy), so a hit is
+ * always the same surface the full scan would see.
+ *
+ * @type {WeakMap<any[], number>}
+ */
+const TOOL_LIST_TOKENS = new WeakMap();
+
+/**
+ * @param {any[]} toolList
+ * @returns {number}
+ */
+function toolListTokens(toolList) {
+  const cached = TOOL_LIST_TOKENS.get(toolList);
+  if (cached !== undefined) return cached;
+  const tokens = estimateTokens(safeJson(toolList)) + TOOL_OVERHEAD * toolList.length;
+  TOOL_LIST_TOKENS.set(toolList, tokens);
+  return tokens;
 }
 
 /**
  * Token estimate of one message (contract §P2-A.1):
  *  - base overhead 4;
- *  - `user`: string content, or per-block text / image (800);
+ *  - `user` / `system`: string content, or per-block text / image (800 minimum);
  *  - `assistant`: text + thinking (counted as text) + tool_call;
  *  - `tool`: per-block text / image, then +8.
  * Anything that is not a usable message costs the base overhead only.
@@ -98,7 +129,7 @@ export function estimateMessageTokens(message) {
   const role = typeof source.role === "string" ? source.role : "";
   const content = source.content;
 
-  if (role === "user") {
+  if (role === "user" || role === "system") {
     if (typeof content === "string") return MESSAGE_OVERHEAD + estimateTokens(content);
     return MESSAGE_OVERHEAD + estimateBlocks(content);
   }
@@ -110,6 +141,7 @@ export function estimateMessageTokens(message) {
       if (!block || typeof block !== "object") continue;
       if (block.type === "text" || block.type === "thinking") {
         total += estimateTokens(String(block.text ?? ""));
+        if (block.type === "thinking") total += estimateTokens(block.signature);
       } else if (block.type === "tool_call") {
         total += estimateToolCall(block);
       }
@@ -118,7 +150,7 @@ export function estimateMessageTokens(message) {
   }
 
   if (role === "tool") {
-    return MESSAGE_OVERHEAD + TOOL_OVERHEAD + estimateBlocks(content);
+    return MESSAGE_OVERHEAD + Math.max(TOOL_OVERHEAD, estimateTokens(source.toolCallId)) + estimateBlocks(content);
   }
 
   // Unknown / invalid shape: structural overhead only.
@@ -129,18 +161,28 @@ export function estimateMessageTokens(message) {
  * Token estimate of a whole model request:
  * `system + Σ messages + tools JSON + 8 per tool` (no tools ⇒ no tool cost).
  *
- * @param {{ system?: string, messages?: any[], tools?: any[] }} [request]
+ * Two pure accelerators (same inputs ⇒ same total, only the work differs):
+ *  - the tools cost is memoised by array identity ({@link toolListTokens});
+ *  - an optional `messagesTokens` lets a caller that already knows the exact
+ *    `Σ estimateMessageTokens(messages)` for this very `messages` value skip
+ *    the per-message rescan. The Compactor supplies it from its validated
+ *    incremental memo; anything else should simply omit it.
+ *
+ * @param {{ system?: string, messages?: any[], tools?: any[], messagesTokens?: number }} [request]
  * @returns {number}
  */
-export function estimateRequestTokens({ system = "", messages = [], tools = [] } = {}) {
+export function estimateRequestTokens({ system = "", messages = [], tools = [], messagesTokens } = {}) {
   let total = estimateTokens(typeof system === "string" ? system : String(system ?? ""));
-  for (const message of Array.isArray(messages) ? messages : []) {
-    total += estimateMessageTokens(message);
+  if (typeof messagesTokens === "number" && Number.isFinite(messagesTokens) && messagesTokens >= 0) {
+    total += messagesTokens;
+  } else {
+    for (const message of Array.isArray(messages) ? messages : []) {
+      total += estimateMessageTokens(message);
+    }
   }
   const toolList = Array.isArray(tools) ? tools : [];
   if (toolList.length > 0) {
-    total += estimateTokens(safeJson(toolList));
-    total += TOOL_OVERHEAD * toolList.length;
+    total += toolListTokens(toolList);
   }
   return Math.max(0, total);
 }
@@ -203,16 +245,26 @@ export class TokenBudget {
    * token count are combined with `max()`, so an under-estimating heuristic can
    * never hide real usage.
    *
-   * @param {{ system?: string, messages?: any[], tools?: any[], lastUsage?: Partial<KernelUsage>|null }} [request]
+   * @param {{ system?: string, messages?: any[], tools?: any[], lastUsage?: Partial<KernelUsage>|null, messagesTokens?: number }} [request]
+   *   `messagesTokens` (optional) is a caller-guaranteed exact
+   *   `Σ estimateMessageTokens(messages)` for the very same `messages` value;
+   *   when present the per-message scan is skipped.
    * @returns {BudgetMeasurement}
    */
-  measure({ system = "", messages = [], tools = [], lastUsage = null } = {}) {
-    const estimatedTokens = estimateRequestTokens({ system, messages, tools });
+  measure({ system = "", messages = [], tools = [], lastUsage = null, messagesTokens } = {}) {
+    const estimatedTokens = estimateRequestTokens({ system, messages, tools, messagesTokens });
     const measuredTokens = measuredPromptTokens(lastUsage);
-    const effectiveTokens = Math.max(estimatedTokens, measuredTokens);
+    // On the same branch/model, account for additions since the measured
+    // prompt (including tool results), and for images/tools no longer sent.
+    const previous = lastUsage?.promptEstimate;
+    const adjustment = previous > 0 && measuredTokens > 0 ? estimatedTokens - previous : 0;
+    const effectiveTokens = Math.max(estimatedTokens, measuredTokens + adjustment);
     const contextWindow = this.contextWindow;
     const ratio = contextWindow > 0 ? effectiveTokens / contextWindow : 0;
-    const shouldCompact = contextWindow > 0 && ratio >= this.threshold;
+    const available = this.availableInputTokens;
+    const overBudget = contextWindow > 0 && (available === 0 || effectiveTokens > available);
+    const inputRatio = available > 0 ? effectiveTokens / available : Number(overBudget);
+    const shouldCompact = overBudget || (contextWindow > 0 && inputRatio >= this.threshold);
     return {
       estimatedTokens,
       measuredTokens,
@@ -220,6 +272,8 @@ export class TokenBudget {
       contextWindow,
       availableInputTokens: this.availableInputTokens,
       ratio,
+      inputRatio,
+      overBudget,
       shouldCompact,
     };
   }

@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import { DATA_ROOT, DIRS, assertNotC, buildIsolatedChildEnv } from "../config.js";
 import { createLogger } from "../log.js";
+import { MAX_IMAGE_BYTES } from "../kernel/model/tool_images.js";
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -259,7 +260,7 @@ export class BrowserManager {
     let base64 = null;
     if (fs.existsSync(filePath)) {
       try {
-        base64 = fs.readFileSync(filePath).toString("base64");
+        if (fs.statSync(filePath).size <= MAX_IMAGE_BYTES) base64 = fs.readFileSync(filePath).toString("base64");
       } catch (err) {
         log.warn("read browser screenshot failed", err?.message || err);
       }
@@ -434,7 +435,8 @@ export function createBrowserTools({ manager, sessionKey, canUse, botId, roomId 
         guard();
         const res = await manager.screenshot(sessionName, { fullPage: Boolean(params.full_page) });
         return ok(
-          `网页截图已保存：${res.artifactUrl}\n本地文件：${res.filePath}`,
+          `网页截图已保存：${res.artifactUrl}\n本地文件：${res.filePath}` +
+            (res.base64 ? "" : "\n图片过大或无法读取，未附画面。可尝试仅截取当前视口。"),
           { artifact_url: res.artifactUrl, filename: res.filename },
           res.base64,
         );

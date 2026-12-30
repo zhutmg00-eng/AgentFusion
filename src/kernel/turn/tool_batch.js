@@ -1,4 +1,5 @@
 import { KERNEL_DEFAULTS, STOP_REASONS, newId } from "../contracts.js";
+import { stableStringify } from "../../engine/cache_optimizer.js";
 
 /**
  * Validate the entire provider batch before committing it or starting tools.
@@ -25,7 +26,7 @@ export function prepareToolBatch(message) {
     if (!name) return { error: "缺少工具名" };
     const args = block.args === undefined ? {} : block.args;
     if (block.argumentsError || !args || typeof args !== "object" || Array.isArray(args)) {
-      return { error: "工具参数必须是完整的 JSON 对象" };
+      return { error: `第 ${calls.length + 1} 个工具 ${name.slice(0, 80)} 的参数必须是完整的 JSON 对象` };
     }
     const call = { ...block, id, name, args };
     calls.push(call);
@@ -35,4 +36,19 @@ export function prepareToolBatch(message) {
     return { error: "模型没有返回完整的工具调用" };
   }
   return { content, calls };
+}
+
+// Only consecutive, entirely failed batches count. Ignore provider-generated
+// IDs and JSON key order. A changed query, partial success or steering resets it.
+export function createFailureTracker() {
+  let previous;
+  let count = 0;
+  return (batch, results) => {
+    const key = results.every((r) => r.isError)
+      ? stableStringify(batch.map(({ name, args }) => [name, args]))
+      : null;
+    count = key && key === previous ? count + 1 : 1;
+    previous = key;
+    return count > KERNEL_DEFAULTS.maxToolRepairs;
+  };
 }

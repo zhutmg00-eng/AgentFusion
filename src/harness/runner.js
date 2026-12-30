@@ -180,7 +180,7 @@ export class HarnessRunner {
       const parts = [
         SUBAGENT_PREAMBLE,
         agentSystemPrompt(this.agentDef),
-        COMMON_GUIDE,
+        this.agentDef.readOnly ? "" : COMMON_GUIDE,
         this._runtimeBlock(),
       ];
       return parts.filter(Boolean).join("\n\n");
@@ -201,7 +201,9 @@ export class HarnessRunner {
   buildAppendix() {
     return [
       "# 会话约定（静态）",
-      "- 这是单一 harness 会话：用户只与你对话；委派一律通过 subagent 工具，结果回到你这里统一处理。",
+      this.role === "subagent"
+        ? "- 只向主代理返回结果，不再委派任务。"
+        : "- 这是单一 harness 会话：用户只与你对话；委派一律通过 subagent 工具，结果回到你这里统一处理。",
       "- 用户消息尾部可能附带「任务文件 / 持久记忆 / 项目」等动态上下文提醒，以最新一轮为准。",
       "- 不要输出元信息或模仿用户；真实执行并核对后再汇报，未验证的内容要明确标注。",
     ].join("\n");
@@ -215,7 +217,8 @@ export class HarnessRunner {
     if (this.fileSpace) {
       try {
         const files = this.fileSpace.list();
-        if (files.length) facts.push({ kind: "任务文件", content: `用 task_file_read 按 file_id 读取，task_file_save 保存交付物：\n${this.fileSpace.indexText()}` });
+        const saveHint = this.role === "main" && this.allowTaskFileWrite ? "，task_file_save 保存交付物" : "";
+        if (files.length) facts.push({ kind: "任务文件", content: `用 task_file_read 按 file_id 读取${saveHint}：\n${this.fileSpace.indexText()}` });
       } catch (err) {
         log.debug("file index failed", err?.message || err);
       }

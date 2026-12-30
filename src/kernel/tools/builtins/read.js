@@ -88,16 +88,14 @@ export function createReadTool(cwd, options = {}) {
   return {
     name: "read",
     label: "read",
-    description:
-      `Read a text file from disk. Every returned line is prefixed with its 1-indexed line number ` +
-      `(\`   12| text\`). Output is bounded to ${maxLines} lines / ${Math.round(maxBytes / 1024)}KB; ` +
-      `use offset/limit for large files and continue with offset when the output was truncated.`,
+    description: `Read numbered text lines (1-based, up to ${maxLines} lines / ${Math.round(maxBytes / 1024)} KiB). Continue with offset.`,
     parameters: {
       type: "object",
+      additionalProperties: false,
       properties: {
-        path: { type: "string", description: "Path to the file to read (relative to the working directory or absolute)" },
-        offset: { type: "number", description: "Line number to start reading from (1-indexed, default 1)" },
-        limit: { type: "number", description: `Maximum number of lines to read (default ${maxLines})` },
+        path: { type: "string", pattern: "\\S", description: "Absolute or working-directory-relative file path" },
+        offset: { type: "integer", minimum: 1, description: "Line number to start reading from (1-indexed, default 1)" },
+        limit: { type: "integer", minimum: 1, description: `Maximum number of lines to read (default ${maxLines})` },
       },
       required: ["path"],
     },

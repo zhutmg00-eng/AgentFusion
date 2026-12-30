@@ -12,6 +12,9 @@ import {
   READ_ONLY_BUILTIN_TOOL_NAMES,
   createBuiltinTools,
   createReadTool,
+  resetResolvedShells,
+  resolveBashShell,
+  resolvePowerShell,
 } from "../src/kernel/tools/builtins/index.js";
 
 /* ------------------------------------------------------------------ helpers */
@@ -361,6 +364,63 @@ test("edit：write→read→edit 往返，唯一匹配，失败不落盘", async
 });
 
 /* -------------------------------------------------------------------- bash */
+
+test("bash/powershell shell 解析 memoize：首次真实解析，二次命中缓存，reset 后重新解析", () => {
+  const countStats = () => {
+    let stats = 0;
+    const orig = fs.statSync;
+    fs.statSync = (...args) => {
+      stats += 1;
+      return orig.apply(fs, args);
+    };
+    return () => {
+      fs.statSync = orig;
+      return stats;
+    };
+  };
+
+  resetResolvedShells();
+  try {
+    // First call really probes the filesystem (Windows: PATH dirs × PATHEXT variants).
+    const stop1 = countStats();
+    const first = resolveBashShell();
+    const firstStats = stop1();
+    assert.ok(first && typeof first.file === "string" && Array.isArray(first.args));
+    if (process.platform === "win32") assert.ok(firstStats > 0, "首次解析应真实探测文件系统");
+
+    // Second call is served from the module cache: same object, zero statSync.
+    const stop2 = countStats();
+    const cached = resolveBashShell();
+    const cachedStats = stop2();
+    assert.equal(cached, first, "二次调用返回缓存对象");
+    assert.equal(cachedStats, 0, "二次调用不应再触发 statSync");
+
+    // Same for powershell (a `null` result on non-Windows is cached too).
+    const stop3 = countStats();
+    const psFirst = resolvePowerShell();
+    const psStats = stop3();
+    const stop4 = countStats();
+    const psCached = resolvePowerShell();
+    const psCachedStats = stop4();
+    assert.equal(psCached, psFirst, "powershell 二次调用返回缓存值");
+    assert.equal(psCachedStats, 0, "powershell 二次调用不应再触发 statSync");
+
+    // resetResolvedShells drops the cache: the next call resolves again.
+    resetResolvedShells();
+    const stop5 = countStats();
+    const reResolved = resolveBashShell();
+    const reStats = stop5();
+    assert.notEqual(reResolved, first, "reset 后应重新解析（新对象）");
+    assert.deepEqual(
+      { file: reResolved.file, args: reResolved.args, kind: reResolved.kind },
+      { file: first.file, args: first.args, kind: first.kind },
+      "重新解析结果与首次一致",
+    );
+    if (process.platform === "win32") assert.ok(reStats > 0, "reset 后应重新探测文件系统");
+  } finally {
+    resetResolvedShells();
+  }
+});
 
 test("bash：echo / 退出码 / 超时 / cwd / 参数校验", { timeout: 60000 }, async () => {
   const cwd = workspace("bash");

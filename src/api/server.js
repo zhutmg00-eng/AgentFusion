@@ -17,6 +17,7 @@
  */
 import http from "node:http";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 
@@ -71,8 +72,25 @@ const WEB_ROOT = path.join(ROOT, "web");
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_FILE_PREVIEW_BYTES = 200_000;
 const SSE_HEARTBEAT_MS = 15_000;
+/** Backpressure guard: drop an SSE client whose pending write buffer exceeds this. */
+const SSE_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 const MAX_PORT_RETRIES = 10;
 const COMPACT_THRESHOLD_RATIO = 0.75;
+
+/**
+ * MCP/plugin 变更会改变会话的工具表面。各 KernelBackend 的 registry 缓存
+ * （kernel_backend.js _registryCache）没有订阅这些变更的现成事件，这里在
+ * 管理路由的写操作后主动失效，下一条 prompt 会重建注册表。
+ */
+function invalidateHarnessRegistries(app) {
+  for (const session of app.harness?.list?.() || []) {
+    try {
+      session._runner?.session?.invalidateRegistryCache?.();
+    } catch {
+      /* session may be mid-dispose; the cache dies with the backend anyway */
+    }
+  }
+}
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -1397,9 +1415,10 @@ function resolveWebPath(relPath) {
   }
 }
 
-function statFile(file) {
+/** Async twin of the old statSync probe: a regular file's stat, or null. */
+async function statFile(file) {
   try {
-    const stat = fs.statSync(file);
+    const stat = await fsp.stat(file);
     return stat.isFile() ? stat : null;
   } catch {
     return null;
@@ -1434,17 +1453,17 @@ function sendFile(res, file, stat, downloadName = null, options = {}) {
 }
 
 /** S1/S2/S3 only — CONTRACT_API §1.7 / §12.6: no other path serves a file. */
-function serveStatic(req, res, pathname) {
+async function serveStatic(req, res, pathname) {
   const method = req.method || "GET";
   if (method !== "GET") return notFound(res, "not found");
   let rel = null;
   if (pathname === "/") rel = "index.html";
   else if (pathname === "/favicon.ico") {
-    rel = statFile(path.join(WEB_ROOT, "favicon.svg")) ? "favicon.svg" : "favicon.ico";
+    rel = (await statFile(path.join(WEB_ROOT, "favicon.svg"))) ? "favicon.svg" : "favicon.ico";
   } else if (pathname.startsWith("/static/")) rel = pathname.slice("/static/".length);
   if (!rel) return notFound(res, "not found");
   const file = resolveWebPath(rel);
-  const stat = file ? statFile(file) : null;
+  const stat = file ? await statFile(file) : null;
   if (!file || !stat) return notFound(res, "not found");
   return sendFile(res, file, stat);
 }
@@ -1476,6 +1495,24 @@ function handleSse(app, req, res, url) {
     ? clamp(requested, Math.max(0, latestSeq - replayLimit), latestSeq)
     : latestSeq;
 
+  // Optional server-side thread filter: `?thread=<id>` keeps this connection to
+  // that thread's events plus global (thread-less) events. A bare session id is
+  // mapped to its canonical `session:<id>` thread id (harness events publish
+  // `thread_id: "session:<id>"`, topic `session.<id>.<kind>`); an already-prefixed
+  // id (`session:…` / `room:…`) is matched as-is. Absent / empty param = no
+  // filtering, byte-identical to the legacy behavior (Go client sends nothing).
+  const threadParam = url.searchParams.get("thread");
+  const threadRaw = threadParam ? threadParam.trim() : "";
+  const threadWanted = threadRaw
+    ? new Set(threadRaw.includes(":") ? [threadRaw] : [threadRaw, `session:${threadRaw}`])
+    : null;
+  const matchesThread = (event) => {
+    if (!threadWanted) return true;
+    const threadId = event.thread_id;
+    if (threadId === undefined || threadId === null || threadId === "") return true; // global event
+    return threadWanted.has(String(threadId));
+  };
+
   const client = {
     res,
     end() {
@@ -1504,8 +1541,23 @@ function handleSse(app, req, res, url) {
   };
   const writeEvent = (event) => {
     if (closed) return;
+    if (!matchesThread(event)) return;
     const sequenced = Number.isSafeInteger(event.seq);
     if (sequenced && event.seq <= lastSeq) return;
+    // Backpressure guard: a stalled client that stopped draining its socket
+    // must not grow the server-side write buffer without bound — disconnect it
+    // instead (clients auto-reconnect with Last-Event-ID and bounded replay).
+    // `end()` alone only queues behind the stuck buffer, so destroy the socket
+    // to reclaim it immediately.
+    if (res.writableLength > SSE_MAX_BUFFER_BYTES) {
+      cleanup();
+      try {
+        res.destroy();
+      } catch {
+        /* already gone */
+      }
+      return;
+    }
     try {
       const data = JSON.stringify({ topic: event.topic, sender: event.sender, payload: event.payload });
       res.write(`${sequenced ? `id: ${event.seq}\n` : ""}data: ${data}\n\n`);
@@ -1548,12 +1600,12 @@ function getSessionObject(app, sessionId) {
   }
 }
 
-function resolveTaskArtifact(sessionId, relPath) {
+async function resolveTaskArtifact(sessionId, relPath) {
   try {
     const abs = resolveSessionFilePath(sessionId, relPath);
     if (!abs) return null;
-    const root = fs.realpathSync(path.join(DIRS.harness, "files", String(sessionId)));
-    const real = fs.realpathSync(abs);
+    const root = await fsp.realpath(path.join(DIRS.harness, "files", String(sessionId)));
+    const real = await fsp.realpath(abs);
     const relative = path.relative(root, real);
     return relative && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== ".." ? real : null;
   } catch {
@@ -1562,24 +1614,24 @@ function resolveTaskArtifact(sessionId, relPath) {
 }
 
 /** Look up one task file (by file_id) inside its own session file space. */
-function resolveArtifactRequest(app, sessionId, fileId) {
+async function resolveArtifactRequest(app, sessionId, fileId) {
   const session = badPathId(sessionId) || badPathId(fileId) ? null : getSessionObject(app, sessionId);
   if (!session) return null;
   const entry = session.fileSpace.list().find((file) => file.file_id === fileId);
-  const file = entry && resolveTaskArtifact(sessionId, entry.path);
-  const stat = file && statFile(file);
+  const file = entry ? await resolveTaskArtifact(sessionId, entry.path) : null;
+  const stat = file ? await statFile(file) : null;
   return stat ? { file, stat } : null;
 }
 
-function sessionFilePreview(app, sessionId, fileId) {
+async function sessionFilePreview(app, sessionId, fileId) {
   const session = getSessionObject(app, sessionId);
   const entry = session?.fileSpace.list().find((f) => f.file_id === fileId);
   if (!entry) return { status: 404, body: { error: "file not found" } };
-  const abs = resolveTaskArtifact(sessionId, entry.path);
+  const abs = await resolveTaskArtifact(sessionId, entry.path);
   if (!abs) return { status: 404, body: { error: "file is outside the task file space or missing" } };
   let stat;
   try {
-    stat = fs.statSync(abs);
+    stat = await fsp.stat(abs);
   } catch {
     return { status: 404, body: { error: "file is outside the task file space or missing" } };
   }
@@ -1590,15 +1642,15 @@ function sessionFilePreview(app, sessionId, fileId) {
   let truncated = false;
   if (!isBinary) {
     try {
-      const fd = fs.openSync(abs, "r");
+      const handle = await fsp.open(abs, "r");
       try {
         const length = Math.min(stat.size, MAX_FILE_PREVIEW_BYTES);
         const buf = Buffer.alloc(length);
-        if (length > 0) fs.readSync(fd, buf, 0, length, 0);
+        if (length > 0) await handle.read(buf, 0, length, 0);
         content = buf.toString("utf8");
         truncated = stat.size > MAX_FILE_PREVIEW_BYTES;
       } finally {
-        fs.closeSync(fd);
+        await handle.close();
       }
     } catch (err) {
       return { status: 500, body: { error: `read failed: ${errorMessage(err)}` } };
@@ -1694,6 +1746,58 @@ async function createHarnessSession(app, body = {}) {
     }
   }
   return { status: 201, body: session.snapshot() };
+}
+
+/**
+ * GET /api/sessions/:id/messages — backwards history pages (`?before=<seq>&limit=<n>`)
+ * for the frontend to page through very long transcripts without loading them
+ * whole. Pages return oldest-first (same order as every other message surface)
+ * plus `has_more` / `next_before` for the next-older fetch. Additive endpoint:
+ * nothing existing consumes it yet and no existing endpoint changed.
+ */
+function sessionMessagePage(app, session, url) {
+  const sessionId = session.session_id;
+  const rawBefore = url.searchParams.get("before");
+  let before = null;
+  if (rawBefore !== null && rawBefore !== "") {
+    if (!/^\d+$/.test(rawBefore) || !Number.isSafeInteger(Number(rawBefore))) {
+      return { status: 400, body: { error: "before 必须是消息序号（正整数）" } };
+    }
+    before = Number(rawBefore);
+  }
+  const rawLimit = url.searchParams.get("limit");
+  if (rawLimit !== null && rawLimit !== "" && !/^\d+$/.test(rawLimit)) {
+    return { status: 400, body: { error: "limit 必须是正整数" } };
+  }
+  const limit = clamp(qInt(url, "limit", 200), 1, 500);
+  const store = app.store;
+  let messages;
+  let hasMore;
+  if (store && typeof store.listHarnessMessagesBefore === "function") {
+    messages = store.listHarnessMessagesBefore(sessionId, { before, limit });
+    const oldest = messages.length ? messages[0].seq : null;
+    hasMore = oldest !== null && store.hasHarnessMessagesBefore
+      ? Boolean(store.hasHarnessMessagesBefore(sessionId, oldest))
+      : false;
+  } else {
+    // Defensive fallback for injected stores without the page method.
+    const all = [...session.messages].sort((a, b) => a.seq - b.seq);
+    const filtered = before === null ? all : all.filter((m) => Number(m.seq) < before);
+    messages = filtered.slice(-limit);
+    hasMore = filtered.length > messages.length;
+  }
+  const oldest = messages.length ? messages[0].seq : null;
+  return {
+    status: 200,
+    body: {
+      session_id: sessionId,
+      before,
+      limit,
+      messages,
+      has_more: Boolean(hasMore),
+      next_before: hasMore && oldest !== null ? oldest : null,
+    },
+  };
 }
 
 /* --------------------------------------------------------------- dispatcher */
@@ -1806,10 +1910,16 @@ async function handleApi(app, req, res, url) {
   }
 
   const sessionMessagesMatch = pathname.match(ROUTES.sessionMessages);
-  if (sessionMessagesMatch && method === "POST") {
+  if (sessionMessagesMatch && (method === "POST" || method === "GET")) {
     const sessionId = safeDecode(sessionMessagesMatch[1]);
     const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
     if (!session) return notFound(res, "session not found");
+    if (method === "GET") {
+      // Backwards (`before`) history pages for the UI — pure addition, the
+      // existing POST behaviour on this path is untouched.
+      const result = sessionMessagePage(app, session, url);
+      return sendJson(res, result.status, result.body);
+    }
     const body = await readJson(req);
     let thinkingLevel;
     try { thinkingLevel = readChatEffort(body); }
@@ -1867,7 +1977,7 @@ async function handleApi(app, req, res, url) {
     const session = badPathId(sessionId) || badPathId(fileId) ? null : getSessionObject(app, sessionId);
     if (!session) return notFound(res, "session or file not found");
     if (method === "GET") {
-      const result = sessionFilePreview(app, sessionId, fileId);
+      const result = await sessionFilePreview(app, sessionId, fileId);
       return sendJson(res, result.status, result.body);
     }
     if (method === "DELETE") {
@@ -1885,7 +1995,7 @@ async function handleApi(app, req, res, url) {
   if (sessionArtifactMatch && method === "GET") {
     const sessionId = safeDecode(sessionArtifactMatch[1]);
     const fileId = safeDecode(sessionArtifactMatch[2]);
-    const artifact = resolveArtifactRequest(app, sessionId, fileId);
+    const artifact = await resolveArtifactRequest(app, sessionId, fileId);
     if (!artifact) return notFound(res, "交付物不存在");
     return sendFile(res, artifact.file, artifact.stat, path.basename(artifact.file));
   }
@@ -1897,7 +2007,7 @@ async function handleApi(app, req, res, url) {
   if (sessionArtifactRawMatch && method === "GET") {
     const sessionId = safeDecode(sessionArtifactRawMatch[1]);
     const fileId = safeDecode(sessionArtifactRawMatch[2]);
-    const artifact = resolveArtifactRequest(app, sessionId, fileId);
+    const artifact = await resolveArtifactRequest(app, sessionId, fileId);
     if (!artifact) return notFound(res, "交付物不存在");
     return sendFile(res, artifact.file, artifact.stat, null, { inline: true });
   }
@@ -1952,6 +2062,8 @@ async function handleApi(app, req, res, url) {
       manager: app.mcp,
       projectDir: activeProjectDir(app),
     });
+    // MCP 变更（重连/启停）会改变工具表面：失效各会话的 registry 缓存，下条 prompt 重建。
+    if (handled && method !== "GET") invalidateHarnessRegistries(app);
     if (handled) return;
   }
   if (pathname === "/api/plugins" || pathname.startsWith("/api/plugins/")) {
@@ -1959,6 +2071,8 @@ async function handleApi(app, req, res, url) {
       manager: app.plugins,
       projectDir: activeProjectDir(app),
     });
+    // 插件 reload 同理：失效 registry 缓存，保证工具表面即时生效。
+    if (handled && method !== "GET") invalidateHarnessRegistries(app);
     if (handled) return;
   }
 
@@ -2650,8 +2764,14 @@ function createHandler(app) {
         finish(null);
         return;
       }
-      serveStatic(req, res, url.pathname);
-      finish(null);
+      // serveStatic is async (fs/promises): its rejections are handled here so
+      // the sync catch below keeps covering only synchronous setup code.
+      Promise.resolve(serveStatic(req, res, url.pathname))
+        .then(() => finish(null))
+        .catch((err) => {
+          finish(err);
+          if (!res.headersSent) sendJson(res, 500, { error: errorMessage(err) });
+        });
     } catch (err) {
       finish(err);
       if (!res.headersSent) sendJson(res, 500, { error: errorMessage(err) });

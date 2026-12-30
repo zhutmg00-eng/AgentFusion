@@ -22,6 +22,17 @@ const IS_WINDOWS = process.platform === "win32";
 /* --------------------------------------------------------- exe resolution */
 
 /**
+ * Per-process resolution memo. `resolveBashShell` / `resolvePowerShell` are on
+ * the hot path of every `bash` / `powershell` execute, and a single resolution
+ * costs ~300 synchronous `statSync` calls on Windows (PATH dirs × PATHEXT
+ * variants). `null` / `undefined` are meaningful cache states ("not resolved
+ * yet"), so bash uses `null` and powershell uses `undefined` as its sentinel —
+ * powershell's cached value may itself be `null` (non-Windows / not installed).
+ */
+let bashShellCache = null;
+let powerShellCache;
+
+/**
  * Look an executable up on PATH (tries the name as given plus PATHEXT on
  * Windows). Returns the absolute path or `null`.
  *
@@ -77,9 +88,29 @@ function findFirstExecutable(candidates, pathName, env = process.env) {
  * default install locations), otherwise `cmd.exe /d /s /c`.
  * POSIX: `$SHELL -c`, falling back to `/bin/sh -c`.
  *
+ * Memoized per process: the resolution probes every PATH directory × every
+ * name variant (~300 `statSync` calls on Windows), and the install layout does
+ * not change while the process runs. Tests that mutate `PATH` between calls
+ * must call {@link resetResolvedShells} first.
+ *
  * @returns {{ file: string, args: string[], kind: "bash"|"cmd"|"sh" }}
  */
 export function resolveBashShell() {
+  if (bashShellCache) return bashShellCache;
+  const resolved = computeBashShell();
+  // Frozen because the object is shared by every subsequent caller.
+  bashShellCache = Object.freeze({ ...resolved, args: Object.freeze([...resolved.args]) });
+  return bashShellCache;
+}
+
+/** Drop the memoized shell resolutions so the next call re-probes (test hook). */
+export function resetResolvedShells() {
+  bashShellCache = null;
+  powerShellCache = undefined;
+}
+
+/** @returns {{ file: string, args: string[], kind: "bash"|"cmd"|"sh" }} */
+function computeBashShell() {
   if (IS_WINDOWS) {
     // P6: no hardcoded C: fallbacks (cdrive audit) — the standard install
     // locations are only probed when Windows actually reports them.
@@ -112,9 +143,17 @@ export function resolveBashShell() {
 
 /**
  * Resolve the `powershell.exe` used by the `powershell` tool.
+ * Memoized per process — see {@link resolveBashShell}.
  * @returns {string|null}
  */
 export function resolvePowerShell() {
+  if (powerShellCache !== undefined) return powerShellCache;
+  powerShellCache = computePowerShell();
+  return powerShellCache;
+}
+
+/** @returns {string|null} */
+function computePowerShell() {
   if (!IS_WINDOWS) return null;
   const systemRoot = process.env.SystemRoot || process.env.SYSTEMROOT || "";
   return findFirstExecutable(
@@ -305,15 +344,13 @@ export function createBashTool(cwd, options = {}) {
   return {
     name: "bash",
     label: "bash",
-    description:
-      "Execute a shell command in the working directory and return its combined stdout + stderr " +
-      `(truncated to ${Math.round(maxOutputChars / 1000)}KB). A non-zero exit code is reported as an error but the ` +
-      "output is kept. On Windows `bash.exe` (Git Bash) is used when available, otherwise `cmd.exe`.",
+    description: `Run in the working directory (Windows uses Git Bash or cmd.exe). Returns combined output up to ${maxOutputChars} chars. Nonzero exit is an error.`,
     parameters: {
       type: "object",
+      additionalProperties: false,
       properties: {
-        command: { type: "string", description: "Shell command to execute" },
-        timeout: { type: "number", description: "Timeout in seconds; the process tree is killed when it expires" },
+        command: { type: "string", pattern: "\\S", description: "Shell command to execute" },
+        timeout: { type: "number", exclusiveMinimum: 0, description: "Seconds until process tree termination" },
       },
       required: ["command"],
     },
@@ -373,15 +410,13 @@ export function createPowerShellTool(cwd, options = {}) {
   return {
     name: "powershell",
     label: "powershell",
-    description:
-      "Execute a PowerShell command in the working directory and return its combined stdout + stderr " +
-      `(truncated to ${Math.round(maxOutputChars / 1000)}KB). Windows only; on other platforms the call fails ` +
-      "with a clear message. A non-zero exit code is reported as an error but the output is kept.",
+    description: `Run Windows PowerShell in the working directory. Returns combined output up to ${maxOutputChars} chars. Nonzero exit is an error.`,
     parameters: {
       type: "object",
+      additionalProperties: false,
       properties: {
-        command: { type: "string", description: "PowerShell command to execute" },
-        timeout: { type: "number", description: "Timeout in seconds; the process tree is killed when it expires" },
+        command: { type: "string", pattern: "\\S", description: "PowerShell command to execute" },
+        timeout: { type: "number", exclusiveMinimum: 0, description: "Seconds until process tree termination" },
       },
       required: ["command"],
     },

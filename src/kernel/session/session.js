@@ -103,6 +103,28 @@ export class KernelSession {
   }
 
   /**
+   * Append several message entries in one store transaction (one leaf write
+   * instead of one per message — the tool-result batch hot path). Behaves
+   * exactly like sequential `appendMessage` calls: entries chain in order,
+   * subscribers get one `entry_appended` per message in append order, and an
+   * invalid message throws before anything is written.
+   * @param {Array<import("../contracts.js").KernelMessage>} messages
+   * @returns {Array<import("../contracts.js").SessionEntry>}
+   */
+  appendMessages(messages) {
+    if (!Array.isArray(messages)) throw new Error("appendMessages 需要消息数组");
+    for (const message of messages) {
+      if (!isMessage(message)) throw new Error("appendMessages 需要消息对象");
+    }
+    const entries = this.store.appendEntries(
+      this.id,
+      messages.map((message) => ({ kind: ENTRY_KINDS.MESSAGE, payload: { message } })),
+    );
+    for (const entry of entries) this._emit({ type: "entry_appended", entry });
+    return entries;
+  }
+
+  /**
    * Move the session leaf and notify subscribers.
    * @param {string} entryId
    */
@@ -149,13 +171,18 @@ export class KernelSession {
   modelSnapshot() {
     const branch = this.store.getBranch(this.id, undefined, { contextOnly: true });
     const leafEntryId = branch.at(-1)?.entryId ?? null;
-    const snapshot = (messages) => ({ branch, leafEntryId, messages });
-    const messageOf = (entry) => (entry.kind === ENTRY_KINDS.MESSAGE ? entry.payload?.message : null);
-    /** @param {Array} entries */
-    const messagesIn = (entries) => entries.map(messageOf).filter(isMessage);
+    // Keep the entry IDs aligned with the replayed suffix. A synthetic summary
+    // has no message entry, and must never become the next keepFromEntryId.
+    const snapshot = (entries, summary) => {
+      const messageEntries = entries.filter((entry) =>
+        entry.kind === ENTRY_KINDS.MESSAGE && isMessage(entry.payload?.message));
+      const messages = messageEntries.map((entry) => entry.payload.message);
+      if (summary) messages.unshift(summary);
+      return { branch, leafEntryId, messages, messageEntries };
+    };
 
     const compactionIdx = lastCompactionIndex(branch);
-    if (compactionIdx < 0) return snapshot(messagesIn(branch));
+    if (compactionIdx < 0) return snapshot(branch);
 
     const compaction = branch[compactionIdx];
     const payload = compaction.payload && typeof compaction.payload === "object" ? compaction.payload : {};
@@ -184,7 +211,7 @@ export class KernelSession {
       synthetic: true,
       timestamp: timestampOf(compaction.createdAt),
     };
-    return snapshot([summaryMessage, ...messagesIn(keptEntries)]);
+    return snapshot(keptEntries, summaryMessage);
   }
 
   /* ------------------------------------------------------------ observers */

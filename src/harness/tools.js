@@ -40,6 +40,7 @@ export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = tru
   const tools = [
     {
       name: "task_file_list",
+      readOnly: true,
       label: "列出任务文件",
       description: "列出本任务文件空间里的文件（附件与交付物）：file_id、文件名、描述。不确定某个文件叫什么时先调用它。",
       parameters: obj({}),
@@ -53,6 +54,7 @@ export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = tru
     },
     {
       name: "task_file_read",
+      readOnly: true,
       label: "按 file_id 读任务文件",
       description: "按 file_id 分段读任务文件，不丢掉文件中间。已知行号可用 start_line；查关键词用 contains 原样匹配（区分大小写）。若结果有 next，按给定参数继续。不要使用文件路径。",
       parameters: obj({
@@ -183,6 +185,7 @@ export function skillTools({ skills, telemetry, sessionId = null, runnerKey = "m
   return [
     {
       name: "skill_list",
+      readOnly: true,
       label: "列出技能",
       description: "列出当前可用的技能（skill）及其用途说明。",
       parameters: obj({}),
@@ -197,6 +200,7 @@ export function skillTools({ skills, telemetry, sessionId = null, runnerKey = "m
     },
     {
       name: "skill_invoke",
+      readOnly: true, // Loads instructions only. Subsequent tool calls are gated separately.
       label: "加载技能指令",
       description: "按名字加载一个技能的完整指令，然后按它的步骤工作。",
       parameters: obj({ name: str("技能名") }, ["name"]),

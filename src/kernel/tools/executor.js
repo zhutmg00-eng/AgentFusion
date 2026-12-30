@@ -23,6 +23,8 @@
  * @typedef {import("../contracts.js").KernelToolReturn} KernelToolReturn
  */
 import { TOOL_CONCURRENCY } from "../contracts.js";
+import { checkArguments } from "./arguments.js";
+import { executionRecovery, recovery } from "./recovery.js";
 
 /** True for `{}`-like objects (arrays, null and class instances are rejected). */
 function isPlainObject(value) {
@@ -85,6 +87,10 @@ function normalizeReturn(value) {
   if (value === undefined || value === null) return { content: [], isError: false };
   if (Array.isArray(value)) return { content: normalizeContent(value), isError: false };
   if (typeof value === "object") {
+    // A bare image block must never be JSON-stringified into the transcript.
+    if (value.type === "image" && value.content === undefined) {
+      return { content: [value], isError: value.isError === true };
+    }
     const hasContent = value.content !== undefined && value.content !== null;
     const looksStructured = hasContent || "isError" in value || "details" in value;
     const out = {
@@ -168,6 +174,7 @@ export class ToolExecutor {
         toolCallId,
         toolName,
         content: [textBlock(`未知工具：${toolName}`)],
+        recovery: recovery("unavailable"),
         isError: true,
         durationMs: 0,
       };
@@ -181,6 +188,7 @@ export class ToolExecutor {
         toolCallId,
         toolName,
         content: [textBlock("参数必须是对象")],
+        recovery: recovery("arguments"),
         isError: true,
         durationMs: this.#duration(started),
       };
@@ -206,14 +214,21 @@ export class ToolExecutor {
         toolCallId,
         toolName,
         content: [textBlock(`当前会话为只读约束，禁止执行变更类工具 ${toolName}。`)],
+        recovery: recovery("permission"),
         isError: true,
         blocked: true,
         durationMs: this.#duration(started),
       };
     }
 
-    /* 5. guard ------------------------------------------------------- */
-    let effectiveArgs = args;
+    /* 5. Validate before asking for approval. Never repair after it. */
+    const invalid = ({ error, kind }) => ({
+      toolCallId, toolName, content: [textBlock(error)], isError: true,
+      recovery: recovery(kind), durationMs: this.#duration(started),
+    });
+    const checked = checkArguments(tool, args);
+    if (checked.error) return invalid(checked);
+    let effectiveArgs = checked.args;
     if (this.guard) {
       let decision;
       try {
@@ -224,9 +239,13 @@ export class ToolExecutor {
       }
       if (!decision || decision.allow !== true) {
         const reason = decision && typeof decision.reason === "string" && decision.reason ? decision.reason : "未获授权";
-        return this.#blocked(started, toolCallId, toolName, `工具调用被拒绝：${reason}`);
+        return this.#blocked(started, toolCallId, toolName, `工具调用被拒绝：${reason}`,
+          reason.includes("<tool_recovery_hint>") ? "loop" : "permission");
       }
-      if (isPlainObject(decision.args)) effectiveArgs = decision.args;
+      if (decision.args !== undefined) effectiveArgs = decision.args;
+      if (!isPlainObject(effectiveArgs)) return invalid({ error: "参数必须是对象", kind: "arguments" });
+      const approved = checkArguments(tool, effectiveArgs, false);
+      if (approved.error) return invalid(approved);
     }
 
     // An approval may arrive after cancellation. Never start a late write.
@@ -234,9 +253,11 @@ export class ToolExecutor {
 
     /* 6. execute + normalize ----------------------------------------- */
     let normalized;
+    let cause;
     try {
       normalized = normalizeReturn(await tool.execute(effectiveArgs, ctx));
     } catch (err) {
+      cause = err;
       const message = err && err.message !== undefined ? err.message : String(err);
       normalized = { content: [textBlock(`工具执行失败：${message}`)], isError: true };
     }
@@ -249,6 +270,7 @@ export class ToolExecutor {
       isError: normalized.isError === true,
     };
     if (normalized.details !== undefined) result.details = normalized.details;
+    if (result.isError) result.recovery = executionRecovery(tool, result, cause);
 
     /* 7. clamp ------------------------------------------------------- */
     if (this.clamp) {
@@ -318,6 +340,7 @@ export class ToolExecutor {
           toolCallId: idOf(item.call?.id),
           toolName: item.name,
           content: [textBlock(`工具不可用：${item.name}`)],
+          recovery: recovery("unavailable"),
           isError: true,
           blocked: true,
           durationMs: 0,
@@ -358,6 +381,7 @@ export class ToolExecutor {
         toolCallId,
         toolName: name,
         content: [textBlock("已中止")],
+        recovery: recovery("aborted"),
         isError: true,
         durationMs: 0,
       };
@@ -377,11 +401,12 @@ export class ToolExecutor {
   }
 
   /** @private */
-  #blocked(started, toolCallId, toolName, text) {
+  #blocked(started, toolCallId, toolName, text, kind = text === "已中止" ? "aborted" : "permission") {
     return {
       toolCallId,
       toolName,
       content: [textBlock(text)],
+      recovery: recovery(kind),
       isError: true,
       blocked: true,
       durationMs: this.#duration(started),

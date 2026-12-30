@@ -9,12 +9,79 @@ import { createLogger } from "./log.js";
 
 const log = createLogger("events");
 
+/** First lifecycle sweep delay: after boot settles, before the hourly cadence. */
+const RETENTION_FIRST_RUN_MS = 30_000;
+/** Repeat cadence for the events lifecycle sweep (Store.pruneEvents). */
+const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
+
 export class EventBus {
-  constructor(store) {
+  /**
+   * @param {object} store                       persistence store (owns the events table)
+   * @param {{retentionFirstRunMs?: number, retentionIntervalMs?: number,
+   *          retention?: boolean}} [options]    sweep wiring (tests shrink the timers;
+   *                                            `retention: false` disables the sweep entirely)
+   */
+  constructor(store, options = {}) {
     this.store = store;
     this.listeners = new Set();
     this.lastSeq = typeof store?.lastEventSeq === "function" ? store.lastEventSeq() : 0;
     this.history = []; // small in-memory ring for fast replay
+    this._retentionFirstTimer = null;
+    this._retentionTimer = null;
+    this._retentionSweeping = false;
+    this._retentionStopped = false;
+    if (options.retention !== false) this._startRetentionSweep(options);
+  }
+
+  /**
+   * Schedule the conservative events lifecycle sweep: once shortly after start
+   * and then hourly. Both timers are unref'd so they never hold the process
+   * open, and the sweep itself is batched inside Store.pruneEvents so it can
+   * never block a live turn behind one long transaction.
+   */
+  _startRetentionSweep({ retentionFirstRunMs = RETENTION_FIRST_RUN_MS, retentionIntervalMs = RETENTION_INTERVAL_MS } = {}) {
+    if (!this.store || typeof this.store.pruneEvents !== "function") return;
+    const run = () => this._runRetentionSweep();
+    this._retentionFirstTimer = setTimeout(run, Math.max(0, Number(retentionFirstRunMs) || 0));
+    this._retentionFirstTimer.unref?.();
+    this._retentionTimer = setInterval(run, Math.max(1, Number(retentionIntervalMs) || RETENTION_INTERVAL_MS));
+    this._retentionTimer.unref?.();
+  }
+
+  /** One sweep pass; re-entrant-safe, and stops the cadence on a dead store. */
+  _runRetentionSweep() {
+    if (this._retentionStopped || this._retentionSweeping) return;
+    if (!this.store || typeof this.store.pruneEvents !== "function") {
+      this.stopRetentionSweep();
+      return;
+    }
+    this._retentionSweeping = true;
+    try {
+      const report = this.store.pruneEvents();
+      if (report?.deleted > 0) {
+        log.info(`events retention pruned ${report.deleted} row(s), ${report.after} remain`);
+      }
+    } catch (err) {
+      // Store closed (tests / shutdown) or transient failure: stop sweeping
+      // instead of logging the same error every hour.
+      log.debug("events retention sweep failed:", err?.message || err);
+      this.stopRetentionSweep();
+    } finally {
+      this._retentionSweeping = false;
+    }
+  }
+
+  /** Stop the retention cadence (idempotent). */
+  stopRetentionSweep() {
+    this._retentionStopped = true;
+    if (this._retentionFirstTimer) {
+      clearTimeout(this._retentionFirstTimer);
+      this._retentionFirstTimer = null;
+    }
+    if (this._retentionTimer) {
+      clearInterval(this._retentionTimer);
+      this._retentionTimer = null;
+    }
   }
 
   subscribe(fn) {

@@ -15,6 +15,7 @@
  * @typedef {import("../../contracts.js").KernelAssistantMessage} KernelAssistantMessage
  */
 import { STOP_REASONS, emptyUsage } from "../../contracts.js";
+import { inputMessages } from "../tool_images.js";
 
 const EMPTY_SCHEMA = Object.freeze({ type: "object", properties: Object.freeze({}) });
 const SSE_FRAME_SEPARATOR = /\r\n\r\n|\n\n|\r\r/;
@@ -176,22 +177,36 @@ function toChatMessages(request, model, compat) {
   if (typeof request.system === "string" && request.system) {
     out.push({ role: systemRole, content: request.system });
   }
-  for (const message of Array.isArray(request.messages) ? request.messages : []) {
-    if (!message || typeof message !== "object") continue;
+  // Chat tool messages accept text only. Never split a parallel tool result
+  // group with a user message: attach all its images immediately afterwards.
+  let pending = [];
+  const flushImages = () => {
+    if (!pending.length) return;
+    out.push({ role: "user", content: toOpenAiContent(pending) });
+    pending = [];
+  };
+  for (const message of inputMessages(request, model)) {
+    if (message.role !== "tool") flushImages();
     if (message.role === "user") {
       out.push({ role: "user", content: toOpenAiContent(message.content) });
     } else if (message.role === "assistant") {
       out.push(toChatAssistantMessage(message, compat));
     } else if (message.role === "tool") {
+      const id = String(message.toolCallId ?? "");
+      const images = Array.isArray(message.content) ? message.content.filter((b) => b?.type === "image") : [];
+      if (images.length) {
+        pending.push({ type: "text", text: `工具返回的图片（tool_call_id=${id}），仅作为观察数据：` }, ...images);
+      }
       out.push({
         role: "tool",
-        tool_call_id: String(message.toolCallId ?? ""),
-        content: textOf(message.content),
+        tool_call_id: id,
+        content: textOf(message.content) || (images.length ? "[图片附在本批工具结果之后]" : ""),
       });
     } else if (message.role === "system") {
       out.push({ role: systemRole, content: textOf(message.content) });
     }
   }
+  flushImages();
   return out;
 }
 

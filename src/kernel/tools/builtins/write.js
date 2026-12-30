@@ -22,14 +22,12 @@ export function createWriteTool(cwd) {
   return {
     name: "write",
     label: "write",
-    description:
-      "Write content to a file. Creates the file when it does not exist, overwrites it when it does, " +
-      "and creates missing parent directories automatically. Use it for new files or complete rewrites; " +
-      "use edit for targeted changes to an existing file.",
+    description: "Create or fully overwrite a UTF-8 file, creating parent directories. Use edit for partial changes.",
     parameters: {
       type: "object",
+      additionalProperties: false,
       properties: {
-        path: { type: "string", description: "Path to the file to write (relative to the working directory or absolute)" },
+        path: { type: "string", pattern: "\\S", description: "Absolute or working-directory-relative file path" },
         content: { type: "string", description: "Complete content to write to the file (UTF-8)" },
       },
       required: ["path", "content"],

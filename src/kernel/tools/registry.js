@@ -139,7 +139,7 @@ export class ToolRegistry {
 
   /**
    * Model-facing specs: only `name / description / parameters` (no `execute`,
-   * no `source`). `parameters` is shallow-copied so consumers cannot mutate
+   * no `source`). `parameters` is deep-copied so consumers cannot mutate
    * the registered schema.
    *
    * @param {{ allow?: Iterable<string>|string, deny?: Iterable<string>|string }} [filter]
@@ -149,7 +149,7 @@ export class ToolRegistry {
     return this.list({ allow, deny }).map((def) => ({
       name: def.name,
       description: def.description,
-      parameters: { ...def.parameters },
+      parameters: structuredClone(def.parameters),
     }));
   }
 }

@@ -21,6 +21,7 @@ import {
   PromptBuilder,
   COMPACTION_SYSTEM_PROMPT,
   createGatewaySummarizer,
+  createTurnCompactor,
   Compactor,
 } from "../src/kernel/context/index.js";
 
@@ -461,8 +462,8 @@ test("createGatewaySummarizer：摘要按 maxSummaryChars 截断并加 …", asy
 
   const result = await summarize({ messages: [userMessage("hi")] });
   assert.ok(result.summary.endsWith("…"), "被截断的摘要带省略号");
-  assert.equal(result.summary, `${long.slice(0, 12)}…`);
-  assert.ok(result.summary.length <= 13);
+  assert.equal(result.summary, `${long.slice(0, 11)}…`);
+  assert.ok(result.summary.length <= 12);
 });
 
 test("createGatewaySummarizer：transcript 渲染（thinking 丢弃 / tool_call / tool / 图片）", async () => {
@@ -471,7 +472,7 @@ test("createGatewaySummarizer：transcript 渲染（thinking 丢弃 / tool_call 
   ]);
   const summarize = createGatewaySummarizer({ gateway, modelId: "m" });
   const longArgs = { command: "x".repeat(400) };
-  const longResult = "y".repeat(900);
+  const longResult = "y".repeat(900) + "\nexit code 27";
 
   await summarize({
     messages: [
@@ -498,30 +499,29 @@ test("createGatewaySummarizer：transcript 渲染（thinking 丢弃 / tool_call 
   assert.ok(prompt.includes("…"), "tool_call 参数被截断");
   assert.ok(!prompt.includes(`"command":"${"x".repeat(201)}`), "参数截断到 200 字");
   assert.ok(prompt.includes("[tool:bash] "));
-  assert.ok(prompt.includes(`${"y".repeat(399)}…`), "工具结果截断到 400 字");
+  assert.match(prompt, /y+\n…\[已省略部分输出\]…\n[\s\S]*exit code 27/);
   assert.ok(!prompt.includes("y".repeat(500)), "超长工具结果不进 transcript");
   assert.ok(prompt.includes("压缩原因：manual"));
 });
 
-test("createGatewaySummarizer：超长 transcript 被截断并写明截断提示", async () => {
-  const gateway = createGateway([
-    [{ type: "text_delta", delta: "摘要" }, finishEvent({ role: "assistant", content: [], stopReason: "stop" })],
-  ]);
-  const summarize = createGatewaySummarizer({ gateway, modelId: "m", maxTranscriptChars: 240 });
-  const messages = [];
-  for (let i = 0; i < 40; i += 1) messages.push(userMessage(`第 ${i} 条：${"内容".repeat(20)}`));
-
-  await summarize({ messages });
-
-  const prompt = gateway.calls[0].messages[0].content;
-  assert.ok(prompt.includes("记录已截断"), "必须有截断提示");
-  assert.ok(prompt.includes("超过上限 240 字"));
-  // 开头与结尾都保留，中间被丢掉
-  assert.ok(prompt.includes("第 0 条："));
-  assert.ok(prompt.includes("第 39 条："));
-  assert.ok(!prompt.includes("第 20 条："), "中间的消息被截掉");
-  const transcript = prompt.slice(prompt.indexOf("<<<对话记录开始>>>"), prompt.indexOf("<<<对话记录结束>>>"));
-  assert.ok(transcript.length <= 240 + 64, `transcript 应受 maxTranscriptChars 约束，实际 ${transcript.length}`);
+test("createGatewaySummarizer：分段覆盖中段用户要求，前一段摘要传给下一段并累计费用", async () => {
+  const gateway = createGateway(Array.from({ length: 8 }, (_, i) => [
+    finishEvent({ ...assistantTextMessage("工作摘要" + i), usage: usage({ input: 50, output: 10 }) }),
+  ]));
+  const summarize = createGatewaySummarizer({ gateway, maxTranscriptChars: 500 });
+  const messages = Array.from({ length: 40 }, (_, i) =>
+    userMessage(`第 ${i} 条：${i === 20 ? "必须保留 config.yml" : "内容".repeat(20)}`));
+  const result = await summarize({ messages });
+  const prompts = gateway.calls.map((q) => q.messages[0].content);
+  assert.ok(prompts.length > 1 && prompts.length <= 8);
+  for (let i = 0; i < 40; i++) assert.ok(prompts.join("").includes(`第 ${i} 条：`));
+  assert.match(prompts.join(""), /必须保留 config.yml/);
+  prompts.forEach((prompt, i) => {
+    if (i) assert.ok(prompt.includes("工作摘要" + (i - 1)));
+    assert.ok(prompt.split("<<<对话记录开始>>>")[1].split("<<<对话记录结束>>>")[0].length <= 530);
+  });
+  assert.equal(result.usage.input, 50 * prompts.length);
+  assert.equal(result.summary, "工作摘要" + (prompts.length - 1));
 });
 
 /* ------------------------------------------------- §P2-A.3 compaction */
@@ -589,7 +589,7 @@ test("Compactor：正常自动压缩 —— entry / reason / keepFromEntryId / u
   const { session } = openSession();
   const reported = usage({ input: 120, output: 30, totalPromptTokens: 120 });
   const summarize = createSummarizer({ summary: "压缩后的工作摘要", usage: reported });
-  const compactor = new Compactor({ session, summarize, contextWindow: 100, keepRecentMessages: 3, threshold: 0.5 });
+  const compactor = new Compactor({ session, summarize, contextWindow: 150, keepRecentMessages: 3, threshold: 0.5 });
   const ids = seedMessages(session, 5); // user0 assistant1 user2 assistant3 user4
 
   const outcome = await compactor.maybeCompact({ system: "sys", step: 3 });
@@ -608,7 +608,7 @@ test("Compactor：正常自动压缩 —— entry / reason / keepFromEntryId / u
 
   assert.equal(summarize.calls.length, 1);
   assert.equal(summarize.calls[0].reason, "auto");
-  assert.equal(summarize.calls[0].messages.length, 5, "摘要拿到压缩前的完整消息");
+  assert.equal(summarize.calls[0].messages.length, 2, "只摘要被替换的历史，避免重复计费");
 
   // messagesForModel 联动：摘要（synthetic user） + 尾部保留的 3 条
   const forModel = session.messagesForModel();
@@ -859,7 +859,7 @@ test("Compactor：并发调用时后到者被节流（不做重复摘要）", as
 test("Compactor：纯内存 fake session 上的 keepFromEntryId 与节流", async () => {
   const session = fakeSession();
   const summarize = createSummarizer({ summary: "fake 摘要" });
-  const compactor = new Compactor({ session, summarize, contextWindow: 50, keepRecentMessages: 2, threshold: 0.5 });
+  const compactor = new Compactor({ session, summarize, contextWindow: 150, keepRecentMessages: 2, threshold: 0.5 });
   const ids = seedMessages(session, 5);
 
   const outcome = await compactor.maybeCompact();
@@ -923,7 +923,7 @@ test("集成：TurnRunner 的 onBeforeModel 触发压缩，第二步请求变成
     TEXT_STEP("读完了。"),
   ];
   const calls = [];
-  const summaryText = "摘要：用户要读 a.txt，已调用 read_file 读取。";
+  const summaryText = "摘要：用户要读 a.txt。";
   const gateway = {
     calls,
     stream(request) {
@@ -953,8 +953,8 @@ test("集成：TurnRunner 的 onBeforeModel 触发压缩，第二步请求变成
     session,
     summarize: createGatewaySummarizer({ gateway, modelId: "test-model" }),
     keepRecentMessages: 2,
-    threshold: 0.5,
-    contextWindow: 80,
+    threshold: 0.1,
+    contextWindow: 1100,
     minStepsBetweenCompactions: 1,
   });
 
@@ -980,7 +980,8 @@ test("集成：TurnRunner 的 onBeforeModel 触发压缩，第二步请求变成
     },
   });
 
-  const result = await runner.run({ input: "读一下 a.txt", onEvent: (event) => runEvents.push(event) });
+  const input = "读一下 a.txt" + "背景".repeat(55);
+  const result = await runner.run({ input, onEvent: (event) => runEvents.push(event) });
 
   assert.equal(result.error, null);
   assert.equal(result.aborted, false);
@@ -996,7 +997,7 @@ test("集成：TurnRunner 的 onBeforeModel 触发压缩，第二步请求变成
   // 第一步：只有刚追加的 user 消息（1 条 message 条目 ≤ keepRecentMessages → too_short）
   assert.equal(modelCalls[0].messages.length, 1);
   assert.equal(modelCalls[0].messages[0].role, "user");
-  assert.equal(modelCalls[0].messages[0].content, "读一下 a.txt");
+  assert.equal(modelCalls[0].messages[0].content, input);
 
   // 第二步：摘要（synthetic user）+ 尾部保留的 assistant(tool_call) 与 tool 结果
   const second = modelCalls[1].messages;
@@ -1011,9 +1012,9 @@ test("集成：TurnRunner 的 onBeforeModel 触发压缩，第二步请求变成
   assert.equal(second[2].toolName, "read_file");
   assert.equal(second[2].content[0].text, "文件内容");
 
-  // 摘要请求收到的是压缩前的历史
+  // 摘要只覆盖被替换的前缀
   assert.ok(summaryCalls[0].messages[0].content.includes("[user] 读一下 a.txt"));
-  assert.ok(summaryCalls[0].messages[0].content.includes("[tool:read_file] 文件内容"));
+  assert.ok(!summaryCalls[0].messages[0].content.includes("[tool:read_file]"));
 
   // 分支上留下一条 compaction 条目，原始消息仍在（可回溯）
   const branch = session.getBranch();
@@ -1156,7 +1157,7 @@ test("集成：摘要失败不影响回合继续", async () => {
     },
     keepRecentMessages: 2,
     threshold: 0.5,
-    contextWindow: 80,
+    contextWindow: 200,
   });
   const outcomes = [];
   const runner = new TurnRunner({
@@ -1179,7 +1180,7 @@ test("集成：摘要失败不影响回合继续", async () => {
     },
   });
 
-  const result = await runner.run({ input: "读一下 a.txt" });
+  const result = await runner.run({ input: "读一下 a.txt" + "背景".repeat(40) });
   assert.equal(result.error, null);
   assert.equal(result.text, "先读文件。\n\n读完了。");
   assert.equal(calls.length, 2, "摘要失败不产生额外模型调用");
@@ -1198,14 +1199,16 @@ test("压缩边界不拆开多工具调用，下一步只读取保留后缀", as
   for (const id of ["a", "b"]) {
     session.appendMessage({ role: "tool", toolCallId: id, toolName: "read", content: [textBlock("ok")] });
   }
-  const compactor = new Compactor({ session, summarize: createSummarizer(), contextWindow: 10, keepRecentMessages: 1 });
+  const compactor = new Compactor({ session, summarize: createSummarizer(), contextWindow: 120, keepRecentMessages: 1 });
   const result = await compactor.maybeCompact();
   assert.equal(result.keepFromEntryId, batch.entryId);
   const getEntry = store.getEntry.bind(store);
   let reads = 0;
   store.getEntry = (...args) => { reads++; return getEntry(...args); };
   assert.deepEqual(session.messagesForModel().map((message) => message.role), ["user", "assistant", "tool", "tool"]);
-  assert.equal(reads, 4);
+  // 批量化 getBranch 后不再逐跳 getEntry（旧实现沿保留后缀走查 4 次）；
+  // 有界 contextOnly 路径下压缩锚点 payload 由锚点查询直接读取，getEntry 为 0 次。
+  assert.equal(reads, 0);
   assert.equal(session.getBranch().length, 64);
 });
 
@@ -1215,7 +1218,7 @@ test("摘要生成期间被取消或分支改变，拒绝写入过期摘要", as
     seedMessages(session, 8);
     const controller = new AbortController();
     const compactor = new Compactor({
-      session, contextWindow: 10,
+      session, contextWindow: 120,
       summarize: async ({ signal }) => {
         assert.equal(signal, controller.signal);
         if (cancel) controller.abort();
@@ -1248,4 +1251,439 @@ test("自动压缩只参考最近一次请求，跨步累计用量不触发压�
   assert.equal(count, 3);
   assert.equal(result.usage.totalPromptTokens, 15000);
   assert.equal(session.getBranch().some((e) => e.kind === ENTRY_KINDS.COMPACTION), false);
+});
+
+/* ------------------------------------ Hard budget and long-turn continuity */
+
+const smallModel = { id: "test-model", contextWindow: 2048, maxTokens: 512, reserveTokens: 64 };
+
+function assertWithinBudget(gateway, model = smallModel) {
+  for (const request of gateway.calls) {
+    assert.ok(request.maxOutputTokens > 0 && request.maxOutputTokens <= model.maxTokens);
+    assert.ok(estimateRequestTokens(request) + request.maxOutputTokens + model.reserveTokens <= model.contextWindow);
+  }
+}
+
+test("硬预算包括输出、缓存输入、增量、系统消息、签名与图片尺寸", () => {
+  const budget = new TokenBudget({ contextWindow: 8192, maxOutputTokens: 2048, reserveTokens: 512 });
+  const soft = budget.measure({ lastUsage: { input: 700, cacheRead: 4000 } });
+  assert.equal(soft.shouldCompact, true);
+  assert.equal(soft.overBudget, false);
+  assert.equal(soft.inputRatio, 4700 / 5632);
+  const hard = budget.measure({ lastUsage: { totalPromptTokens: 5400, promptEstimate: 4500 }, messagesTokens: 4800 });
+  assert.equal(hard.effectiveTokens, 5700);
+  assert.equal(hard.overBudget, true);
+  assert.ok(new TokenBudget({ contextWindow: 128, maxOutputTokens: 128 }).measure().overBudget);
+  assert.ok(estimateMessageTokens({ role: "system", content: "约束".repeat(50) }) >= 100);
+  assert.ok(estimateMessageTokens({ role: "assistant", content: [{ type: "thinking", signature: "a".repeat(800) }] }) >= 200);
+  assert.ok(estimateMessageTokens(userMessage([{ type: "image", width: 1920, height: 1080 }])) > 2000);
+  const header = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+  const dimensions = Buffer.alloc(8);
+  dimensions.writeUInt32BE(1920, 0);
+  dimensions.writeUInt32BE(1080, 4);
+  const data = Buffer.concat([header, dimensions]).toString("base64");
+  assert.ok(estimateMessageTokens(userMessage([{ type: "image", data }])) > 2000);
+});
+
+test("超长首条消息不发请求也不污染下一轮，系统提示和工具定义同受限制", async () => {
+  const { session } = openSession();
+  const gateway = createGateway([TEXT_STEP("完成。")]);
+  const runner = new TurnRunner({ session, gateway, contextModel: smallModel, tools: createTools() });
+  const huge = await runner.run({ input: "超长".repeat(50000) });
+  assert.match(huge.error, /预算/);
+  assert.equal(gateway.calls.length, 0);
+  assert.equal(session.messagesForModel().length, 0);
+  assert.equal((await runner.run({ input: "继续" })).error, null);
+  runner.systemPrompt = "系统".repeat(600);
+  runner.toolSpecs = [{ name: "large", description: "参数".repeat(200) }];
+  assert.match((await runner.run({ input: "继续" })).error, /预算/);
+  assert.equal(gateway.calls.length, 1);
+  assertWithinBudget(gateway);
+});
+
+test("少量超大消息紧急压缩，连续压缩保留原话和上次摘要，不重复摘要尾部", async () => {
+  const { session } = openSession();
+  const gateway = createGateway([TEXT_STEP("第一轮摘要"), TEXT_STEP("第二轮摘要")]);
+  const compact = () => createTurnCompactor({ session, gateway, model: smallModel })({ snapshot: session.modelSnapshot() });
+  session.appendMessage(userMessage("背景".repeat(200) + "\n禁止修改 api.js"));
+  session.appendMessage(assistantTextMessage("旧结论".repeat(300)));
+  const retained = session.appendMessage(userMessage("尾部".repeat(200)));
+  const first = await compact();
+  assert.equal(first.keepFromEntryId, retained.entryId);
+  assert.equal(first.finalMeasurement.overBudget, false);
+  assert.doesNotMatch(gateway.calls[0].messages[0].content, /尾部/);
+  assert.match(first.messages[0].content[0].text, /禁止修改 api.js/);
+  assert.equal((await compact()).reason, "throttled");
+  const last = session.appendMessage(userMessage("新要求" + "新".repeat(1100)));
+  const second = await compact();
+  assert.equal(second.keepFromEntryId, last.entryId, "紧急压缩绕过新增条数节流");
+  assert.match(gateway.calls[1].messages[0].content, /第一轮摘要/);
+  assert.doesNotMatch(gateway.calls[1].messages[0].content, /新要求/);
+  assert.equal(second.finalMeasurement.overBudget, false);
+  const replay = session.messagesForModel();
+  assert.equal(replay.length, 2);
+  assert.match(replay[0].content[0].text, /第二轮摘要[\s\S]*禁止修改 api.js/);
+  assert.equal(replay[1].content, last.payload.message.content);
+  assert.equal(gateway.calls.length, 2);
+  assertWithinBudget(gateway);
+});
+
+test("切换小模型时可以单独压缩已有摘要，保留唯一的用户消息", async () => {
+  const { session } = openSession();
+  const input = session.appendMessage(userMessage("继续检查"));
+  session.append(ENTRY_KINDS.COMPACTION, { summary: "旧摘要".repeat(520), keepFromEntryId: input.entryId });
+  session.setModelId("tiny");
+  const gateway = createGateway([TEXT_STEP("新摘要"), TEXT_STEP("合并摘要")]);
+  const result = await createTurnCompactor({ session, gateway, model: { ...smallModel, id: "tiny" } })({});
+  assert.equal(result.compacted, true);
+  assert.equal(result.keepFromEntryId, input.entryId);
+  assert.equal(result.finalMeasurement.overBudget, false);
+  assert.deepEqual(result.messages.at(-1), input.payload.message);
+  assert.ok(gateway.calls.every((request) => !request.messages[0].content.includes("继续检查")));
+  assertWithinBudget(gateway);
+});
+
+test("摘要失败、空白、截断及流中断均不能提交摘要或放行超限主请求", async () => {
+  for (const script of [
+    [{ type: "error", message: "摘要失败" }], TEXT_STEP("   "),
+    [finishEvent({ ...assistantTextMessage("半截"), stopReason: "length" })],
+    [{ type: "text_delta", delta: "未结束" }],
+  ]) {
+    const { session } = openSession();
+    session.appendMessage(userMessage("历史".repeat(700)));
+    const gateway = createGateway([script]);
+    const events = [];
+    const runner = new TurnRunner({ session, gateway, tools: createTools(), contextModel: smallModel });
+    const result = await runner.run({ input: "当前".repeat(100), onEvent: (e) => events.push(e) });
+    assert.match(result.error, /预算/);
+    assert.equal(result.steps, 0);
+    assert.equal(gateway.calls.length, 1);
+    assert.equal(gateway.calls[0].system, COMPACTION_SYSTEM_PROMPT);
+    assert.ok(events.some((e) => e.type === "compaction_failed"));
+    assert.equal(session.getBranch().some((e) => e.kind === "compaction"), false);
+    assertWithinBudget(gateway);
+  }
+});
+
+test("软阈值摘要失败仍可在预算内工作，下一批工具不会立即重复请求摘要", async () => {
+  const { session } = openSession();
+  session.appendMessage(userMessage("重要背景".repeat(300)));
+  const gateway = createGateway([
+    [{ type: "error", message: "摘要模型繁忙" }],
+    STEP_1("read1", "read", {}, ""), TEXT_STEP("完成。"),
+  ]);
+  const runner = new TurnRunner({ session, gateway, contextModel: smallModel, tools: createTools({ read: () => "ok" }) });
+  const result = await runner.run({ input: "请继续" });
+  assert.equal(result.error, null);
+  assert.equal(gateway.calls.length, 3);
+  assert.equal(gateway.calls[0].system, COMPACTION_SYSTEM_PROMPT);
+  assert.deepEqual(gateway.calls[2].messages.slice(0, 2), gateway.calls[1].messages);
+  assertWithinBudget(gateway);
+});
+
+test("旧工具日志足以释放空间时，保持用户原话和近期结果，免去摘要调用", async () => {
+  const { session } = openSession();
+  const user = userMessage("目标".repeat(240));
+  session.appendMessage(user);
+  for (const id of ["old", "recent"]) {
+    session.appendMessage({ role: "assistant", content: [{ type: "tool_call", id, name: "read", args: {} }] });
+    session.appendMessage({ role: "tool", toolCallId: id, content: [textBlock("文".repeat(340))] });
+  }
+  const gateway = createGateway([]);
+  const outcome = await createTurnCompactor({ session, gateway, model: smallModel })({});
+  assert.equal(outcome.reason, "pruned");
+  assert.deepEqual(outcome.messages[0], user);
+  assert.match(outcome.messages[2].content[0].text, /已省略/);
+  assert.equal(outcome.messages[4].content[0].text, "文".repeat(340));
+  assert.equal(gateway.calls.length, 0);
+});
+
+test("超长工具结果只缩减模型视图，保留错误证据和并行工具配对", async () => {
+  const { session } = openSession();
+  const log = "header\n" + "x".repeat(50000) + "\nERROR E123\n" + "y".repeat(50000) + "\nexit code 7";
+  const gateway = createGateway([[
+    finishEvent({ role: "assistant", stopReason: "tool_calls",
+      content: ["a", "b"].map((id) => ({ type: "tool_call", id, name: "read", args: {} })) }),
+  ], TEXT_STEP("完成。")]);
+  const runner = new TurnRunner({ session, gateway, tools: createTools({ read: () => log }), contextModel: smallModel });
+  const result = await runner.run({ input: "查日志" });
+  assert.equal(result.error, null);
+  assert.equal(gateway.calls.length, 2);
+  const [, assistant, ...results] = gateway.calls[1].messages;
+  assert.deepEqual(assistant.content.map((c) => c.id), results.map((m) => m.toolCallId));
+  for (const message of results) assert.match(message.content[0].text, /header[\s\S]*ERROR E123[\s\S]*exit code 7/);
+  assert.equal(session.messagesForModel()[2].content[0].text, log);
+  assertWithinBudget(gateway);
+});
+
+test("小窗口按实际视觉能力计费，图片降级有提示，用户附件不被暗中删除", async () => {
+  const image = { type: "image", mimeType: "image/png", data: "YWJj" };
+  for (const vision of [true, false]) {
+    const { session } = openSession();
+    const model = { ...smallModel, contextWindow: 768, maxTokens: 128, input: vision ? ["image", "text"] : ["text"] };
+    const gateway = createGateway([STEP_1("a", "shot", {}, ""), TEXT_STEP("完成。")]);
+    const tools = { executeBatch: async () => [{ content: [textBlock("/shot.png"), image] }] };
+    const runner = new TurnRunner({ session, gateway, tools, contextModel: model });
+    const result = await runner.run({ input: userMessage([textBlock("检查"), image]) });
+    if (vision) {
+      assert.match(result.error, /预算/);
+      assert.equal(gateway.calls.length, 0);
+      assert.equal((await runner.run({ input: "截图" })).error, null);
+    } else {
+      assert.equal(result.error, null);
+      assert.match(gateway.calls[0].messages[0].content[1].text, /未声明视觉/);
+    }
+    assert.equal(gateway.calls.length, 2);
+    const tool = gateway.calls[1].messages.at(-1);
+    assert.equal(tool.toolCallId, "a");
+    assert.match(tool.content[1].text, vision ? /上下文预算/ : /未声明视觉/);
+    assertWithinBudget(gateway, model);
+  }
+});
+
+test("onBeforeModel 追加输入也受最终预算限制", async () => {
+  const { session } = openSession();
+  const gateway = createGateway([]);
+  const runner = new TurnRunner({
+    session, gateway, tools: createTools(), contextModel: smallModel,
+    hooks: { onBeforeModel: () => session.appendMessage(userMessage("大".repeat(3200))) },
+  });
+  assert.match((await runner.run({ input: "检查" })).error, /预算/);
+  assert.equal(gateway.calls.length, 0);
+});
+
+/* ------------------------------------- P2-A.1 估算缓存（增量 + tools memo） */
+
+test("estimateRequestTokens：同一 tools 数组只序列化一次（identity memo）", () => {
+  const tools = [{ name: "read_file", description: "读取文件", parameters: { type: "object", properties: {} } }];
+  const first = estimateRequestTokens({ system: "sys", messages: [userMessage("你好")], tools });
+  assert.ok(first > 0);
+
+  const originalStringify = JSON.stringify;
+  let serialisations = 0;
+  JSON.stringify = function patched(value, ...rest) {
+    if (value === tools) serialisations += 1;
+    return originalStringify.call(this, value, ...rest);
+  };
+  try {
+    const second = estimateRequestTokens({ system: "sys", messages: [userMessage("你好")], tools });
+    const third = estimateRequestTokens({ system: "别的", messages: [], tools });
+    assert.equal(second, first, "同数组同输入，总数不变");
+    // third 的 messages 为空，比 first 少了 userMessage("你好") 的消息开销
+    const thirdExpected =
+      first - estimateTokens("sys") - estimateMessageTokens(userMessage("你好")) + estimateTokens("别的");
+    assert.equal(third, thirdExpected, "system/消息变化不影响 tools memo 命中");
+    assert.equal(serialisations, 0, "toolsJson 只在 memo 外算过一次，此后不再序列化");
+  } finally {
+    JSON.stringify = originalStringify;
+  }
+
+  const otherTools = [{ name: "write_file", description: "写文件", parameters: { type: "object", properties: {} } }];
+  let otherSerialisations = 0;
+  JSON.stringify = function patched2(value, ...rest) {
+    if (value === otherTools) otherSerialisations += 1;
+    return originalStringify.call(this, value, ...rest);
+  };
+  try {
+    estimateRequestTokens({ tools: otherTools });
+    estimateRequestTokens({ tools: otherTools });
+  } finally {
+    JSON.stringify = originalStringify;
+  }
+  assert.equal(otherSerialisations, 1, "新数组各序列化一次，之后 memo 命中");
+});
+
+test("Compactor：同分支增量测量 —— 首测全量扫描，之后只估算新增消息", async () => {
+  const { session } = openSession();
+  seedMessages(session, 4);
+  const summarize = createSummarizer();
+  const compactor = new Compactor({
+    session, summarize, contextWindow: 1_000_000, keepRecentMessages: 2,
+  });
+  const sumAll = compactor._sumMessageTokens.bind(compactor);
+  let scans = 0;
+  compactor._sumMessageTokens = (list) => {
+    scans += 1;
+    return sumAll(list);
+  };
+
+  const first = await compactor.maybeCompact({ system: "sys" });
+  assert.equal(first.reason, "below_threshold");
+  assert.equal(scans, 1, "第一次测量走全量扫描");
+
+  // 追加新消息（模拟下一模型步）后：前缀可证 → 增量命中，不再重扫历史
+  session.appendMessage(assistantTextMessage(seedText("增量", 1)));
+  const second = await compactor.maybeCompact({ system: "sys" });
+  assert.equal(second.reason, "below_threshold");
+  assert.equal(scans, 1, "同分支前缀命中增量 memo，全量扫描次数不增加");
+
+  // 估算语义完全不变：全新 Compactor（无 memo）全量扫出的总数必须一致
+  const fresh = new Compactor({
+    session, summarize: createSummarizer(), contextWindow: 1_000_000, keepRecentMessages: 2,
+  });
+  const reference = await fresh.maybeCompact({ system: "sys" });
+  assert.equal(reference.reason, "below_threshold");
+  assert.equal(
+    second.measured.estimatedTokens,
+    reference.measured.estimatedTokens,
+    "增量总数与全量扫描逐字节一致",
+  );
+
+  // 压缩条目取代保留前缀后：memo 验证失败 → 退回一次全量扫描
+  const small = new Compactor({
+    session,
+    summarize: createSummarizer({ summary: "工作摘要" }),
+    contextWindow: 120,
+    keepRecentMessages: 2,
+    threshold: 0.5,
+    minStepsBetweenCompactions: 0,
+  });
+  const compacted = await small.maybeCompact({ system: "sys" });
+  assert.equal(compacted.compacted, true);
+  const sumSmall = small._sumMessageTokens.bind(small);
+  let smallScans = 0;
+  small._sumMessageTokens = (list) => {
+    smallScans += 1;
+    return sumSmall(list);
+  };
+  // 压缩后 modelSnapshot 的 contextOnly 分支只暴露保留尾部（2 条 ≤ keepRecentMessages），
+  // 立即再压会因 too_short 被拒——先追加消息再测量。
+  session.appendMessage(userMessage(seedText("压缩后", 1)));
+  const afterCompact = await small.maybeCompact({ system: "sys" });
+  assert.equal(smallScans, 1, "新前缀（摘要 + 尾部）首次测量退回全量扫描");
+  // 前缀稳定后的继续增量用大窗口压缩器验证（小窗口会再次压缩、前缀不稳）。
+  // minStepsBetweenCompactions=0：fresh 实例撞会话级节流会早退不测量。
+  const wide = new Compactor({
+    session, summarize: createSummarizer(), contextWindow: 1_000_000, keepRecentMessages: 2,
+    minStepsBetweenCompactions: 0,
+  });
+  const sumWide = wide._sumMessageTokens.bind(wide);
+  let wideScans = 0;
+  wide._sumMessageTokens = (list) => {
+    wideScans += 1;
+    return sumWide(list);
+  };
+  // wide 首测前再追加一条，避免 too_short（保留尾部 2 条 ≤ keepRecentMessages）
+  session.appendMessage(userMessage(seedText("宽窗前", 1)));
+  const wFirst = await wide.maybeCompact({ system: "sys" });
+  assert.equal(wFirst.reason, "below_threshold");
+  assert.equal(wideScans, 1, "大窗口压缩器对新前缀首测全量");
+  session.appendMessage(userMessage(seedText("再追加", 1)));
+  const incremental = await wide.maybeCompact({ system: "sys" });
+  assert.equal(incremental.reason, "below_threshold");
+  assert.equal(wideScans, 1, "前缀稳定，继续增量不再全量扫描");
+  // 与无 memo 的新 Compactor 全量测量对账
+  const verify = new Compactor({
+    session, summarize: createSummarizer(), contextWindow: 1_000_000, keepRecentMessages: 2,
+    minStepsBetweenCompactions: 0,
+  });
+  const verified = await verify.maybeCompact({ system: "sys" });
+  assert.equal(verified.reason, "below_threshold");
+  assert.equal(incremental.measured.estimatedTokens, verified.measured.estimatedTokens);
+});
+
+test("Compactor：显式传入 messages 绕过增量 memo（每次全量，语义不变）", async () => {
+  const { session } = openSession();
+  seedMessages(session, 4);
+  const compactor = new Compactor({
+    session, summarize: createSummarizer(), contextWindow: 1_000_000, keepRecentMessages: 2,
+  });
+  const sumAll = compactor._sumMessageTokens.bind(compactor);
+  let scans = 0;
+  compactor._sumMessageTokens = (list) => {
+    scans += 1;
+    return sumAll(list);
+  };
+  await compactor.maybeCompact({ messages: [userMessage("显式一"), userMessage("显式二"), userMessage("显式三")] });
+  await compactor.maybeCompact({
+    messages: [userMessage("显式一"), userMessage("显式二"), userMessage("显式三"), userMessage("显式四")],
+  });
+  assert.equal(scans, 2, "调用方自带 messages 无法绑定到叶子：逐次全量扫描");
+});
+
+test("kernel_backend：registry 缓存 —— 工具面不变时复用，失效后重建", async () => {
+  const { createEngine } = await import("../src/engine/runtime.js");
+  const { createKernelBackend, closeKernelStores } = await import("../src/harness/kernel_backend.js");
+  onCleanup(() => closeKernelStores());
+
+  const engine = await createEngine({
+    provider: "deepseek",
+    apiKey: "test-key-not-real",
+    defaultModel: "deepseek-flash",
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ data: [{ id: "deepseek-flash" }] }) }),
+  });
+  let builds = 0;
+  const runner = {
+    engine,
+    modelId: "deepseek-flash",
+    sessionId: "ctx-registry-cache",
+    runnerKey: "main",
+    role: "main",
+    cwd: process.cwd(),
+    thinkingLevel: "off",
+    hooks: {},
+    activeToolNames: () => ["ls"],
+    resolveCustomTools() {
+      builds += 1;
+      return [];
+    },
+    _publish: () => {},
+  };
+  const backend = await createKernelBackend(runner);
+  onCleanup(() => backend.dispose());
+
+  const gateway = engine.modelGateway;
+  const first = backend._buildRegistry(runner.cwd, gateway);
+  assert.equal(builds, 1);
+  assert.ok(first.has("ls"), "内置 ls 已注册");
+
+  // 工具面不变：同一 registry 对象被复用，自定义工具不再重新解析
+  assert.equal(backend._buildRegistry(runner.cwd, gateway), first);
+  assert.equal(backend._buildRegistry(runner.cwd, gateway), first);
+  assert.equal(builds, 1, "resolveCustomTools 只在缓存未建时跑一次");
+
+  // canonical specs 与 registry 同缓存：每回合每步拿到同一个数组对象
+  const specs = backend._canonicalToolSpecs(first);
+  assert.equal(backend._canonicalToolSpecs(first), specs);
+  assert.deepEqual(specs.map((spec) => spec.name), ["ls"]);
+
+  // 失效路径 1：公开的 invalidateRegistryCache()
+  backend.invalidateRegistryCache();
+  const rebuilt = backend._buildRegistry(runner.cwd, gateway);
+  assert.equal(builds, 2, "显式失效后重建");
+  assert.notEqual(rebuilt, first);
+
+  // 失效路径 2：setActiveToolsByName 收窄允许集 → 缓存作废
+  backend.setActiveToolsByName(["ls"]);
+  const narrowed = backend._buildRegistry(runner.cwd, gateway);
+  assert.equal(builds, 3, "允许集变化后重建");
+  assert.ok(narrowed.has("ls"));
+});
+
+test("agents：listAgents 带 TTL 缓存 —— 命中时不重复扫盘，返回副本", async () => {
+  const fsModule = await import("node:fs");
+  const { listAgents, resetAgentsCache } = await import("../src/harness/agents.js");
+  const realReaddir = fsModule.default.readdirSync;
+  let scans = 0;
+  fsModule.default.readdirSync = function patched(...args) {
+    scans += 1;
+    return realReaddir.apply(this, args);
+  };
+  try {
+    resetAgentsCache();
+    const first = listAgents({});
+    assert.ok(first.some((agent) => agent.name === "worker"), "内置档案在内");
+    assert.ok(scans >= 1, "第一次真实扫盘");
+
+    const second = listAgents({});
+    assert.deepEqual(second, first);
+    assert.equal(scans, 1, "TTL 内命中缓存，不再扫盘");
+
+    // 返回的是副本：调用方的改动不会污染缓存
+    second.push({ name: "mutation" });
+    assert.equal(listAgents({}).some((agent) => agent.name === "mutation"), false);
+  } finally {
+    fsModule.default.readdirSync = realReaddir;
+    resetAgentsCache();
+  }
 });

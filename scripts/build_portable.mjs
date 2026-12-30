@@ -15,7 +15,7 @@
  *        ├─ desktop/{main.cjs,preload.cjs,splash.html,assets/**}
  *        ├─ src/**                    （ESM 服务端，含自研内核 src/kernel/**；跳过临时 *.mjs）
  *        ├─ web/**                    （静态前端）
- *        └─ node_modules/{@playwright/cli,playwright,playwright-core}
+ *        └─ node_modules/  Playwright CLI, Ajv and their runtime dependencies
  *
  * P6：内核是自研的 `src/kernel/`，不再打包任何 pi 包。
  * 安全：任何删除/复制前都做「只允许 C 盘以外 + 只允许 fusion/dist 之下」的绝对路径校验。
@@ -387,11 +387,16 @@ async function main() {
 
   // 3.5 内核：src/kernel/** 已随 3.3 的 src 拷贝一起进入产物（P6 无需额外依赖树）
 
-  // Browser Use must work in the installer without global npm or Node.
-  for (const name of ["@playwright/cli", "playwright", "playwright-core"]) {
+  // Browser Use and tool validation run without a global npm installation.
+  const runtimePackages = new Set(["@playwright/cli", "playwright", "playwright-core", "ajv"]);
+  for (const name of runtimePackages) {
     const source = path.join(ROOT, "node_modules", name);
     if (!fs.existsSync(path.join(source, "package.json"))) throw new Error("Missing " + name + ". Run npm ci first.");
     copyTree(source, path.join(APP_DIR, "node_modules", name));
+    const pkg = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8"));
+    for (const dep of Object.keys(pkg.dependencies || {})) {
+      if (!fs.existsSync(path.join(source, "node_modules", dep))) runtimePackages.add(dep);
+    }
   }
 
   // 3.6 构建信息 + 启动说明

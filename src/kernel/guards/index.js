@@ -71,7 +71,7 @@ export function createKernelGuards({ runner = null, gate = null, thresholdChars,
     const ok = !(result && result.isError === true);
 
     try {
-      activeLoopGuard.recordOutcome?.(toolName, input, ok);
+      activeLoopGuard.recordOutcome?.(toolName, input, ok, callId, result?.content);
     } catch {
       /* loop bookkeeping must never lose a tool result */
     }

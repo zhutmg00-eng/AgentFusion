@@ -225,18 +225,29 @@ export class HarnessSession {
   /* --------------------------------------------------------------- snapshots */
 
   usageTotals() {
-    const total = { input: 0, output: 0, cache_read: 0, cache_write: 0, ms: 0, turns: 0 };
-    for (const message of this.messages) {
-      if (message.speaker !== "assistant") continue;
-      const usage = message.meta?.usage;
-      if (!usage && !message.meta?.ms) continue;
-      total.turns += 1;
-      total.input += Number(usage?.input) || 0;
-      total.output += Number(usage?.output) || 0;
-      total.cache_read += Number(usage?.cacheRead) || 0;
-      total.cache_write += Number(usage?.cacheWrite) || 0;
-      total.ms += Number(message.meta?.ms) || 0;
+    // summary() runs on every state publish (several per turn) while messages
+    // only ever grow (appendHarnessMessage + push, incl. the DB-restore
+    // constructor path). A count-validated memo skips the full scan on repeat
+    // calls and can never drift from a fresh scan the way append-time
+    // accumulation could — restore and any external append invalidate for free.
+    const cache = this._usageTotalsCache ?? (this._usageTotalsCache = { count: -1, total: null });
+    if (cache.count !== this.messages.length) {
+      const total = { input: 0, output: 0, cache_read: 0, cache_write: 0, ms: 0, turns: 0 };
+      for (const message of this.messages) {
+        if (message.speaker !== "assistant") continue;
+        const usage = message.meta?.usage;
+        if (!usage && !message.meta?.ms) continue;
+        total.turns += 1;
+        total.input += Number(usage?.input) || 0;
+        total.output += Number(usage?.output) || 0;
+        total.cache_read += Number(usage?.cacheRead) || 0;
+        total.cache_write += Number(usage?.cacheWrite) || 0;
+        total.ms += Number(message.meta?.ms) || 0;
+      }
+      cache.count = this.messages.length;
+      cache.total = total;
     }
+    const total = cache.total;
     const subagents = { input: 0, output: 0, cache_read: 0, cache_write: 0, ms: 0, runs: 0 };
     for (const run of this.subruns.values()) {
       subagents.runs += 1;
@@ -262,7 +273,14 @@ export class HarnessSession {
 
   summary() {
     const files = this.fileSpace.list();
-    const last = [...this.messages].reverse().find((m) => m.kind !== "system");
+    // Reverse scan without copying the transcript (summary runs on every state publish).
+    let last = null;
+    for (let i = this.messages.length - 1; i >= 0; i -= 1) {
+      if (this.messages[i].kind !== "system") {
+        last = this.messages[i];
+        break;
+      }
+    }
     return {
       session_id: this.session_id,
       id: this.session_id,
@@ -609,7 +627,16 @@ export class HarnessSession {
     const subrunIds = [];
     const watchdogMs = Math.max(1000, Number(this.settings.watchdog_timeout_ms) || 120_000);
     let idleTimer = null;
+    // Token-level progress events fire 50+/s while streaming; re-arming the
+    // watchdog timer (clearTimeout+setTimeout) on every one is pure churn.
+    // Skip when the last re-arm is younger than `touchWindow` (1s, shrunk for
+    // very small watchdogs so the throttle can never eat the idle window).
+    const touchWindow = Math.max(50, Math.min(1000, Math.floor(watchdogMs / 4)));
+    let lastTouchMs = 0;
     const touch = () => {
+      const now = Date.now();
+      if (now - lastTouchMs < touchWindow) return;
+      lastTouchMs = now;
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
         this._turnTimedOut = true;

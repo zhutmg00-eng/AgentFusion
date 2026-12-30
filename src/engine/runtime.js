@@ -474,12 +474,13 @@ export async function fetchGatewayModels(opts = {}) {
       if (!loopback && /(?:^|[/_-])(?:embedding|embed|rerank|moderation|tts|whisper|image|imagen|veo|dall-e|realtime|video|audio)(?:$|[-_.\d])/i.test(id)) continue;
       ids.add(id);
       const safe = (v) => typeof v === "string" && (!apiKey || !v.includes(apiKey)) ? v : undefined;
+      const input = m.modalities?.input ?? m.input ?? m.input_modalities;
       const model = normalizeModel({
         id, display_name: safe(m.display_name || m.displayName || m.name), owned_by: safe(m.owned_by),
         reasoning: typeof m.reasoning === "boolean" ? m.reasoning : typeof m.capabilities?.reasoning?.supported === "boolean" ? m.capabilities.reasoning.supported : undefined,
         context_length: Number(m.context_length || m.contextWindow || m.inputTokenLimit || m.limit?.context) || undefined,
         max_output_tokens: Number(m.max_output_tokens || m.maxTokens || m.outputTokenLimit || m.limit?.output || m.top_provider?.max_completion_tokens) || undefined,
-        modalities: { input: Array.isArray(m.modalities?.input) ? [...new Set(m.modalities.input.map((i) => typeof i === "string" && i.startsWith("image/") ? "image" : i).filter((i) => ["text", "image"].includes(i)))] : undefined },
+        modalities: { input: Array.isArray(input) ? [...new Set(input.map((i) => typeof i === "string" && i.startsWith("image/") ? "image" : i).filter((i) => ["text", "image"].includes(i)))] : undefined },
         tool_call: typeof m.tool_call === "boolean" ? m.tool_call : typeof m.capabilities?.tools?.supported === "boolean" ? m.capabilities.tools.supported : undefined,
       }, models.length, gatewayUrl, provider === "custom" && loopback && !apiKey);
       if (opencodeProtocol) model.api = opencodeProtocol;

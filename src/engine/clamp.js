@@ -32,6 +32,35 @@ function sliceHeadTail(text, headBudget, tailBudget) {
   return { headSlice, tailSlice };
 }
 
+/**
+ * Prune throttle state, keyed by resolved spill dir.
+ *
+ * Isolation fix: `writeSpillFile` used to trigger `pruneSpillFiles` (a full
+ * existsSync + readdirSync + statSync sweep of the spill dir) on EVERY spill.
+ * The sweep now runs at most once per {@link PRUNE_MIN_INTERVAL_MS} or once per
+ * {@link PRUNE_MIN_SPOOLS} spills per dir. The first spill in a fresh process
+ * still prunes once so a dir left behind by an earlier run gets cleaned up.
+ */
+const PRUNE_MIN_INTERVAL_MS = 60_000;
+const PRUNE_MIN_SPOOLS = 20;
+const pruneThrottle = new Map(); // resolved spill dir -> { at: number, spools: number }
+
+/** Decide (and record) whether the spill in `tempDir` should trigger a prune sweep. */
+function shouldPruneSpillDir(tempDir) {
+  const now = Date.now();
+  const state = pruneThrottle.get(tempDir) || { at: 0, spools: 0 };
+  state.spools += 1;
+  const skip = state.at !== 0 && now - state.at < PRUNE_MIN_INTERVAL_MS && state.spools < PRUNE_MIN_SPOOLS;
+  if (skip) {
+    pruneThrottle.set(tempDir, state);
+    return false;
+  }
+  state.at = now;
+  state.spools = 0;
+  pruneThrottle.set(tempDir, state);
+  return true;
+}
+
 function writeSpillFile(text, { toolName = "tool", toolCallId = null, spillDir = null, maxFiles = 50 } = {}) {
   const tempDir = spillDir ? path.resolve(spillDir) : path.join(DIRS.temp, "tool_outputs");
   assertNotC(tempDir, "tool outputs dir");
@@ -50,7 +79,7 @@ function writeSpillFile(text, { toolName = "tool", toolCallId = null, spillDir =
   }
 
   try {
-    pruneSpillFiles({ maxFiles, spillDir: tempDir });
+    if (shouldPruneSpillDir(tempDir)) pruneSpillFiles({ maxFiles, spillDir: tempDir });
   } catch {
     /* prune is best-effort */
   }

@@ -50,14 +50,13 @@ export function createLsTool(cwd, options = {}) {
   return {
     name: "ls",
     label: "ls",
-    description:
-      "List a directory: one entry per line, sorted alphabetically (case-insensitive), directories marked with a " +
-      `trailing '/'. Dotfiles are included. Default limit ${defaultLimit} entries.`,
+    description: "List one directory alphabetically, including dotfiles. Directories end in /.",
     parameters: {
       type: "object",
+      additionalProperties: false,
       properties: {
-        path: { type: "string", description: "Directory to list (default: the working directory)" },
-        limit: { type: "number", description: `Maximum number of entries (default ${defaultLimit})` },
+        path: { type: "string", pattern: "\\S", description: "Directory to list (default: the working directory)" },
+        limit: { type: "integer", minimum: 1, maximum: 100000, description: `Max entries (default ${defaultLimit})` },
       },
     },
     readOnly: true,

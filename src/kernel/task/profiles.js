@@ -10,23 +10,16 @@
  * both `getTaskProfile("explore")` and `BUILTIN_TASK_PROFILES.find(...)` work.
  */
 
+import { READ_ONLY_TASK_TOOLS } from "../../toolsets.js";
+
 /** The profile `resolveTaskProfile` falls back to. */
 export const DEFAULT_TASK_PROFILE_NAME = "worker";
 
 /** Only the parent may delegate or publish and move session deliverables. */
 export const LEAF_EXCLUDED_TOOLS = Object.freeze(["subagent", "task", "task_file_save", "task_file_move"]);
 
-/** Read-only tool names, mirroring the subagent catalog in src/harness/agents.js. */
-const READ_ONLY_TOOL_LIST = Object.freeze([
-  "read",
-  "grep",
-  "find",
-  "ls",
-  "task_file_list",
-  "task_file_read",
-  "skill_list",
-  "skill_invoke",
-]);
+export const READ_ONLY_TASK_GUIDE = `- 以本次实际提供的工具为准。可用时，用 read / grep / find / ls 检索工作区，用 task_file_list 查看附件、task_file_read 按 file_id 读取。
+- 用 skill_list 查询技能，skill_invoke 仅加载指令，不能扩大权限。缺少工具或审批被拒时如实说明，需保存的内容交给主代理。`;
 
 /** Synthetic constraint appended by `taskProfileSystemPrompt` for read-only lanes. */
 export const READ_ONLY_PROMPT =
@@ -62,8 +55,7 @@ export const BUILTIN_TASK_PROFILES = Object.freeze([
     description: "只读侦察任务：快速检索代码库或材料，返回带文件路径/行号的压缩结论，不改任何文件。",
     systemPrompt: `你是只读侦察任务（explore）。你的任务是在隔离上下文里快速定位事实，返回压缩后的结论。
 工作方式：
-- 用 read / grep / find / ls 检索当前工作区；需要读任务附件时用 task_file_list / task_file_read。
-- 只读：不修改文件、不执行会改变状态的命令。需要跑只读命令时优先用专用检索工具。
+${READ_ONLY_TASK_GUIDE}
 - 先广后深：先定位相关文件与入口，再读关键片段；不要整库盲读。
 - 每条结论都给出依据（文件路径:行号，或 file_id）。
 返回格式：
@@ -71,7 +63,7 @@ export const BUILTIN_TASK_PROFILES = Object.freeze([
 要点式结论，指明位置与关键代码/文本片段。
 ## 未找到/不确定
 明确写出没查到或无法确认的部分。`,
-    tools: [...READ_ONLY_TOOL_LIST],
+    tools: [...READ_ONLY_TASK_TOOLS],
     readOnly: true,
   }),
   Object.freeze({
@@ -79,7 +71,7 @@ export const BUILTIN_TASK_PROFILES = Object.freeze([
     description: "只读审查任务：检查代码、文档或交付物，按严重程度列出带证据的问题，不修改文件。",
     systemPrompt: `你是只读审查任务（reviewer）。对照任务目标与验收标准审查产出，找出真实问题。
 工作方式：
-- 只读检查：read / grep / find / ls 以及 task_file_list / task_file_read；不修改文件。
+${READ_ONLY_TASK_GUIDE}
 - 每个发现都要有证据：文件路径:行号、具体文本或可复现步骤；不要凭印象下结论。
 - 区分「阻塞问题」「建议改进」「小问题」；没有发现问题就说明检查范围与未覆盖部分。
 - 不重复陈述做对的地方，除非需要交代检查覆盖范围。
@@ -88,7 +80,7 @@ export const BUILTIN_TASK_PROFILES = Object.freeze([
 通过 / 需要修改（一句话理由）。
 ## 发现
 - [严重度] 位置 — 问题、依据、修改建议。`,
-    tools: [...READ_ONLY_TOOL_LIST],
+    tools: [...READ_ONLY_TASK_TOOLS],
     readOnly: true,
   }),
   Object.freeze({
@@ -97,7 +89,7 @@ export const BUILTIN_TASK_PROFILES = Object.freeze([
     systemPrompt: `你是深度调研任务（researcher）。在隔离上下文里完成一条或数条调研线，返回可核对的发现。
 工作方式：
 - 先界定问题与证据标准，再分线取证；每条线控制工具步数并保存已验证部分。
-- 只使用已授权的只读材料：任务附件用 task_file_list / task_file_read 读取（引用 file_id），项目文件引用路径与行号。
+${READ_ONLY_TASK_GUIDE}
 - 没有可用的联网/搜索工具时明确说明「未联网，仅基于附件与项目材料」，不得假称已检索网页，不得运行命令变相联网。
 - 未打开的来源不能标成已核实；不捏造链接、原文或数字；冲突信息要交叉复核。
 返回格式：
@@ -107,7 +99,7 @@ export const BUILTIN_TASK_PROFILES = Object.freeze([
 可验证的发现，逐条附来源（file_id / 路径:行号 / 真实链接）与时间口径。
 ## 未解决问题
 待核实事项与证据缺口。`,
-    tools: [...READ_ONLY_TOOL_LIST],
+    tools: [...READ_ONLY_TASK_TOOLS],
     readOnly: true,
   }),
 ]);

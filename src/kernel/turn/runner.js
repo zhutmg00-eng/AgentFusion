@@ -17,10 +17,12 @@ import {
   previewText,
   sumUsage,
 } from "../contracts.js";
-import { createTurnCompactor } from "../context/compactor.js";
+import { createTurnBudget, createTurnCompactor } from "../context/compactor.js";
+import { createImageFilter, hasImage, historicalToolMessage, inputMessages } from "../model/tool_images.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { runModelStep } from "./model_step.js";
-import { prepareToolBatch } from "./tool_batch.js";
+import { createFailureTracker, prepareToolBatch } from "./tool_batch.js";
+import { recoveryText } from "../tools/recovery.js";
 
 /** Synthetic user message appended after a length-truncated reply. */
 const AUTO_CONTINUE_PROMPT = "请从上次中断处继续。";
@@ -198,8 +200,10 @@ export class TurnRunner {
     if (!gateway || typeof gateway.stream !== "function") throw new Error("TurnRunner 需要带 stream() 的 gateway");
     if (!tools || typeof tools.executeBatch !== "function") throw new Error("TurnRunner 需要带 executeBatch() 的 tools");
 
-    this.compact = options.contextModel
-      ? createTurnCompactor({ session, gateway, model: options.contextModel })
+    this.contextModel = options.contextModel;
+    this.budget = this.contextModel ? createTurnBudget(this.contextModel) : null;
+    this.compact = this.contextModel
+      ? createTurnCompactor({ session, gateway, model: this.contextModel, budget: this.budget })
       : null;
     this.finalReportPrompt = options.finalReportPrompt || "";
     this.session = session;
@@ -341,6 +345,8 @@ export class TurnRunner {
     let autoContinueCount = 0;
     let announcedContinues = 0;
     let toolRepairs = 0;
+    let repeatedFailure = false;
+    let trackFailures = createFailureTracker();
     /** @type {"completed"|"max_steps"|"error"|"aborted"|null} */
     let exit = null;
 
@@ -348,6 +354,8 @@ export class TurnRunner {
       while (turn.steering.length) {
         const text = turn.steering.shift();
         if (!text.trim()) continue;
+        repeatedFailure = false;
+        trackFailures = createFailureTracker();
         session.appendMessage({ role: "user", content: text, synthetic: true, timestamp: now() });
         emit({ type: "steered", text });
       }
@@ -363,15 +371,64 @@ export class TurnRunner {
       }
     };
 
+    /**
+     * Snapshot memo (per turn): leafEntryId → messagesForModel() result.
+     * Entries are append-only and immutable, so the message list derivable at
+     * a given leaf never changes; every append moves the leaf, so a cache hit
+     * is provably the same derivation the row-at-a-time walk would rebuild.
+     * Used for session facades without modelSnapshot(), including hooks that
+     * request another derivation without advancing the branch.
+     * @type {Map<string|null, any[]>}
+     */
+    const leafMemo = new Map();
+    // Keep pixels only through the next model step (including transport retries).
+    // Persist text and artifact links, so snapshots/branches never copy the base64.
+    const pendingImages = new Map();
+    const withImages = (messages) => {
+      if (!pendingImages.size) return messages;
+      const out = messages.slice();
+      for (let i = out.length - 1; i >= 0; i--) {
+        const message = out[i];
+        if (message.role === "assistant") break; // call IDs can repeat across steps
+        if (message.role !== "tool") continue;
+        const pending = pendingImages.get(message.toolCallId);
+        if (pending && pending.toolName === message.toolName && pending.timestamp === message.timestamp) {
+          out[i] = { ...message, content: pending.content };
+        }
+      }
+      return out;
+    };
+    const deriveMessages = () => {
+      const leaf = session.leafEntryId ?? null;
+      const cached = leafMemo.get(leaf);
+      if (cached) return cached;
+      const derived = session.messagesForModel();
+      if (leafMemo.size >= 64) leafMemo.clear();
+      leafMemo.set(leaf, derived);
+      return derived;
+    };
+
     try {
       /* 1. announce the turn */
       emit({ type: "start", model });
 
       const userMessage = normalizeInput(input, now);
-      if (userMessage && !isAborted()) session.appendMessage(userMessage);
+      if (userMessage && !isAborted()) {
+        // An input that cannot fit even on its own must not poison subsequent
+        // turns. Never summarize away the user's current request.
+        const incoming = this.budget?.measure({
+          messages: [...inputMessages({ messages: [userMessage] }, this.contextModel)],
+        });
+        if (incoming?.overBudget) {
+          error = `输入超出上下文预算（${incoming.estimatedTokens}/${incoming.availableInputTokens} tokens），请缩短输入或减少附件。`;
+          exit = "error";
+        } else {
+          session.appendMessage(userMessage);
+        }
+      }
 
       /* 2. step loop */
-      while (steps < this.maxSteps) {
+      while (!exit && steps < this.maxSteps) {
         if (isAborted()) {
           exit = "aborted";
           break;
@@ -380,45 +437,74 @@ export class TurnRunner {
         // tool results are persisted, before this step's model call.
         if (steps > 0) flushSteering();
 
-        const reporting = Boolean(this.finalReportPrompt && steps === this.maxSteps - 1);
+        const reporting = repeatedFailure || Boolean(this.finalReportPrompt && steps === this.maxSteps - 1);
         if (reporting) {
-          session.appendMessage({ role: "user", content: this.finalReportPrompt, synthetic: true, timestamp: now() });
+          const content = repeatedFailure
+            ? "相同工具调用已连续失败。停止调用，简述已完成操作、未解决的原因和下一步所需信息。"
+            : this.finalReportPrompt;
+          session.appendMessage({ role: "user", content, synthetic: true, timestamp: now() });
         }
         const specs = reporting ? [] : (typeof this.toolSpecs === "function" ? this.toolSpecs() : this.toolSpecs) ?? [];
         const systemPrompt = typeof this.systemPrompt === "function" ? this.systemPrompt() ?? "" : this.systemPrompt ?? "";
-        const snapshot = session.modelSnapshot?.();
-        const messages = snapshot?.messages ?? session.messagesForModel();
+        let snapshot = session.modelSnapshot?.();
+        let messages = snapshot?.messages ?? deriveMessages();
         const request = { system: systemPrompt, tools: specs, signal: controller.signal };
-        if (this.compact) {
-          const outcome = await this.compact({ snapshot, ...request });
-          if (outcome.reason === "summary_failed" && !isAborted()) {
-            emit({ type: "compaction_failed", error: outcome.error });
-          }
-        }
-        if (isAborted()) {
-          exit = "aborted";
-          break;
-        }
-        const changed = () => !snapshot || session.leafEntryId !== snapshot.leafEntryId;
-        let effectiveMessages = changed() ? session.messagesForModel() : messages;
+        // A hook may add messages or compact the session. Budget the resulting
+        // request, including ephemeral images, immediately before dispatch.
         if (this.hooks.onBeforeModel) {
           await callHook("onBeforeModel", {
-            turnId, step: steps + 1, modelId: model, ...request, messages: effectiveMessages,
+            turnId, step: steps + 1, modelId: model, ...request, messages,
           });
-          if (changed()) effectiveMessages = session.messagesForModel();
+          if (!snapshot || session.leafEntryId !== snapshot.leafEntryId) {
+            snapshot = session.modelSnapshot?.();
+            messages = snapshot?.messages ?? deriveMessages();
+          } else if (this.compact) {
+            // A hook can edit its view in place. It no longer qualifies for
+            // the immutable branch / tool-spec estimate caches.
+            messages = messages.slice();
+            request.tools = specs.slice();
+          }
+        }
+        let promptEstimate;
+        if (this.compact) {
+          const outcome = await this.compact({ snapshot, messages, ...request, withImages });
+          if (isAborted()) {
+            exit = "aborted";
+            break;
+          }
+          if (outcome.usage) {
+            usage = sumUsage(usage, outcome.usage);
+            emit({ type: "usage_sample", usage, stepUsage: outcome.usage, model });
+          }
+          if (["summary_failed", "empty_summary"].includes(outcome.reason)) {
+            emit({ type: "compaction_failed", error: outcome.error || "摘要为空" });
+          }
+          const measured = outcome.finalMeasurement;
+          if (measured.overBudget) {
+            error = `上下文超出输入预算（${measured.effectiveTokens}/${measured.availableInputTokens} tokens），请缩短输入或减少附件、工具。`;
+            if (outcome.error) error += ` 压缩失败：${outcome.error}`;
+            exit = "error";
+            break;
+          }
+          promptEstimate = measured.estimatedTokens;
+          request.maxOutputTokens = outcome.maxOutputTokens;
+          messages = outcome.messages;
+        } else {
+          messages = withImages(messages);
         }
 
         textDeltas.length = 0;
         const step = await runModelStep({
           gateway: this.gateway,
           request: {
-            ...request, messages: effectiveMessages, sessionKey: session.id,
+            ...request, messages, sessionKey: session.id,
             modelId: model || undefined,
             ...(this.thinkingLevel ? { thinkingLevel: this.thinkingLevel } : {}),
           },
           maxRetries: this.maxRetries, retryDelayMs: this.retryDelayMs,
           sleep: this.sleep, now, emit, textDeltas,
         });
+        pendingImages.clear();
         if (isAborted() || step.aborted) {
           exit = "aborted";
           break;
@@ -438,7 +524,7 @@ export class TurnRunner {
         }
         const prepared = prepareToolBatch(assistantMessage);
         if (!prepared.error && !prepared.calls.length && !contentText(prepared.content).trim()) {
-          error = "模型返回了空响应";
+          error = reason === STOP_REASONS.LENGTH ? "模型输出被截断，未返回有效内容" : "模型返回了空响应";
           exit = "error";
           break;
         }
@@ -449,7 +535,7 @@ export class TurnRunner {
         if (prepared.error || (reporting && prepared.calls.length)) {
           emit({ type: "usage_sample", usage, stepUsage, model });
           if (reporting || steps >= this.maxSteps || toolRepairs >= KERNEL_DEFAULTS.maxToolRepairs) {
-            error = reporting ? "max_steps" : prepared.error;
+            error = repeatedFailure ? "相同工具调用连续失败" : reporting ? "max_steps" : prepared.error;
             exit = "error";
             break;
           }
@@ -465,6 +551,7 @@ export class TurnRunner {
         toolRepairs = 0;
         const { content, calls: toolCallBlocks } = prepared;
         assistantMessage.content = content;
+        if (promptEstimate !== undefined) assistantMessage.promptEstimate = promptEstimate;
         textDeltas.length = 0;
         session.appendMessage(assistantMessage);
 
@@ -488,7 +575,12 @@ export class TurnRunner {
           }
           if (turn.steering.length) continue;
           const stopReason = assistantMessage.stopReason;
-          if (stopReason === STOP_REASONS.LENGTH && autoContinueCount < this.maxAutoContinue) {
+          if (stopReason === STOP_REASONS.LENGTH) {
+            if (autoContinueCount >= this.maxAutoContinue || steps >= this.maxSteps) {
+              error = "模型输出被截断，已达自动续写或步数上限，任务未完成";
+              exit = "error";
+              break;
+            }
             autoContinueCount += 1;
             session.appendMessage({
               role: "user",
@@ -499,7 +591,7 @@ export class TurnRunner {
             continue;
           }
           if (
-            stopReason === STOP_REASONS.STOP
+            !reporting && stopReason === STOP_REASONS.STOP
             && announcedContinues < this.maxAnnouncedContinues
             && announcedNextStep(stepText)
           ) {
@@ -548,6 +640,14 @@ export class TurnRunner {
         }
 
         const resultList = Array.isArray(results) ? results : [];
+        /**
+         * Build the whole tool-message batch first, then persist it in ONE
+         * transaction (session.appendMessages), then report per result. The
+         * per-channel event order is unchanged: one tool_end per call in call
+         * order, one entry_appended per message in append order.
+         * @type {Array<{ record: any, toolName: string, toolCallId: string, isError: boolean, durationMs: number, summary: string, message: any }>}
+         */
+        const toolResults = [];
         for (let index = 0; index < batch.length; index += 1) {
           const call = batch[index];
           const record = records[index];
@@ -556,39 +656,73 @@ export class TurnRunner {
             : {
               toolCallId: call.id,
               toolName: call.name,
-              content: [{ type: "text", text: error || "工具未返回结果" }],
+              content: [{ type: "text", text: (error || "工具未返回结果") + "。执行状态未知，先核实结果，勿重复写入。" }],
               isError: true,
               durationMs: 0,
             };
           const blocks = normalizeContentBlocks(result.content);
           const isError = result.isError === true;
+          if (isError && result.recovery) {
+            const hint = recoveryText(result.recovery);
+            if (blocks[0]?.type === "text") blocks[0] = { ...blocks[0], text: hint + "\n" + blocks[0].text };
+            else blocks.unshift({ type: "text", text: hint });
+          }
           const { name: toolName, id: toolCallId } = call;
-          session.appendMessage({
-            role: "tool",
-            toolCallId,
-            toolName,
-            content: blocks,
-            isError,
-            ...(result.details !== undefined ? { details: result.details } : {}),
-            timestamp: now(),
-          });
           const reported = Number(result.durationMs);
           const durationMs = Number.isFinite(reported) && reported >= 0
             ? reported
             : Math.max(0, now() - record.started_at);
-          const summary = previewText(contentText(blocks));
+          toolResults.push({
+            record,
+            toolName,
+            toolCallId,
+            isError,
+            durationMs,
+            summary: previewText(contentText(blocks)),
+            message: {
+              role: "tool",
+              toolCallId,
+              toolName,
+              content: blocks,
+              isError,
+              ...(result.details !== undefined ? { details: result.details } : {}),
+              timestamp: now(),
+            },
+          });
+        }
+        if (toolResults.length) {
+          repeatedFailure = trackFailures(batch, toolResults);
+          const failed = toolResults.find((item) => item.isError);
+          if (failed && toolResults.some((item) => !item.isError)) {
+            failed.message.content.push({ type: "text", text: "本批部分成功，仅修正失败项，勿重放成功操作。" });
+          }
+          const filterImages = createImageFilter(null, { staging: true });
+          const messages = toolResults.map((item) => {
+            const message = filterImages(item.message);
+            if (!hasImage(message.content)) return message;
+            pendingImages.set(message.toolCallId, message);
+            return historicalToolMessage(message);
+          });
+          if (typeof session.appendMessages === "function") {
+            session.appendMessages(messages);
+          } else {
+            // Facade without the batch API: keep the per-message path.
+            for (const message of messages) session.appendMessage(message);
+          }
+        }
+        for (const item of toolResults) {
           emit({
             type: "tool_end",
-            tool: toolName,
-            toolCallId,
-            error: isError,
-            ms: durationMs,
-            result: summary,
+            tool: item.toolName,
+            toolCallId: item.toolCallId,
+            error: item.isError,
+            ms: item.durationMs,
+            result: item.summary,
           });
-          record.ok = !isError;
-          record.ms = durationMs;
-          record.result_summary = summary;
-          toolsUsed.push(toolName);
+          item.record.ok = !item.isError;
+          item.record.ms = item.durationMs;
+          item.record.result_summary = item.summary;
+          toolsUsed.push(item.toolName);
         }
         await finishStep();
         if (exit) break;

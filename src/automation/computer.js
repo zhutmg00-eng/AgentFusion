@@ -22,6 +22,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { DATA_ROOT, DIRS, assertNotC, buildIsolatedChildEnv } from "../config.js";
 import { createLogger } from "../log.js";
+import { MAX_IMAGE_BYTES } from "../kernel/model/tool_images.js";
 
 const execFileAsync = promisify(execFile);
 const log = createLogger("automation.computer");
@@ -521,6 +522,7 @@ export class ComputerDriver {
         base64: remote?.base64 || null,
         width: remote?.width || null,
         height: remote?.height || null,
+        origin: remote?.origin || null,
       };
     }
 
@@ -554,7 +556,7 @@ export class ComputerDriver {
     }
 
     let base64 = null;
-    if (fs.existsSync(filePath)) {
+    if (fs.existsSync(filePath) && fs.statSync(filePath).size <= MAX_IMAGE_BYTES) {
       base64 = fs.readFileSync(filePath).toString("base64");
     }
     return {
@@ -944,7 +946,8 @@ export function createComputerTools({ driver, canUse, botId } = {}) {
         const dims = res.width && res.height ? ` (${res.width}x${res.height})` : "";
         const coords = res.origin ? `\n桌面坐标 = 截图像素坐标 + 原点 (${res.origin.x}, ${res.origin.y})。` : "";
         return ok(
-          `桌面截图已保存${dims}：${res.artifactUrl}\n本地文件：${res.filePath}${coords}`,
+          `桌面截图已保存${dims}：${res.artifactUrl}\n本地文件：${res.filePath}${coords}` +
+            (res.base64 ? "" : "\n图片过大或无法读取，未附画面。不能凭空推测坐标。"),
           { artifact_url: res.artifactUrl, filename: res.filename, width: res.width, height: res.height, origin: res.origin },
           res.base64,
         );

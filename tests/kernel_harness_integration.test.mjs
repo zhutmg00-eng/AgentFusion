@@ -27,6 +27,7 @@ import { getAgent } from "../src/harness/agents.js";
 import { closeKernelStores, kernelDbPath } from "../src/harness/kernel_backend.js";
 import { SessionStore } from "../src/kernel/session/store.js";
 import { TaskStore } from "../src/kernel/task/store.js";
+import { getTaskProfile } from "../src/kernel/task/profiles.js";
 
 const MODEL_ID = "deepseek-flash";
 const PARENT_PREAMBLE = "你是 AgentFusion 的主代理（单一 harness）";
@@ -449,6 +450,78 @@ test("两次请求分别记账，回合用量只累计一次", async (t) => {
   assert.equal(snap.messages.at(-1).meta.usage.total, 275);
 });
 
+function mockChildToolCall(t, agent, tool, args) {
+  return mockChatCompletions(t, (call) => {
+    if (call.hasToolResult) return sseFrames({ content: "完成。" }, "stop");
+    const delta = call.isChild
+      ? toolCallDelta("inspect", tool, args)
+      : toolCallDelta("delegate", "subagent", { agent, task: "核对材料" });
+    return sseFrames(delta, "tool_calls");
+  });
+}
+
+for (const [agent, tool, args, expected] of [
+  ["researcher", "task_file_read", { file_id: "f1" }, "附件正文"],
+  ["reviewer", "skill_invoke", { name: "audit" }, "核对原始证据"],
+  ["explore", "task_file_list", {}, "sample.txt"],
+  ["explore", "skill_list", {}, "audit"],
+]) {
+  test(`只读子任务 ${agent} 按子任务身份审批并执行 ${tool}`, async (t) => {
+    enableKernel(t);
+    const approvals = [];
+    const runner = new HarnessRunner({
+      engine: await offlineEngine(), sessionId: `readonly-${tool}`, model: MODEL_ID,
+      fileSpace: {
+        list: () => [{ file_id: "f1", path: "sample.txt" }],
+        indexText: () => "f1 sample.txt",
+        readPage: ({ fileId }) => ({ file_id: fileId, path: "sample.txt", total_lines: 1,
+          start_line: 1, end_line: 1, matched: true, content: "附件正文" }),
+      },
+      skills: { skills: [{ name: "audit", body: "核对原始证据" }] },
+      approval: { evaluate({ tool, ctx }) {
+        approvals.push([tool, ctx.botId]);
+        return { decision: "allow" };
+      } },
+    });
+    t.after(() => runner.dispose());
+    const calls = mockChildToolCall(t, agent, tool, args);
+    const result = await runner.run({ prompt: "委派核对材料" });
+    assert.equal(result.error, undefined);
+    const children = calls.filter((call) => call.isChild);
+    const names = ["read", "grep", "find", "ls", "task_file_list", "task_file_read", "skill_list", "skill_invoke"].sort();
+    assert.deepEqual([...getAgent(agent).tools].sort(), names);
+    assert.deepEqual([...getTaskProfile(agent).tools].sort(), names);
+    assert.deepEqual(children[0].tools.slice().sort(), names);
+    assert.doesNotMatch(children[0].system, /修改用 edit\/write|用 memory 工具/);
+    const task = runner.session._taskManager.list({ threadId: runner.sessionId })[0];
+    assert.ok(approvals.some(([name, bot]) => name === tool && bot === task.id));
+    assert.ok(children[1].messages.some((m) => m.role === "tool" && m.content.includes(expected)));
+  });
+}
+
+test("只读子任务仍受父级禁用、注册只读标记和审批拒绝约束", async (t) => {
+  enableKernel(t);
+  let reads = 0;
+  const runner = new HarnessRunner({
+    engine: await offlineEngine(), sessionId: "readonly-limited", model: MODEL_ID,
+    disabledToolsets: ["skills"],
+    skills: { skills: [] },
+    fileSpace: { list: () => [], readPage: () => { reads++; } },
+    customTools: [{ name: "task_file_list", execute: async () => {} }],
+    approval: { evaluate: ({ tool }) => tool === "task_file_read"
+      ? { decision: "deny", reason: "附件访问被拒绝" }
+      : { decision: "allow" } },
+  });
+  t.after(() => runner.dispose());
+  const calls = mockChildToolCall(t, "reviewer", "task_file_read", { file_id: "f1" });
+  await runner.run({ prompt: "委派核对附件" });
+  assert.ok(calls[0].tools.includes("task_file_list"));
+  const children = calls.filter((call) => call.isChild);
+  assert.deepEqual(children[0].tools.slice().sort(), ["find", "grep", "ls", "read", "task_file_read"]);
+  assert.ok(children[1].messages.some((m) => m.role === "tool" && m.content.includes("附件访问被拒绝")));
+  assert.equal(reads, 0);
+});
+
 test("子任务使用自己的审批身份，无法发布父会话交付物", async (t) => {
   enableKernel(t);
   const engine = await offlineEngine();
@@ -475,4 +548,32 @@ test("子任务使用自己的审批身份，无法发布父会话交付物", as
   assert.ok(!child.tools.some((name) => ["subagent", "task_file_save", "task_file_move"].includes(name)));
   const task = runner.session._taskManager.list({ threadId: runner.sessionId })[0];
   assert.ok(approvals.some(([tool, bot]) => tool === "ls" && bot === task.id));
+});
+
+test("HarnessRunner: model sees a rejected ambiguous edit, stale match, success, and blocked replay", {timeout:30000}, async t => {
+  enableKernel(t);
+  const fs = await import("node:fs/promises");
+  const cwd = await fs.mkdtemp(path.join(TEST_DATA_ROOT, "edit-work-"));
+  const name = "fixture.txt", file = path.join(cwd,name);
+  await fs.writeFile(file, "initial", "utf8");
+  const runner = new HarnessRunner({engine:await offlineEngine(), sessionId:"kernel-edit-recovery-http", model:MODEL_ID,
+    project:{root_path:cwd}, approval:{evaluate:()=>({decision:"allow"})}});
+  t.after(()=>runner.dispose());
+  const actions = ['[{"oldText":"stale","oldText":"initial","newText":"unexpected"}]',
+    [{oldText:"missing",newText:"final"}], [{oldText:"initial",newText:"final"}], [{oldText:"initial",newText:"final"}]];
+  const calls = mockChatCompletions(t, (_, all) => {
+    const i=all.length-1;
+    return i<actions.length ? sseFrames(toolCallDelta("edit_"+i,"edit",{path:name, edits:actions[i]}),"tool_calls") :
+      sseFrames({role:"assistant",content:"Verified."},"stop");
+  });
+  const result = await runner.run({prompt:"Fix and verify only the test file."});
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.toolCalls.map(x=>x.ok), [false,false,true,false]);
+  assert.equal(await fs.readFile(file,"utf8"),"final");
+  assert.equal(calls.length,5);
+  const outputs = calls.at(-1).messages.filter(m=>m.role==="tool");
+  assert.deepEqual(outputs.map(m=>m.tool_call_id),["edit_0","edit_1","edit_2","edit_3"]);
+  assert.match(outputs[0].content, /arguments.*未执行/u);
+  assert.match(outputs[1].content, /arguments.*已调用工具/u);
+  assert.match(outputs[3].content, /已成功/u);
 });

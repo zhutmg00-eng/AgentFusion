@@ -2,14 +2,32 @@
  * HarnessManager — owns live HarnessSession instances and restores them from SQLite.
  *
  * There is no room/chief/DM split anymore: every task or chat is a harness session.
+ *
+ * 千会话扩展性 (1000 sessions × tens of thousands of messages):
+ *  - summaries() serves cached, frozen summary objects and only rebuilds the
+ *    sessions that actually changed. Invalidation rides the event bus: every
+ *    summary-relevant mutation inside HarnessSession / FileSpace publishes a
+ *    `session.<id>.*` event (message, state_changed, updated, file_saved, …),
+ *    so the manager's subscription is the natural dirty signal. A list refresh
+ *    over 1000 idle sessions now costs 0 SQL instead of 1000×(message scan +
+ *    file-list query). The payload shape and ordering are byte-identical to the
+ *    uncached path — the cache stores exactly what session.summary() returned.
+ *  - delete() cascades to kernel.db (kernel_sessions/kernel_entries rows of
+ *    `kernel:<id>:<runnerKey>`) and drops the dead thread's event rows.
  */
 import crypto from "node:crypto";
+import fs from "node:fs";
 import { createLogger } from "../log.js";
 import { HarnessSession } from "./session.js";
 import { DEFAULT_PRESET_KEY, getPreset } from "./presets.js";
+import { kernelDbPath } from "./kernel_backend.js";
+import { SessionStore } from "../kernel/session/store.js";
 
 const log = createLogger("harness.manager");
 const BUSY_STATES = new Set(["queued", "running"]);
+
+/** Deferred one-time orphan purge after restore(): boot stays snappy. */
+const ORPHAN_KERNEL_PURGE_DELAY_MS = 30_000;
 
 function nowIso() {
   return new Date().toISOString();
@@ -21,6 +39,59 @@ function newSessionId(taken) {
     if (!taken.has(id)) return id;
   }
   return `s-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** Newest-first ordering of session summaries (unchanged from the uncached path). */
+function summaryOrder(a, b) {
+  return String(b.last_message_at || b.updated_at || b.created_at || "")
+    .localeCompare(String(a.last_message_at || a.updated_at || a.created_at || ""));
+}
+
+/** Freeze a summary and its nested objects so cached copies cannot be mutated by consumers. */
+function deepFreezeSummary(value) {
+  if (!value || typeof value !== "object") return value;
+  for (const child of Object.values(value)) {
+    if (child && typeof child === "object" && !Object.isFrozen(child)) deepFreezeSummary(child);
+  }
+  return Object.freeze(value);
+}
+
+/** Duck-type the kernel SessionStore surface the cascade needs. */
+function isKernelStore(store) {
+  return Boolean(store) && Boolean(store.db) &&
+    typeof store.listSessions === "function" &&
+    typeof store.getSession === "function" &&
+    typeof store.deleteSession === "function";
+}
+
+/** Escape a LIKE pattern body (%/_/\) for use with `ESCAPE '\'`. */
+function escapeLike(text) {
+  return String(text).replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/**
+ * Delete every `kernel:<sessionId>:<runnerKey>` session row (and its entry tree)
+ * through one SessionStore. Goes through the store API (not raw SQL) so the
+ * store's in-memory session cache stays coherent — deleteSession evicts what it
+ * deletes. Returns how many sessions/entries went away.
+ */
+function purgeKernelSessionsFor(store, sessionId) {
+  const prefix = `kernel:${String(sessionId)}:`;
+  const pattern = `${escapeLike(prefix)}%`;
+  // store.prepare (not store.db.prepare) so the statements join the store's cache.
+  const rows = store
+    .prepare("SELECT session_id FROM kernel_sessions WHERE session_id LIKE ? ESCAPE '\\' ORDER BY session_id ASC")
+    .all(pattern);
+  const targets = rows
+    .map((row) => String(row?.session_id || ""))
+    .filter((kernelId) => kernelId.startsWith(prefix));
+  let entries = 0;
+  if (targets.length) {
+    const countEntries = store.prepare("SELECT COUNT(*) AS n FROM kernel_entries WHERE session_id = ?");
+    for (const kernelId of targets) entries += Number(countEntries.get(kernelId)?.n || 0);
+    for (const kernelId of targets) store.deleteSession(kernelId);
+  }
+  return { sessions: targets.length, entries };
 }
 
 export class HarnessManager {
@@ -40,6 +111,30 @@ export class HarnessManager {
     this._runnerFactory = typeof deps.runnerFactory === "function" ? deps.runnerFactory : null;
     /** @type {Map<string, HarnessSession>} */
     this.sessions = new Map();
+
+    /* ---- summary cache (see file header) ---------------------------------- */
+    /** @type {Map<string, object>} session_id → frozen summary */
+    this._summaryCache = new Map();
+    /** @type {Set<string>} session ids whose cached summary is stale */
+    this._dirtySummaries = new Set();
+    // Caching is only safe with the invalidation signal: every summary-relevant
+    // mutation publishes a session.<id>.* event through this bus. Without a bus
+    // (some tests / injected setups) we keep computing fresh summaries.
+    this._summaryCacheEnabled = Boolean(this.events && typeof this.events.subscribe === "function");
+    this._unsubscribeEvents = this._summaryCacheEnabled
+      ? this.events.subscribe((evt) => this._onSessionEvent(evt))
+      : null;
+
+    /* ---- kernel-side cascade ---------------------------------------------- */
+    /** Shared kernel SessionStore (kernel_backend's per-process singleton),
+     *  captured opportunistically from any live runner backend. */
+    this._kernelStoreRef = null;
+    /** Manager-owned SessionStore for the no-backend fallback path only. */
+    this._ownKernelStore = null;
+    this._orphanPurgeDelayMs = deps.orphanPurgeDelayMs === undefined
+      ? ORPHAN_KERNEL_PURGE_DELAY_MS
+      : Math.max(0, Number(deps.orphanPurgeDelayMs) || 0);
+    this._orphanPurgeScheduled = false;
   }
 
   _sessionDeps() {
@@ -81,6 +176,7 @@ export class HarnessManager {
       }
     }
     log.info(`restored ${this.sessions.size} harness session(s)`);
+    this._scheduleOrphanKernelPurge();
     return this;
   }
 
@@ -144,18 +240,52 @@ export class HarnessManager {
     return Array.from(this.sessions.values());
   }
 
+  /**
+   * Summaries of all live sessions, newest-first. With the event bus wired this
+   * serves frozen cached summaries and rebuilds only the dirty sessions; the
+   * objects, field shapes and ordering are identical to the always-fresh path.
+   */
   summaries() {
-    return this.list().map((session) => session.summary())
-      .sort((a, b) => String(b.last_message_at || b.updated_at || b.created_at || "").localeCompare(String(a.last_message_at || a.updated_at || a.created_at || "")));
+    const sessions = this.list();
+    if (!this._summaryCacheEnabled) {
+      return sessions.map((session) => session.summary()).sort(summaryOrder);
+    }
+    for (const session of sessions) {
+      const id = session.session_id;
+      // Always clear the dirty flag (an `||` here would short-circuit the
+      // delete on a cache miss and leave the session permanently dirty).
+      const wasDirty = this._dirtySummaries.delete(id);
+      if (wasDirty || !this._summaryCache.has(id)) {
+        this._summaryCache.set(id, deepFreezeSummary(session.summary()));
+      }
+    }
+    // Drop cache entries of sessions that vanished outside delete() (defensive).
+    if (this._summaryCache.size !== sessions.length) {
+      const live = new Set(sessions.map((session) => session.session_id));
+      for (const id of Array.from(this._summaryCache.keys())) {
+        if (!live.has(id)) this._summaryCache.delete(id);
+      }
+    }
+    return sessions
+      .map((session) => this._summaryCache.get(session.session_id))
+      .sort(summaryOrder);
   }
 
   snapshots() {
     return this.list().map((session) => session.snapshot());
   }
 
+  /**
+   * Delete a session: fusion tables, kernel-side rows, the thread's events and
+   * the summary cache entry all go together. The `session.<id>.deleted`
+   * tombstone is published AFTER the event cleanup, so exactly one row — the
+   * deletion record — survives for the thread.
+   */
   delete(sessionId) {
     const id = String(sessionId);
     const session = this.sessions.get(id);
+    // Capture a kernel store handle BEFORE dispose nulls the runner's backend.
+    const kernelStore = this._kernelStoreRef || this._probeKernelStore();
     if (session) {
       try {
         session.dispose();
@@ -169,6 +299,17 @@ export class HarnessManager {
     } catch (err) {
       log.warn("deleteHarnessSession failed:", err?.message || err);
     }
+    const kernelReport = this._deleteKernelSessions(id, kernelStore);
+    if (kernelReport.sessions > 0) {
+      log.info(`kernel cascade removed ${kernelReport.sessions} kernel session(s) for ${id}`);
+    }
+    try {
+      this.store?.deleteThreadEvents?.(`session:${id}`);
+    } catch (err) {
+      log.warn("deleteThreadEvents failed:", err?.message || err);
+    }
+    this._summaryCache.delete(id);
+    this._dirtySummaries.delete(id);
     void this.events?.publish?.({
       topic: `session.${id}.deleted`,
       sender: "server",
@@ -176,6 +317,219 @@ export class HarnessManager {
       thread_id: `session:${id}`,
     });
     return { ok: true, session_id: id };
+  }
+
+  /* --------------------------------------------- summary cache invalidation */
+
+  /**
+   * Event-bus listener: any persisted or ephemeral `session.<id>.*` event marks
+   * that session's cached summary dirty. Over-invalidation is free (the next
+   * summaries() just recomputes); under-invalidation would serve stale data,
+   * so the match is deliberately broad (topic prefix OR thread id).
+   */
+  _onSessionEvent(evt) {
+    if (!evt) return;
+    let id = null;
+    const topic = String(evt.topic || "");
+    if (topic.startsWith("session.")) {
+      const rest = topic.slice("session.".length);
+      const dot = rest.lastIndexOf(".");
+      if (dot > 0) id = rest.slice(0, dot);
+    }
+    if (!id && evt.thread_id !== undefined && evt.thread_id !== null) {
+      const thread = String(evt.thread_id);
+      if (thread.startsWith("session:")) id = thread.slice("session:".length);
+    }
+    if (id && this.sessions.has(id)) {
+      this._dirtySummaries.add(id);
+      this._probeKernelStore();
+    }
+  }
+
+  /* -------------------------------------------------- kernel-side cascade */
+
+  /**
+   * Find a live runner backend and return the SessionStore it shares. Backends
+   * exist only while turns run, and every turn publishes session events, so the
+   * probe in _onSessionEvent captures the shared instance as soon as any kernel
+   * traffic happens. Cheap no-op once captured.
+   */
+  _probeKernelStore() {
+    if (this._kernelStoreRef) return this._kernelStoreRef;
+    for (const session of this.sessions.values()) {
+      const store = session?._runner?.session?.store;
+      if (isKernelStore(store)) {
+        this._kernelStoreRef = store;
+        return store;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The SessionStore to run kernel-side deletes through.
+   *
+   * Preference order:
+   *   1. a live runner backend's store — kernel_backend keeps exactly ONE
+   *      SessionStore per db file per process, so any live backend hands us
+   *      that shared instance; deleting through it keeps its write-through
+   *      session cache coherent (deleteSession evicts what it deletes).
+   *   2. a remembered instance from an earlier probe/delete (kernel_backend
+   *      never drops it before closeKernelStores, which only runs in tests or
+   *      at shutdown).
+   *   3. our own connection, opened only when kernel.db already exists. This
+   *      is reached only while no kernel backend has ever been alive in this
+   *      process (probes run on every session event), i.e. when no other
+   *      SessionStore instance can hold cached rows for the ids we delete —
+   *      so the fallback can never leave a stale record in another cache.
+   */
+  _kernelStoreForCascade() {
+    const shared = this._kernelStoreRef || this._probeKernelStore();
+    if (shared) return shared;
+    if (!this._ownKernelStore) {
+      let dbPath = null;
+      try {
+        dbPath = kernelDbPath();
+      } catch {
+        dbPath = null;
+      }
+      // No kernel.db → no kernel rows → nothing to cascade (and we must not
+      // create the file just to delete from it).
+      if (!dbPath || !fs.existsSync(dbPath)) return null;
+      try {
+        this._ownKernelStore = new SessionStore({ dbPath });
+      } catch (err) {
+        log.warn("open kernel store for cascade delete failed:", err?.message || err);
+        return null;
+      }
+    }
+    return this._ownKernelStore;
+  }
+
+  /** kernel.db cascade for one harness session: `kernel:<id>:<runnerKey>` rows + entries. */
+  _deleteKernelSessions(sessionId, kernelStore) {
+    let store = kernelStore || this._kernelStoreForCascade();
+    if (!store) return { sessions: 0, entries: 0 };
+    try {
+      return purgeKernelSessionsFor(store, sessionId);
+    } catch (err) {
+      // The remembered instance went bad under us (tests call closeKernelStores
+      // between phases). Drop our reference and retry once on a fresh store —
+      // after closeKernelStores every SessionStore cache is empty, so a fresh
+      // connection cannot leave stale records behind either.
+      log.warn("kernel cascade delete failed, retrying on a fresh store:", err?.message || err);
+      if (this._kernelStoreRef === store) this._kernelStoreRef = null;
+      if (this._ownKernelStore === store) {
+        this._ownKernelStore = null;
+        try {
+          store.close?.();
+        } catch {
+          /* already closed */
+        }
+      }
+      store = this._kernelStoreForCascade();
+      if (!store) return { sessions: 0, entries: 0, error: err?.message || String(err) };
+      try {
+        return purgeKernelSessionsFor(store, sessionId);
+      } catch (err2) {
+        log.warn("kernel cascade delete failed:", err2?.message || err2);
+        return { sessions: 0, entries: 0, error: err2?.message || String(err2) };
+      }
+    }
+  }
+
+  /* ------------------------------------------------------ orphan cleanup */
+
+  /**
+   * One-time, idempotent cleanup for kernel data whose fusion session is gone —
+   * the residue the pre-cascade delete path left behind in older databases:
+   *   - kernel.db `kernel:<sid>:<runnerKey>` sessions (+ their entry trees)
+   *   - fusion.db `session:<sid>` event threads
+   * Sessions still present in fusion.db are kept untouched, as are task-side
+   * kernel sessions (`task:<id>`), which belong to the task runtime. Safe to
+   * call any time; restore() schedules one deferred run per process.
+   *
+   * @returns {{kernel_sessions:number, kernel_entries:number, events:number, checked:number}}
+   */
+  purgeOrphanKernelData() {
+    const report = { kernel_sessions: 0, kernel_entries: 0, events: 0, checked: 0 };
+    if (!this.store) return report;
+    const kernelStore = this._kernelStoreForCascade();
+    if (kernelStore) {
+      const rows = kernelStore
+        .prepare("SELECT session_id FROM kernel_sessions WHERE session_id LIKE 'kernel:%' ESCAPE '\\' ORDER BY session_id ASC")
+        .all();
+      const dead = [];
+      for (const row of rows) {
+        const kernelId = String(row?.session_id || "");
+        // kernel:<sid>:<runnerKey> — harness session ids never contain ':'.
+        const rest = kernelId.slice("kernel:".length);
+        const cut = rest.lastIndexOf(":");
+        const sid = cut > 0 ? rest.slice(0, cut) : null;
+        report.checked += 1;
+        if (!sid) continue;
+        // An unreadable fusion store keeps the row (never delete on doubt).
+        let exists = true;
+        try {
+          exists = Boolean(this.store.getHarnessSession(sid));
+        } catch {
+          exists = true;
+        }
+        if (!exists) dead.push(kernelId);
+      }
+      if (dead.length) {
+        const countEntries = kernelStore.prepare("SELECT COUNT(*) AS n FROM kernel_entries WHERE session_id = ?");
+        for (const kernelId of dead) {
+          try {
+            report.kernel_entries += Number(countEntries.get(kernelId)?.n || 0);
+            kernelStore.deleteSession(kernelId);
+            report.kernel_sessions += 1;
+          } catch (err) {
+            log.warn("orphan kernel session purge failed:", kernelId, err?.message || err);
+          }
+        }
+      }
+    }
+    try {
+      const threads = this.store
+        .prepare("SELECT DISTINCT thread_id FROM events WHERE thread_id LIKE 'session:%' ORDER BY thread_id ASC")
+        .all();
+      for (const row of threads) {
+        const threadId = String(row?.thread_id || "");
+        const sid = threadId.slice("session:".length);
+        if (!sid) continue;
+        let exists = true;
+        try {
+          exists = Boolean(this.store.getHarnessSession(sid));
+        } catch {
+          exists = true;
+        }
+        if (!exists) report.events += this.store.deleteThreadEvents(threadId);
+      }
+    } catch (err) {
+      log.warn("orphan event thread purge failed:", err?.message || err);
+    }
+    return report;
+  }
+
+  /** Deferred startup wiring for purgeOrphanKernelData (once per manager, unref'd). */
+  _scheduleOrphanKernelPurge() {
+    if (this._orphanPurgeScheduled || !this.store) return;
+    this._orphanPurgeScheduled = true;
+    const timer = setTimeout(() => {
+      try {
+        const report = this.purgeOrphanKernelData();
+        if (report.kernel_sessions || report.events) {
+          log.info(
+            `orphan kernel purge: ${report.kernel_sessions} kernel session(s), ` +
+            `${report.kernel_entries} entr(ies), ${report.events} event row(s) removed`,
+          );
+        }
+      } catch (err) {
+        log.warn("orphan kernel purge failed:", err?.message || err);
+      }
+    }, this._orphanPurgeDelayMs);
+    timer.unref?.();
   }
 
   dispose() {
@@ -187,6 +541,23 @@ export class HarnessManager {
       }
     }
     this.sessions.clear();
+    this._summaryCache.clear();
+    this._dirtySummaries.clear();
+    try {
+      this._unsubscribeEvents?.();
+    } catch {
+      /* ignore */
+    }
+    this._unsubscribeEvents = null;
+    // Own fallback connection only; the shared instance belongs to kernel_backend.
+    if (this._ownKernelStore) {
+      try {
+        this._ownKernelStore.close();
+      } catch {
+        /* ignore */
+      }
+      this._ownKernelStore = null;
+    }
   }
 }
 

@@ -18,6 +18,7 @@ import { createMemory } from "../src/memory.js";
 import { createEngine } from "../src/engine/runtime.js";
 import {
   agentSummary, agentSystemPrompt, builtinAgents, getAgent, listAgents, renderAgentCatalog, AGENT_NAME_RE,
+  resetAgentsCache,
 } from "../src/harness/agents.js";
 import { DEFAULT_PRESET_KEY, getPreset, listPresets, presetPrompt } from "../src/harness/presets.js";
 import { FileSpace, resolveSessionFilePath, sanitizeRelative, sessionFileRoot } from "../src/harness/files.js";
@@ -69,7 +70,10 @@ test("agent profiles: builtins, frontmatter discovery, user/project overrides", 
   fs.writeFileSync(projectFile, `---\nname: scout\ndescription: Project scout\ntools: all\n---\n\n你是项目级侦察代理。\n`, "utf8");
   fs.writeFileSync(path.join(DIRS.harnessAgents, "bad-name.md"), `---\nname: 9invalid\ndescription: ignored\n---\n`, "utf8");
   fs.writeFileSync(path.join(DIRS.harnessAgents, "no-desc.md"), `---\nname: nodesc\n---\n`, "utf8");
+  // listAgents 带 5s TTL 目录缓存：写盘后显式失效，保证本测试立即看到新文件。
+  resetAgentsCache();
   t.after(() => {
+    resetAgentsCache();
     for (const file of [userFile, projectFile, path.join(DIRS.harnessAgents, "bad-name.md"), path.join(DIRS.harnessAgents, "no-desc.md")]) {
       fs.rmSync(file, { force: true });
     }

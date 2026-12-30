@@ -26,6 +26,8 @@ import path from "node:path";
 import { DIRS } from "../config.js";
 import { createLogger } from "../log.js";
 import { builtinResearchPrompt, parseFrontmatter } from "../skills.js";
+import { READ_ONLY_TASK_TOOLS } from "../toolsets.js";
+import { READ_ONLY_TASK_GUIDE } from "../kernel/task/profiles.js";
 
 const log = createLogger("harness.agents");
 
@@ -33,8 +35,6 @@ export const SUBAGENT_PREAMBLE = `你是 AgentFusion 的子代理，在隔离的
 
 export const DEFAULT_AGENT_NAME = "worker";
 export const AGENT_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/;
-
-const READ_ONLY_TOOL_LIST = ["read", "grep", "find", "ls", "task_file_list", "task_file_read", "skill_list", "skill_invoke"];
 
 const BUILTIN_AGENTS = [
   {
@@ -62,15 +62,14 @@ const BUILTIN_AGENTS = [
   {
     name: "explore",
     description: "只读侦察子代理：快速检索代码库或材料，返回带文件路径/行号的压缩结论，不改任何文件。",
-    tools: READ_ONLY_TOOL_LIST,
+    tools: READ_ONLY_TASK_TOOLS,
     readOnly: true,
     model: null,
     thinkingLevel: null,
     source: "builtin",
     body: `你是只读侦察子代理（explore）。你的任务是在隔离上下文里快速定位事实，给主代理返回压缩后的结论。
 工作方式：
-- 用 read / grep / find / ls 检索当前工作区；需要读任务附件时用 task_file_list / task_file_read。
-- 只读：不修改文件、不执行会改变状态的命令。需要跑只读命令时优先用专用检索工具。
+${READ_ONLY_TASK_GUIDE}
 - 先广后深：先定位相关文件与入口，再读关键片段；不要整库盲读。
 - 每条结论都给出依据（文件路径:行号，或 file_id）。
 返回格式：
@@ -82,14 +81,14 @@ const BUILTIN_AGENTS = [
   {
     name: "reviewer",
     description: "只读审查子代理：检查代码、文档或交付物，按严重程度列出带证据的问题，不修改文件。",
-    tools: READ_ONLY_TOOL_LIST,
+    tools: READ_ONLY_TASK_TOOLS,
     readOnly: true,
     model: null,
     thinkingLevel: null,
     source: "builtin",
     body: `你是只读审查子代理（reviewer）。对照任务目标与验收标准审查产出，找出真实问题。
 工作方式：
-- 只读检查：read / grep / find / ls 以及 task_file_list / task_file_read；不修改文件。
+${READ_ONLY_TASK_GUIDE}
 - 每个发现都要有证据：文件路径:行号、具体文本或可复现步骤；不要凭印象下结论。
 - 区分「阻塞问题」「建议改进」「小问题」；没有发现问题就说明检查范围与未覆盖部分。
 - 不重复陈述做对的地方，除非需要交代检查覆盖范围。
@@ -102,7 +101,7 @@ const BUILTIN_AGENTS = [
   {
     name: "researcher",
     description: "深度调研子代理：按 deep-research 流程分线取证、交叉核对并输出带引用的发现，只读不写。",
-    tools: ["read", "grep", "find", "ls", "task_file_list", "task_file_read", "skill_list", "skill_invoke"],
+    tools: READ_ONLY_TASK_TOOLS,
     readOnly: true,
     model: null,
     thinkingLevel: null,
@@ -111,7 +110,7 @@ const BUILTIN_AGENTS = [
     body: `你是深度调研子代理（researcher）。在隔离上下文里完成一条或数条调研线，给主代理返回可核对的发现。
 工作方式：
 - 按内置 deep-research 流程先界定问题与证据标准，再分线取证；每条线控制工具步数并保存已验证部分。
-- 只使用已授权的只读材料：任务附件用 task_file_list / task_file_read 读取（引用 file_id），项目文件引用路径与行号。
+${READ_ONLY_TASK_GUIDE}
 - 没有可用的联网/搜索工具时明确说明「未联网，仅基于附件与项目材料」，不得假称已检索网页，不得运行命令变相联网。
 - 未打开的来源不能标成已核实；不捏造链接、原文或数字；冲突信息要交叉复核。
 返回格式：
@@ -205,11 +204,48 @@ export function builtinAgents() {
 }
 
 /**
+ * How long a discovered agent catalog stays in memory before the next
+ * `listAgents` re-reads the directories. Agent files are edited out of band
+ * (there is no writer API), so a short TTL keeps the per-request callers
+ * (server.js `/api/agents`, stats) off the disk while still picking up new
+ * files within seconds. Callers always get fresh copies, so a mutated return
+ * value can never poison the cache.
+ */
+const AGENTS_CACHE_TTL_MS = 5000;
+
+/** projectDir key → { expiresAt, agents }. */
+const agentsCache = new Map();
+
+/** Copy of one agent definition (the `tools` list is copied too). */
+function copyAgent(agent) {
+  return {
+    ...agent,
+    ...(Array.isArray(agent.tools) ? { tools: [...agent.tools] } : {}),
+  };
+}
+
+/** Forget the cached catalogs (tests, or right after writing agent files). */
+export function resetAgentsCache() {
+  agentsCache.clear();
+}
+
+/**
  * Discover every subagent profile.
+ *
+ * The directory scan (readdir + read + frontmatter parse per `.md`) is cached
+ * per `projectDir` for {@link AGENTS_CACHE_TTL_MS}; built-in definitions are
+ * always recomputed (pure JS, no I/O). A fresh copy per call keeps the
+ * historical contract that callers may freely mutate the result.
+ *
  * @param {{ projectDir?: string|null }} [options]
  * @returns {object[]} sorted by name
  */
 export function listAgents({ projectDir = null } = {}) {
+  const key = projectDir ? String(projectDir) : "";
+  const now = Date.now();
+  const cached = agentsCache.get(key);
+  if (cached && now < cached.expiresAt) return cached.agents.map(copyAgent);
+
   const byName = new Map();
   for (const agent of builtinAgents()) byName.set(agent.name, agent);
   for (const agent of agentsInDir(DIRS.harnessAgents, "user")) byName.set(agent.name, agent);
@@ -221,7 +257,9 @@ export function listAgents({ projectDir = null } = {}) {
       log.debug("project agent discovery failed:", err?.message || err);
     }
   }
-  return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const agents = Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
+  agentsCache.set(key, { expiresAt: now + AGENTS_CACHE_TTL_MS, agents });
+  return agents.map(copyAgent);
 }
 
 /** Resolve one profile by name (falls back to the default worker profile). */

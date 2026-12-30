@@ -17,6 +17,37 @@ import { createLogger } from "./log.js";
 
 const log = createLogger("store");
 
+/** Positive-integer env override helper (falls back to the default on garbage). */
+function positiveIntEnv(name, fallback) {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : fallback;
+}
+
+/**
+ * Lifecycle window for the append-only `events` table (千会话扩展性).
+ *
+ * Every turn appends message×2 + state_changed×3+ + updated×3+ (payload = the
+ * full session summary) + ~3 rows per tool call, so the table grows without
+ * bound and reaches GB size at the 1000-session scale. The retention rule is
+ * deliberately CONSERVATIVE — an event survives when it is among the newest
+ * `rows` events OR younger than `days` days (union: whichever keeps more).
+ * Only rows outside BOTH windows are deleted, always in `batchRows`-sized
+ * batches so no long transaction ever blocks a live turn.
+ *
+ * Consumers (verified): SSE Last-Event-ID replay is clamped to the newest 2000
+ * events, the thread-replay REST endpoint reads at most 5000 per thread, and
+ * the context monitor reads the newest 1001 per session — all comfortably
+ * inside this window. `rows` / `days` are overridable via env for operators.
+ */
+export const EVENT_RETENTION = Object.freeze({
+  rows: positiveIntEnv("FUSION_EVENT_RETENTION_ROWS", 50_000),
+  days: positiveIntEnv("FUSION_EVENT_RETENTION_DAYS", 30),
+  batchRows: 5_000,
+  /** Per-invocation batch cap so a first run on a GB-scale table yields back
+   *  the event loop instead of grinding through millions of rows at once. */
+  maxBatches: 400,
+});
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS rooms(
   room_id TEXT PRIMARY KEY,
@@ -657,6 +688,91 @@ export class Store {
     return Number(row?.m || 0);
   }
 
+  /**
+   * Delete every event row of one thread (harness session lifecycle: the thread
+   * `session:<id>` dies with its session). Batched like pruneEvents so a thread
+   * with very many rows never produces one long transaction. Returns the number
+   * of rows removed.
+   */
+  deleteThreadEvents(threadId) {
+    const id = String(threadId ?? "");
+    if (!id) return 0;
+    const del = this.prepare(
+      "DELETE FROM events WHERE seq IN (SELECT seq FROM events WHERE thread_id = ? ORDER BY seq ASC LIMIT ?)",
+    );
+    let deleted = 0;
+    for (let i = 0; i < EVENT_RETENTION.maxBatches; i += 1) {
+      const info = del.run(id, EVENT_RETENTION.batchRows);
+      const n = Number(info?.changes || 0);
+      deleted += n;
+      if (n < EVENT_RETENTION.batchRows) break;
+    }
+    return deleted;
+  }
+
+  /**
+   * Conservative lifecycle sweep of the events table — see EVENT_RETENTION.
+   *
+   * Semantics: keep the union of (newest `rows` events) and (events younger
+   * than `days` days); delete only what falls outside both windows. Idempotent:
+   * a second run finds nothing to delete. Watermark/progress land in the kv
+   * table (`events_pruned_total` / `events_prune_last`) so operators and the
+   * hourly sweep can report what happened.
+   *
+   * @param {{rows?:number, days?:number, batchRows?:number, maxBatches?:number}} [options]
+   * @returns {{deleted:number, batches:number, before:number, after:number,
+   *            cutoff_seq:number, cutoff_ts:number|null}}
+   */
+  pruneEvents(options = {}) {
+    const num = (value, fallback, min) =>
+      value === undefined || value === null ? fallback : Math.max(min, Math.trunc(Number(value) || 0));
+    const cfg = {
+      rows: Math.max(1, num(options.rows, EVENT_RETENTION.rows, 1)),
+      days: num(options.days, EVENT_RETENTION.days, 0),
+      batchRows: Math.max(1, num(options.batchRows, EVENT_RETENTION.batchRows, 1)),
+      maxBatches: Math.max(1, num(options.maxBatches, EVENT_RETENTION.maxBatches, 1)),
+    };
+    const before = Number(this.prepare("SELECT COUNT(*) AS n FROM events").get()?.n || 0);
+    const report = { deleted: 0, batches: 0, before, after: before, cutoff_seq: 0, cutoff_ts: null };
+    // Anchor = the `rows`-th newest event. Everything strictly newer is inside
+    // the row window and untouchable; fewer than `rows` events → nothing to do.
+    const anchor = this.prepare("SELECT seq FROM events ORDER BY seq DESC LIMIT 1 OFFSET ?").get(cfg.rows - 1);
+    const cutoffSeq = anchor ? Number(anchor.seq) : 0;
+    report.cutoff_seq = cutoffSeq;
+    if (cutoffSeq < 1) return report;
+    const cutoffTs = Date.now() / 1000 - cfg.days * 86400;
+    report.cutoff_ts = cutoffTs;
+    const del = this.prepare(
+      "DELETE FROM events WHERE seq IN (SELECT seq FROM events WHERE seq < ? AND ts <= ? ORDER BY seq ASC LIMIT ?)",
+    );
+    for (let i = 0; i < cfg.maxBatches; i += 1) {
+      const info = del.run(cutoffSeq, cutoffTs, cfg.batchRows);
+      const n = Number(info?.changes || 0);
+      if (!n) break;
+      report.deleted += n;
+      report.batches += 1;
+      if (n < cfg.batchRows) break;
+    }
+    if (report.deleted > 0) {
+      report.after = Number(this.prepare("SELECT COUNT(*) AS n FROM events").get()?.n || 0);
+      const prior = Number(this.getKV("events_pruned_total", 0)) || 0;
+      this.setKV("events_pruned_total", prior + report.deleted);
+      this.setKV("events_prune_last", {
+        at: nowIso(),
+        deleted: report.deleted,
+        remaining: report.after,
+        cutoff_seq: cutoffSeq,
+      });
+      // Recycle WAL space created by the mass delete; PASSIVE never blocks writers.
+      try {
+        this.db.exec("PRAGMA wal_checkpoint(PASSIVE)");
+      } catch {
+        /* best effort */
+      }
+    }
+    return report;
+  }
+
   /* ---------------------------------------------------------------- usage */
 
   addUsage({
@@ -1043,6 +1159,13 @@ export class Store {
     return this.upsertHarnessSession({ ...existing, ...patch, session_id: existing.session_id });
   }
 
+  /**
+   * Fusion-side session delete (four harness tables). The kernel-side cascade
+   * (kernel.db `kernel:<id>:*` sessions/entries) and the thread's event rows
+   * are cleaned by HarnessManager.delete — store.js must not import the kernel
+   * session store (dependency direction), so callers using this method
+   * directly only get the fusion tables cleaned.
+   */
   deleteHarnessSession(sessionId) {
     const id = String(sessionId);
     this.prepare("DELETE FROM harness_messages WHERE session_id = ?").run(id);
@@ -1082,6 +1205,40 @@ export class Store {
         SELECT * FROM harness_messages WHERE session_id = ? ORDER BY seq DESC LIMIT ?
       ) ORDER BY seq ASC
     `).all(id, max).map((row) => this._harnessMessageFromRow(row));
+  }
+
+  /**
+   * One backwards page of history for GET /api/sessions/:id/messages (前端并行
+   * 适配的分页端点). `before: null` returns the newest page; otherwise the page
+   * holds the newest `limit` messages with seq < before. Pages come back
+   * oldest-first (ascending), exactly like listHarnessMessages, so a UI can
+   * concatenate pages directly. Pure addition — the existing endpoints keep
+   * using listHarnessMessages.
+   */
+  listHarnessMessagesBefore(sessionId, { before = null, limit = 200 } = {}) {
+    const id = String(sessionId);
+    const max = Math.max(1, Math.min(Number(limit) || 200, 500));
+    const cursor = before === null || before === undefined ? null : Number(before);
+    const sql = cursor === null
+      ? `SELECT * FROM (
+           SELECT * FROM harness_messages WHERE session_id = ? ORDER BY seq DESC LIMIT ?
+         ) ORDER BY seq ASC`
+      : `SELECT * FROM (
+           SELECT * FROM harness_messages WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?
+         ) ORDER BY seq ASC`;
+    const rows = cursor === null
+      ? this.prepare(sql).all(id, max)
+      : this.prepare(sql).all(id, cursor, max);
+    return rows.map((row) => this._harnessMessageFromRow(row));
+  }
+
+  /** True when messages older than `seq` exist (drives `has_more` of the page endpoint). */
+  hasHarnessMessagesBefore(sessionId, seq) {
+    const cursor = Number(seq);
+    if (!Number.isFinite(cursor)) return false;
+    const row = this.prepare("SELECT 1 AS hit FROM harness_messages WHERE session_id = ? AND seq < ? LIMIT 1")
+      .get(String(sessionId), cursor);
+    return Boolean(row);
   }
 
   _harnessMessageFromRow(row) {

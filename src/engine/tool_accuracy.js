@@ -406,6 +406,80 @@ function coercePrimitive(val, targetType) {
   return { coerced: false, value: val, kind: null };
 }
 
+// Reject ambiguity only when repairing a *stringified* container. Ordinary
+// provider JSON objects are already decoded when they reach the executor.
+export class AmbiguousToolArgument extends Error {}
+
+function decimalKey(text) {
+  const [mantissa, exponent = "0"] = text.toLowerCase().split("e");
+  const [whole, fraction = ""] = mantissa.replace(/^-/, "").split(".");
+  const digits = (whole + fraction).replace(/^0+/, "");
+  if (!digits) return "0";
+  const significant = digits.replace(/0+$/, "");
+  return (mantissa.startsWith("-") ? "-" : "") + significant + "e" +
+    (Number(exponent) - fraction.length + (digits.length - significant.length));
+}
+
+function parseRepairContainer(raw) {
+  let decodedMembers = 0;
+  const parsed = JSON.parse(raw, (_key, value, context) => {
+    if (typeof value === "number" && (!Number.isFinite(value) ||
+        (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
+        (context.source !== String(value) && decimalKey(context.source) !== decimalKey(String(value))))) {
+      throw new AmbiguousToolArgument("数字无法无损转换，请按 Schema 提供可安全表示的数值。");
+    }
+    if (value && typeof value === "object" && !Array.isArray(value)) decodedMembers += Object.keys(value).length;
+    return value;
+  });
+  // JSON.parse keeps the last duplicate key. Count syntactic object members
+  // outside strings and compare with the decoded tree, including nested maps.
+  let sourceMembers = 0;
+  for (const token of raw.matchAll(/"(?:\\.|[^"\\])*"|:/gs)) if (token[0] === ":") sourceMembers++;
+  if (sourceMembers !== decodedMembers) throw new AmbiguousToolArgument("字符串化 JSON 含重复字段名，请只保留一个明确值。");
+  return parsed;
+}
+
+/**
+ * Kernel subset of the legacy repairs. Only try this on a schema mismatch.
+ * Never infer names, targets, units, defaults or missing values. Copy on
+ * change so the assistant transcript retains the original request.
+ */
+export function repairSchemaValue(value, schema, key = "") {
+  if (!schema || typeof schema.type !== "string" ||
+      /path|file|directory|^cwd$|target|dest|source|command|content|^(old|new)?text$|delete|remove|overwrite|force|recursive|confirm|approval|dry_?run/i.test(key)) {
+    return value;
+  }
+  const type = schema.type;
+  if (typeof value === "string" && type !== "string") {
+    const raw = value.trim();
+    if (type === "boolean" && /^(true|false)$/.test(raw)) return coercePrimitive(raw, type).value;
+    if ((type === "integer" || type === "number") && /^-?(0|[1-9]\d*)(\.\d+)?$/.test(raw)) {
+      const n = Number(raw);
+      if (String(n) === raw && (Number.isSafeInteger(n) || (type === "number" && !Number.isInteger(n)))) {
+        return coercePrimitive(raw, type).value;
+      }
+    }
+    if ((type === "array" && raw.startsWith("[")) || (type === "object" && raw.startsWith("{"))) {
+      try { value = parseRepairContainer(raw); }
+      catch (err) {
+        if (err instanceof AmbiguousToolArgument) throw err;
+        return value;
+      }
+    }
+  }
+  if (type === "array" && Array.isArray(value) && schema.items && !schema.prefixItems) {
+    return value.map((item) => repairSchemaValue(item, schema.items));
+  }
+  if (type === "object" && value && typeof value === "object" && !Array.isArray(value) && schema.properties) {
+    const out = { ...value };
+    for (const prop of Object.keys(value)) {
+      if (Object.hasOwn(schema.properties, prop)) out[prop] = repairSchemaValue(value[prop], schema.properties[prop], prop);
+    }
+    return out;
+  }
+  return value;
+}
+
 /** Coerce argument types safely based on JSON Schema property definitions (including stringified JSON objects/arrays). */
 function coerceBySchema(obj, schema, repairs) {
   const props = schema?.properties;
@@ -1319,8 +1393,11 @@ export class ToolLoopGuard {
     this.maxConsecutive = Math.max(2, Number(maxConsecutive) || 3);
     this.maxRepeatedFailures = Math.max(2, Number(maxRepeatedFailures) || 2);
     this.windowSize = Math.max(6, Number(windowSize) || 12);
-    /** @type {Array<{ tool: string, sig: string, ok: boolean|null, ts: number }>} */
+    /** @type {Array<{ tool: string, sig: string, ok: boolean|null, ts: number, callId?: string, mutating: boolean, path?: string, output?: string }>} */
     this._history = [];
+    // Successful writes must outlive the short exploration window.
+    this._writes = new Map();
+    this._lastMutation = null;
   }
 
   signature(toolName, args) {
@@ -1332,13 +1409,23 @@ export class ToolLoopGuard {
    * Check before executing a tool call.
    * @returns {{ blocked: boolean, reason?: string, count?: number }}
    */
-  check(toolName, args) {
+  check(toolName, args, { mutating = false, perCallConsent = false, callId } = {}) {
     const name = String(toolName || "");
     const sig = this.signature(name, args);
+    const target = typeof args?.path === "string" ? args.path : undefined;
+    if (mutating && !perCallConsent && (this._writes.get(target) === sig || this._lastMutation === sig)) {
+      return {
+        blocked: true, count: 2,
+        reason: `<tool_recovery_hint>${name} 相同操作已成功，本次未重复执行。请复用结果或只读核实当前状态。</tool_recovery_hint>`,
+      };
+    }
 
     // 1. Consecutive identical calls (even if previous ones succeeded — e.g. re-reading same slice forever)
     let consecutive = 0;
     for (let i = this._history.length - 1; i >= 0; i -= 1) {
+      // A previously consented foreground action is not authorisation for this
+      // one. Let a new request reach its one-time gate; still bound denied loops.
+      if (perCallConsent && this._history[i].ok === true) break;
       if (this._history[i].sig === sig) consecutive += 1;
       else break;
     }
@@ -1363,18 +1450,37 @@ export class ToolLoopGuard {
       };
     }
 
-    this._history.push({ tool: name, sig, ok: null, ts: Date.now() });
+    this._history.push({ tool: name, sig, ok: null, ts: Date.now(), callId, mutating, path: target });
     if (this._history.length > this.windowSize) {
       this._history.splice(0, this._history.length - this.windowSize);
     }
     return { blocked: false };
   }
 
-  recordOutcome(toolName, args, ok) {
+  recordOutcome(toolName, args, ok, callId, content) {
     const sig = this.signature(toolName, args);
     for (let i = this._history.length - 1; i >= 0; i -= 1) {
-      if (this._history[i].sig === sig && this._history[i].ok === null) {
-        this._history[i].ok = Boolean(ok);
+      const entry = this._history[i];
+      if (entry.sig === sig && entry.ok === null && (callId == null || entry.callId === callId)) {
+        entry.ok = Boolean(ok);
+        if (ok && entry.mutating) {
+          this._lastMutation = sig;
+          if (entry.path && (entry.tool === "write" || entry.tool === "edit")) {
+            this._writes.set(entry.path, sig);
+            // A successful write may have fixed a prior missing-file error.
+            this._history = this._history.filter((h) => h.path !== entry.path || h.mutating || h.ok !== false);
+          }
+        }
+        if (ok && !entry.mutating && Array.isArray(content)) {
+          // Polling a changing resource is progress. Keep only a digest.
+          const hash = crypto.createHash("sha256");
+          for (const block of content) hash.update(String(block?.text ?? block?.data ?? ""));
+          entry.output = hash.digest("hex");
+        }
+        // A successful retry starts a fresh run. Prior failures should
+        // neither consume the new failure budget nor block verification.
+        if (ok) this._history = this._history.filter((h) =>
+          h.sig !== sig || h.ok === null || (h.ok && h.output === entry.output));
         return;
       }
     }
@@ -1382,6 +1488,8 @@ export class ToolLoopGuard {
 
   reset() {
     this._history = [];
+    this._writes.clear();
+    this._lastMutation = null;
   }
 }
 

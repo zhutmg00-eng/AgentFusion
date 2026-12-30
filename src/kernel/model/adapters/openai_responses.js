@@ -13,6 +13,7 @@
  * @typedef {import("../../contracts.js").KernelAssistantMessage} KernelAssistantMessage
  */
 import { STOP_REASONS, emptyUsage } from "../../contracts.js";
+import { hasImage, inputMessages } from "../tool_images.js";
 
 const EMPTY_SCHEMA = Object.freeze({ type: "object", properties: Object.freeze({}) });
 const SSE_FRAME_SEPARATOR = /\r\n\r\n|\n\n|\r\r/;
@@ -64,6 +65,7 @@ function toInputContent(content, textType) {
     } else if (block.type === "image") {
       out.push({
         type: "input_image",
+        detail: "auto",
         image_url: `data:${String(block.mimeType || "image/png")};base64,${String(block.data ?? "")}`,
       });
     }
@@ -72,10 +74,9 @@ function toInputContent(content, textType) {
 }
 
 /** kernel message list → Responses `input` items. @param {any} request */
-function toResponsesInput(request) {
+function toResponsesInput(request, model) {
   const items = [];
-  for (const message of Array.isArray(request.messages) ? request.messages : []) {
-    if (!message || typeof message !== "object") continue;
+  for (const message of inputMessages(request, model)) {
     if (message.role === "user") {
       const content = toInputContent(message.content, "input_text");
       if (content.length) items.push({ role: "user", content });
@@ -98,7 +99,7 @@ function toResponsesInput(request) {
       items.push({
         type: "function_call_output",
         call_id: String(message.toolCallId ?? ""),
-        output: textOf(message.content),
+        output: hasImage(message.content) ? toInputContent(message.content, "input_text") : textOf(message.content),
       });
     }
   }
@@ -125,7 +126,7 @@ function buildResponsesBody(model, request) {
   const body = {
     model: String(model?.id ?? ""),
     stream: true,
-    input: toResponsesInput(request),
+    input: toResponsesInput(request, model),
   };
   const instructions = typeof request.system === "string" ? request.system : "";
   if (instructions) body.instructions = instructions;

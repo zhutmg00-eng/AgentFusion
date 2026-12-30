@@ -384,6 +384,7 @@ test("anthropic: thinking/text/tool_use SSE, cache usage fields and request shap
     }),
     eventFrame("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } }),
     eventFrame("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "let me think" } }),
+    eventFrame("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig" } }),
     eventFrame("content_block_stop", { type: "content_block_stop", index: 0 }),
     eventFrame("content_block_start", { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } }),
     eventFrame("content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Hel" } }),
@@ -461,7 +462,7 @@ test("anthropic: thinking/text/tool_use SSE, cache usage fields and request shap
   const finish = finishOf(events);
   assert.equal(finish.reason, "tool_calls");
   assert.deepEqual(finish.message.content, [
-    { type: "thinking", text: "let me think" },
+    { type: "thinking", text: "let me think", signature: "sig" },
     { type: "text", text: "Hello" },
     { type: "tool_call", id: "toolu_1", name: "read", args: { path: "a.txt" } },
   ]);
@@ -471,6 +472,23 @@ test("anthropic: thinking/text/tool_use SSE, cache usage fields and request shap
   assert.equal(finish.message.usage.output, 12);
   assert.equal(finish.message.usage.totalPromptTokens, 150);
   assert.equal(finish.message.usage.total, 162);
+});
+
+test("anthropic: thinking respects the explicit output reservation", async () => {
+  for (const maxOutputTokens of [512, 2048]) {
+    let body;
+    await collect(createAnthropicAdapter(), {
+      model: ANTHROPIC_MODEL, apiKey: "test",
+      request: { messages: [{ role: "user", content: "hi" }], thinkingLevel: "high", maxOutputTokens },
+      fetchImpl: async (_, init) => {
+        body = JSON.parse(init.body);
+        return jsonResponse({ error: { message: "offline" } }, { status: 400 });
+      },
+    });
+    assert.equal(body.max_tokens, maxOutputTokens);
+    if (maxOutputTokens < 1024) assert.equal(body.thinking.type, "disabled");
+    else assert.equal(body.thinking.budget_tokens, 1024);
+  }
 });
 
 test("anthropic: thinking disabled for off level, http errors and stream error events", async () => {

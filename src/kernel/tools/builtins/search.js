@@ -58,20 +58,18 @@ export function createGrepTool(cwd, options = {}) {
   return {
     name: "grep",
     label: "grep",
-    description:
-      "Search file contents for a pattern and return matching lines as `path:line: text` (context lines as " +
-      "`path-line: text`, groups separated by `--`). Pure JS implementation: `.git` and `node_modules` are " +
-      `skipped, binary files are ignored. Defaults: limit ${LIMITS.grepMatches} matches, 0 context lines.`,
+    description: "Search text contents and return path:line: text. Skips binary files, .git and node_modules.",
     parameters: {
       type: "object",
+      additionalProperties: false,
       properties: {
-        pattern: { type: "string", description: "Search pattern (regular expression, or a literal string with literal:true)" },
-        path: { type: "string", description: "File or directory to search (default: the working directory)" },
+        pattern: { type: "string", minLength: 1, description: "Search pattern (regular expression, or a literal string with literal:true)" },
+        path: { type: "string", pattern: "\\S", description: "File or directory to search (default: the working directory)" },
         glob: { type: "string", description: "Only search files whose relative path matches this glob, e.g. '*.ts' or '**/*.json'" },
         ignoreCase: { type: "boolean", description: "Case-insensitive search (default false)" },
         literal: { type: "boolean", description: "Treat pattern as a literal string instead of a regex (default false)" },
-        context: { type: "number", description: "Number of lines to show before and after each match (default 0)" },
-        limit: { type: "number", description: `Maximum number of matches to return (default ${LIMITS.grepMatches})` },
+        context: { type: "integer", minimum: 0, maximum: 50, description: "Lines before and after each match (default 0)" },
+        limit: { type: "integer", minimum: 1, maximum: 100000, description: `Max matches (default ${LIMITS.grepMatches})` },
       },
       required: ["pattern"],
     },
@@ -247,17 +245,14 @@ export function createFindTool(cwd, options = {}) {
   return {
     name: "find",
     label: "find",
-    description:
-      "Find files by glob pattern and return their paths relative to the working directory (directories end " +
-      "with '/'). Pure JS implementation: `.git` and `node_modules` are skipped. `*.ts` matches the basename at " +
-      "any depth; `**/*.json` and `src/**/*.spec.ts` match deeper trees. " +
-      `Default limit ${LIMITS.findResults} results.`,
+    description: "Find paths by glob. *.ts matches at any depth. Skips .git and node_modules. Directories end in /.",
     parameters: {
       type: "object",
+      additionalProperties: false,
       properties: {
-        pattern: { type: "string", description: "Glob pattern, e.g. '*.ts', '**/*.json' or 'src/**/*.spec.ts'" },
-        path: { type: "string", description: "Directory to search in (default: the working directory)" },
-        limit: { type: "number", description: `Maximum number of results (default ${LIMITS.findResults})` },
+        pattern: { type: "string", pattern: "\\S", description: "Glob pattern, e.g. '*.ts', '**/*.json' or 'src/**/*.spec.ts'" },
+        path: { type: "string", pattern: "\\S", description: "Directory to search in (default: the working directory)" },
+        limit: { type: "integer", minimum: 1, maximum: 100000, description: `Max results (default ${LIMITS.findResults})` },
       },
       required: ["pattern"],
     },

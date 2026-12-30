@@ -75,4 +75,4 @@ export function createBuiltinTools(cwd, options = {}) {
 export { createEditTool, createFindTool, createGrepTool, createLsTool, createReadTool, createWriteTool };
 export { createBashTool, createPowerShellTool };
 export { IGNORED_DIRECTORIES, LIMITS } from "./shared.js";
-export { findExecutable, resolveBashShell, resolvePowerShell } from "./shell.js";
+export { findExecutable, resolveBashShell, resolvePowerShell, resetResolvedShells } from "./shell.js";

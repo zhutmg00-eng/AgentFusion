@@ -46,7 +46,7 @@ import { DIRS } from "../config.js";
 import { createLogger } from "../log.js";
 import { getPluginManager } from "../plugins/index.js";
 import { createToolCallGate } from "../hooks.js";
-import { READ_ONLY_TOOLS } from "../toolsets.js";
+import { READ_ONLY_TASK_TOOLS, READ_ONLY_TOOLS } from "../toolsets.js";
 import { isDesktopForegroundTool, makeForegroundGrants, withDesktopForeground } from "../automation/desktop-consent.js";
 import { ENTRY_KINDS, KERNEL_TASK_DEFAULTS } from "../kernel/contracts.js";
 import { SessionStore } from "../kernel/session/store.js";
@@ -251,13 +251,19 @@ function toolParameters(value) {
  * @param {{ readOnly: boolean }} options
  * @returns {KernelToolDef}
  */
-function adaptCustomTool(tool, { readOnly }) {
-  const name = String(tool.name ?? "");
+function adaptCustomTool(tool, { readOnly, perCallConsent }) {
+  const name = String(tool.name ?? tool.function?.name ?? "").trim();
   return {
     name,
     label: tool.label ? String(tool.label) : name,
-    description: String(tool.description ?? ""),
-    parameters: toolParameters(tool.parameters),
+    description: String(tool.description ?? tool.function?.description ?? ""),
+    parameters: toolParameters(tool.parameters ?? tool.function?.parameters ?? tool.inputSchema),
+    // Set by the kernel only on the wrapper that consumes a fresh, single-use grant.
+    perCallConsent,
+    // Preserve advisory hints for repetition detection only. Neither hint
+    // changes the trusted read-only flag or the concurrency policy.
+    metadata: tool.metadata,
+    annotations: tool.annotations,
     readOnly,
     // Read-only tools are side-effect free, so consecutive ones may run together.
     concurrency: readOnly ? "safe" : "exclusive",
@@ -316,6 +322,15 @@ class KernelBackend {
     this._busy = 0;
     this._disposed = false;
     this._foregroundGrants = makeForegroundGrants();
+    /**
+     * Cached tool registry + canonical specs for this backend (see
+     * `_buildRegistry`). The tool closures inside are runner/session-scoped
+     * (file space, memory, skills, automation, MCP/plugin managers), so a
+     * registry is never shared across backends — only reused across prompts
+     * of the SAME backend until the surface inputs change.
+     * @type {{ key: string, registry: any, delegate: boolean, profiles: any[]|null, specs: any[] } | null}
+     */
+    this._registryCache = null;
     /** @type {any|null} TaskManager, built on demand for the parent's subagent tool. */
     this._taskManager = null;
     /** @type {TaskStore|null} Task store this backend opened (closed on dispose). */
@@ -425,6 +440,7 @@ class KernelBackend {
     }
     this._listeners.clear();
     this._toolAllow = null;
+    this._registryCache = null;
     try {
       this._unsubscribeSession?.();
     } catch (err) {
@@ -494,6 +510,22 @@ class KernelBackend {
   setActiveToolsByName(names) {
     if (!Array.isArray(names)) return;
     this._toolAllow = new Set(names.map((name) => String(name)));
+    // The allowed set shapes the registry's contents: drop the cache so the
+    // next prompt recomposes the (narrower) surface instead of reusing it.
+    this.invalidateRegistryCache();
+  }
+
+  /**
+   * Drop the cached tool registry (and its canonical specs). Call after the
+   * external tool surface changed without this backend noticing — MCP server
+   * (re)connects, plugin (re)loads, any out-of-band toolset edit. The next
+   * prompt then rebuilds the registry from scratch. (`setActiveToolsByName`
+   * and `dispose` already invalidate from the inside; a settings PATCH
+   * disposes the whole runner, which takes the backend — and this cache —
+   * with it.)
+   */
+  invalidateRegistryCache() {
+    this._registryCache = null;
   }
 
   /**
@@ -611,6 +643,103 @@ class KernelBackend {
    * @param {any} gateway model gateway of the current prompt
    */
   _buildRegistry(cwd, gateway) {
+    // P6 perf: composing a registry re-resolves every custom tool (MCP,
+    // plugins, browser/computer, memory/skill/task-file factories) — all
+    // runner-scoped and unchanged between prompts. Cache the composed
+    // registry keyed by the mutable surface inputs; see `_registryCacheKey`
+    // for what can invalidate it within a backend's lifetime.
+    const key = this._registryCacheKey(cwd);
+    const cached = this._registryCache;
+    if (cached && cached.key === key) {
+      // Same surface: reuse the registry (its closures are per-session, so
+      // this stays inside one backend) and keep the task runtime pointed at
+      // the CURRENT transport — gateway / cwd / thinking level move, the
+      // tool surface does not.
+      if (cached.delegate) this._refreshTaskRuntime(cached.registry, gateway, cwd, cached.profiles);
+      return cached.registry;
+    }
+    const composed = this._composeRegistry(cwd, gateway);
+    if (!composed.delegateOk) {
+      // The subagent/task runtime failed to build: retry on the next prompt
+      // (the uncached path rebuilt every prompt, keep that healing).
+      return composed.registry;
+    }
+    this._registryCache = {
+      key,
+      registry: composed.registry,
+      delegate: composed.delegate,
+      profiles: composed.delegate ? (this._taskManager?.profiles ?? null) : null,
+      // One canonical specs array per surface: every step of every prompt on
+      // this backend sees the identical array object, which is exactly what
+      // the budget's tools-JSON memo (budget.js) keys on.
+      specs: canonicalizeToolSpecs(composed.registry.specs()),
+    };
+    return composed.registry;
+  }
+
+  /**
+   * Cache key of the registry's mutable inputs. Everything else a registry is
+   * built from is fixed for the backend's lifetime (runner construction
+   * freezes preset / readOnly / subagent flags; the runner memoises the agent
+   * catalog); these are the fields a live session can change without
+   * recreating the runner.
+   * @param {string} cwd
+   * @returns {string}
+   */
+  _registryCacheKey(cwd) {
+    const runner = this.runner;
+    return JSON.stringify({
+      cwd: String(cwd ?? ""),
+      disabledToolsets: Array.isArray(runner.disabledToolsets) ? [...runner.disabledToolsets] : [],
+      readOnly: runner.readOnly === true,
+      allowSubagents: runner.allowSubagents === true,
+      toolAllow: this._toolAllow ? [...this._toolAllow].sort().join(",") : "",
+      toolAllowlist: Array.isArray(runner.toolAllowlist) ? [...runner.toolAllowlist].sort().join(",") : "",
+    });
+  }
+
+  /**
+   * Re-point the (already built) task runtime at the current prompt's
+   * transport without recomposing the registry. Same assignments the
+   * `_ensureTaskManager` re-point branch makes, minus the (cached, stable)
+   * lane profiles.
+   * @param {any} registry
+   * @param {any} gateway
+   * @param {string} cwd
+   * @param {any[]|null} profiles
+   */
+  _refreshTaskRuntime(registry, gateway, cwd, profiles) {
+    const manager = this._taskManager;
+    if (!manager) return;
+    manager.toolRegistry = registry;
+    manager.gateway = gateway;
+    if (profiles) manager.profiles = profiles;
+    manager.cwd = cwd || "";
+    manager.thinkingLevel = this._thinkingLevel;
+    const taskRunner = manager.taskRunner;
+    if (taskRunner) {
+      taskRunner.toolRegistry = registry;
+      taskRunner.gateway = gateway;
+      if (profiles) taskRunner.profiles = profiles;
+      taskRunner.cwd = cwd || "";
+      taskRunner.thinkingLevel = this._thinkingLevel;
+    }
+  }
+
+  /**
+   * Canonical model-facing tool specs, memoised with the registry: one
+   * identity-stable array per tool surface (byte-identical content to
+   * canonicalizing fresh specs every step, without the per-step rebuild).
+   * @param {any} registry
+   * @returns {any[]}
+   */
+  _canonicalToolSpecs(registry) {
+    const cached = this._registryCache;
+    if (cached && cached.registry === registry) return cached.specs;
+    return canonicalizeToolSpecs(registry.specs());
+  }
+
+  _composeRegistry(cwd, gateway) {
     const registry = new ToolRegistry();
     let custom = [];
     try {
@@ -660,12 +789,15 @@ class KernelBackend {
         ? wrapDesktopForegroundTool(raw, this._foregroundGrants)
         : raw;
       try {
-        registry.register(adaptCustomTool(tool, { readOnly: READ_ONLY_TOOLS.includes(name) }));
+        // A matching name alone cannot vouch for an injected replacement tool.
+        const readOnly = READ_ONLY_TASK_TOOLS.includes(name) && tool.readOnly === true;
+        registry.register(adaptCustomTool(tool, { readOnly, perCallConsent: tool !== raw }));
       } catch (err) {
         log.warn(`kernel backend: 自定义工具 ${name} 注册失败`, err?.message || err);
       }
     }
 
+    let delegateOk = true;
     if (delegate) {
       try {
         const taskManager = this._ensureTaskManager({ registry, gateway, cwd });
@@ -685,10 +817,11 @@ class KernelBackend {
           availableAgents: this._availableAgents(),
         }), { source: "kernel" });
       } catch (err) {
+        delegateOk = false;
         log.warn("kernel backend: 内核 subagent 工具注册失败", err?.message || err);
       }
     }
-    return registry;
+    return { registry, delegate, delegateOk };
   }
 
   /** Agent profiles the parent may delegate to right now. */
@@ -731,7 +864,7 @@ class KernelBackend {
       return {
         name: agent.name,
         description: agent.description || "",
-        systemPrompt: buildSystemPrompt([SUBAGENT_PREAMBLE, agentSystemPrompt(agent), COMMON_GUIDE, runtimeBlock]),
+        systemPrompt: buildSystemPrompt([SUBAGENT_PREAMBLE, agentSystemPrompt(agent), agent.readOnly ? "" : COMMON_GUIDE, runtimeBlock]),
         tools: agent.tools === "all" ? "all" : [...(agent.tools || [])],
         readOnly: agent.readOnly === true,
       };
@@ -870,6 +1003,9 @@ class KernelBackend {
     const gateway = this._gateway();
     const cwd = this.runner.cwd;
     const registry = this._buildRegistry(cwd, gateway);
+    // One specs array per prompt (per surface, thanks to the registry cache):
+    // the budget's tools-JSON memo and the KV prefix both win on identity.
+    const toolSpecs = this._canonicalToolSpecs(registry);
     const tools = this._makeToolExecutor({ registry });
     const systemPrompt = buildSystemPrompt([this.runner.buildSystemPrompt?.(), this.runner.buildAppendix?.()]);
 
@@ -879,7 +1015,7 @@ class KernelBackend {
       gateway,
       tools,
       systemPrompt,
-      toolSpecs: () => canonicalizeToolSpecs(registry.specs()),
+      toolSpecs: () => toolSpecs,
       modelId: String(model.id || ""),
       thinkingLevel: this._thinkingLevel,
       contextModel: model,

@@ -14,6 +14,16 @@
  * @typedef {{ allow: boolean, reason?: string }} GuardDecision
  */
 
+import { classifyToolSafety } from "../../engine/tool_accuracy.js";
+
+// This hint affects only duplicate suppression, never access or scheduling.
+function tracksMutation(tool, input) {
+  if (tool?.readOnly === true) return false;
+  if (tool?.annotations?.destructiveHint === true) return true;
+  if (tool?.name === "memory" && ["search", "list"].includes(input.action)) return false;
+  return !classifyToolSafety(tool?.name, tool).readOnly;
+}
+
 /** Fallback reason when the gate blocks without explaining itself. */
 const DEFAULT_DENY_REASON = "工具调用被拒绝";
 
@@ -51,7 +61,10 @@ export function createGuard({ loopGuard = null, gate = null, onMetric = null } =
     const input = args && typeof args === "object" ? args : {};
 
     /* 1. loop guard ------------------------------------------------- */
-    const verdict = loopGuard && typeof loopGuard.check === "function" ? loopGuard.check(toolName, input) : null;
+    const verdict = loopGuard?.check?.(toolName, input, {
+      callId, mutating: tracksMutation(tool, input),
+      perCallConsent: typeof gate === "function" && tool?.perCallConsent === true,
+    });
     if (verdict?.blocked) {
       safeMetric(onMetric, { type: "loop_prevented", tool: toolName, count: verdict.count, toolCallId: callId });
       return { allow: false, reason: verdict.reason || "检测到重复调用循环，已阻止本次工具调用" };
@@ -59,15 +72,19 @@ export function createGuard({ loopGuard = null, gate = null, onMetric = null } =
 
     /* 2. approval / hooks gate (fail-closed) ------------------------ */
     if (typeof gate === "function") {
+      const deny = (reason) => {
+        try { loopGuard?.recordOutcome?.(toolName, input, false, callId); } catch { /* still deny */ }
+        return { allow: false, reason };
+      };
       let gateVerdict;
       try {
         gateVerdict = await gate({ toolName, input, toolCallId: callId }, { signal });
       } catch (err) {
         const message = err && err.message !== undefined ? err.message : String(err);
-        return { allow: false, reason: `工具调用被拒绝：${message}` };
+        return deny(`工具调用被拒绝：${message}`);
       }
       if (gateVerdict?.block) {
-        return { allow: false, reason: gateVerdict.reason || DEFAULT_DENY_REASON };
+        return deny(gateVerdict.reason || DEFAULT_DENY_REASON);
       }
     }
 

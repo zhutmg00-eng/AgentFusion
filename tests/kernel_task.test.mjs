@@ -890,19 +890,36 @@ test("kernel-task: dispose 中止全部 live 与排队任务", async () => {
 });
 
 test("子任务独立压缩，不向摘要模型提供工具", async () => {
-  const rig = makeRunner({ scripts: [
+  const rig = makeRunner({ taskInput: { prompt: "资料".repeat(310) }, scripts: [
     toolStep([{ id: "c1", name: "read" }]),
-    toolStep([{ id: "c2", name: "read" }]),
+    toolStep([{ id: "c2", name: "read", args: { path: "文件".repeat(240) } }]),
     textStep("工作摘要"),
     textStep("结束。"),
   ] });
-  rig.runner.resolveModel = () => ({ id: "tiny", contextWindow: 40 });
+  rig.runner.resolveModel = () => ({ id: "tiny", contextWindow: 2048 });
   const { task } = await rig.runner.runTask(rig.task.id);
   assert.equal(task.status, TASK_STATUS.COMPLETED);
   assert.equal(task.result, "结束。");
   assert.deepEqual(rig.gateway.calls[2].tools, []);
   assert.equal(rig.gateway.calls[3].messages[0].synthetic, true);
   assert.equal(rig.sessions.getBranch(task.sessionId).filter((e) => e.kind === "compaction").length, 1);
+});
+
+test("子任务连续截断后保留部分输出并标记未完成", async () => {
+  const truncated = (text) => {
+    const script = textStep(text);
+    script.at(-1).reason = "length";
+    script.at(-1).message.stopReason = "length";
+    return script;
+  };
+  const rig = makeRunner({
+    scripts: [truncated("开头"), truncated("中间")], turnOptions: { maxAutoContinue: 1 },
+  });
+  const { task } = await rig.runner.runTask(rig.task.id);
+  assert.equal(task.status, TASK_STATUS.FAILED);
+  assert.match(task.error, /截断/);
+  assert.equal(task.result, "开头\n\n中间");
+  assert.equal(rig.gateway.calls.length, 2);
 });
 
 test("到达步数上限后仅允许生成报告，已输出进度也不能冒充完成", async () => {

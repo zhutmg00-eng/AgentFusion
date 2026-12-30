@@ -202,6 +202,7 @@ export class TaskRunner {
 
     const budget = this._stepBudget(task);
     const model = this.resolveModel?.(task.modelId);
+    let specs = null;
 
     /** @type {TurnRunner} */
     const turnRunner = new TurnRunner({
@@ -213,7 +214,9 @@ export class TaskRunner {
         const value = this.systemPrompt(task, profile);
         return typeof value === "string" ? value : String(value ?? "");
       },
-      toolSpecs: () => registry.specs(),
+      // 与 harness/_runPrompt 相同的 memo 策略：同一 registry 只取一次 specs 数组，
+      // 让 budget 的 toolsJson identity memo 在委派任务的每一步都能命中。
+      toolSpecs: () => (specs ||= registry.specs()),
       modelId: model?.id || task.modelId || undefined,
       contextModel: model,
       thinkingLevel: task.thinkingLevel || this.thinkingLevel || null,
