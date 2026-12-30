@@ -99,14 +99,14 @@ func TestShots(t *testing.T) {
 		dark   bool
 	}{{"light", false}, {"dark", true}} {
 		t.Run(mode.suffix, func(t *testing.T) {
-			// 工作台（新建任务）。
+			// 工作台（新对话第一屏：无方式卡、无标题引导，光标落输入框）。
 			{
 				m := demoModel(StateRunning)
 				m.SelectSession("")
 				_ = m.AddAttachment("验收记录.md", []byte("# 验收\n"))
 				tt := openShell(t, m, mode.dark, 1320, 860)
 				writeShot(t, tt, "01-workbench-"+mode.suffix+".png")
-				if !tt.HasText("新建任务") || !tt.HasText("协作执行") {
+				if !tt.HasText("新对话") || !tt.HasText("新对话输入") {
 					t.Errorf("工作台缺内容: %q", tt.Texts())
 				}
 				tt.Close()
