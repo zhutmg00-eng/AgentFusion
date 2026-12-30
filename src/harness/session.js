@@ -17,7 +17,7 @@ import { normalizeRule } from "../hooks.js";
 import { detectGitBranch } from "../projects.js";
 import { HarnessRunner } from "./runner.js";
 import { FileSpace } from "./files.js";
-import { DEFAULT_PRESET_KEY, getPreset, readOnlyDenyRule } from "./presets.js";
+import { DEFAULT_PRESET_KEY, getPreset, readOnlyDenyRule, taskFileWriteDenyRule } from "./presets.js";
 import { SUBAGENT_TOOL_NAME } from "./subagent.js";
 
 const log = createLogger("harness.session");
@@ -29,17 +29,23 @@ const TERMINAL_OK = new Set(["ready", "accepted"]);
 const BUSY_STATES = new Set(["queued", "running"]);
 
 /**
- * 用户明确要求审阅的措辞（保守匹配：命中才算「明确要求审阅」，只有这类回合进入待验收）。
- * docs/product-update/01-natural-dialog.md §03：只有「明确要求审阅」的事项进入审阅队列。
+ * 用户明确要求对交付物进行人工审阅/验收的措辞（BUG-11）：
+ * 区分「请你帮我审查这份资料」（让代理审查用户资料，不进待验收）与
+ * 「交付后等我审阅/验收」「完成后请审阅」（等待用户审阅正式交付物，进入待验收）。
  */
+const USER_ACCEPTANCE_REQUEST_RE = /(?:完成后|交付后?|生成后?|修改后?|更新后?|做完后?|给我|交给我|等我|提交|供我?)(?:请|来|再)?(?:审阅|验收|评审|复核|确认|把关)|待我?(?:审阅|验收)|请验收|验收确认|给我把好关|帮我把?关/i;
+const AGENT_REVIEWS_INPUT_RE = /(?:请你?|帮我|帮忙)(?:审查|审阅|审读|复核|复查|评审|review)(?:一下|下|这|该|那|上面|当前|附件|资料|文档|代码|文件|报告)/i;
 const REVIEW_REQUEST_RE = /审阅|审查|审读|复核|复查|验收|评审|给我把好关|帮我把?关|cross[- ]?check|\breview\b/i;
 
 /** 会话/本轮只读的范围取值（false = 关闭）。 */
 const READ_ONLY_SCOPES = new Set(["turn", "session"]);
 
-/** 是否是「明确要求审阅」的用户原话。 */
+/** 是否是「明确要求用户审阅/验收交付物」的原话。 */
 export function isReviewRequest(text) {
-  return REVIEW_REQUEST_RE.test(String(text ?? ""));
+  const s = String(text ?? "");
+  if (USER_ACCEPTANCE_REQUEST_RE.test(s)) return true;
+  if (AGENT_REVIEWS_INPUT_RE.test(s)) return false;
+  return REVIEW_REQUEST_RE.test(s);
 }
 
 function nowIso() {
@@ -86,20 +92,27 @@ export class HarnessSession {
       watchdog_timeout_ms: 120_000,
       ...(record.settings && typeof record.settings === "object" ? record.settings : {}),
     };
-    // 只读范围（自然对话化 §02「用户对权限有最终控制」）：会话只读持久化在 settings，
-    // 本轮只读只活到下一个回合结束；预设自带只读（review / research）的旧会话保留既有权限。
-    if (this.settings.read_only !== undefined && !READ_ONLY_SCOPES.has(this.settings.read_only)) {
-      this.settings.read_only = Boolean(this.settings.read_only) ? "session" : false;
+    // 只读范围（自然对话化 §02「用户对权限有最终控制」）：会话只读持久化在 settings
+    // （只存 "session" 或 false，绝不把 "turn" 持久化成会话只读）；本轮只读只活到当前回合结束。
+    // 预设自带只读（review / research）的旧会话保留既有权限。
+    if (this.settings.read_only !== undefined) {
+      this.settings.read_only = this.settings.read_only === "session" || this.settings.read_only === true
+        ? "session"
+        : false;
     }
     this._turnReadOnly = null;
+    this._turnTaskFileWrite = null;
     // 已绑定项目目录不可用时的原路径（null = 可用 / 未绑定）。禁止悄悄切换目录：
     // 不可用时本轮在隔离工作区执行并明确提示重新选择（自然对话化 §01）。
     this.projectUnavailablePath = null;
     const state = BUSY_STATES.has(record.state) ? record.state : (record.state || "idle");
+    const savedReview = this.settings.workbench;
     this.settings.workbench = {
       preset: this.presetKey,
       state,
       error: record.error || null,
+      ...(savedReview?.pending_review ? { pending_review: structuredClone(savedReview.pending_review) } : {}),
+      ...(savedReview?.accepted_review ? { accepted_review: structuredClone(savedReview.accepted_review) } : {}),
     };
     this.model = record.model || null;
     this.created_at = record.created_at || nowIso();
@@ -115,6 +128,8 @@ export class HarnessSession {
     this.fileSpace = options.fileSpace || new FileSpace({ sessionId: this.session_id, store: this.store, events: this.events });
 
     this._runner = null;
+    this._runnerProjectSig = null;
+    this._lastKnownProjectPath = null;
     this._queue = Promise.resolve();
     this._abortController = null;
     this._turnTimedOut = false;
@@ -140,6 +155,7 @@ export class HarnessSession {
   /* ------------------------------------------------------------- persistence */
 
   _persistState(state, error = null) {
+    if (this._disposed) return;
     this.settings.workbench = { ...(this.settings.workbench || {}), preset: this.presetKey, state, error: error || null };
     this.error = error || null;
     this.updated_at = nowIso();
@@ -158,21 +174,38 @@ export class HarnessSession {
   }
 
   _setState(state, error = null) {
+    if (this._disposed) return;
     this._persistState(state, error);
     void this._publish("state_changed", { state, error: error || null });
     void this._publish("updated", this.summary(), "server");
   }
 
   setTitle(title) {
-    this.title = String(title || "").trim().slice(0, 120);
+    const clean = String(title || "").trim().slice(0, 120);
+    if (!clean) return this.title;
+    this.title = clean;
+    // 立即取消排队/在途的自动标题任务，防止迟到结果覆盖或继续消耗额度。
+    this._notifyAux("onTitleLocked", this);
     try {
-      this.store?.patchHarnessSession?.(this.session_id, { title: this.title, settings: this.settings });
-      // 手动命名锁定标题来源（辅助服务存在时由 TitleService.setName 走 CAS 并取消排队中的任务）。
-      this.store?.compareAndSaveTitle?.(this.session_id, {
-        expectRevision: this.store.getTitleState?.(this.session_id)?.titleRevision ?? 0,
-        title: this.title,
-        titleSource: "manual",
-      });
+      if (typeof this.store?.compareAndSaveTitle === "function" && typeof this.store?.getTitleState === "function") {
+        // 仅更新标题相关列（绝不调用 patchHarnessSession，不触碰 updated_at / last_message_at 排序字段）。
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          const state = this.store.getTitleState(this.session_id);
+          if (!state || state.exists === false) break;
+          const nextTask = state.titleTask && state.titleTask.status !== "done"
+            ? { ...state.titleTask, status: "skipped", reason: "locked", updatedAt: Date.now() }
+            : undefined;
+          const res = this.store.compareAndSaveTitle(this.session_id, {
+            expectRevision: Number(state.titleRevision) || 0,
+            title: this.title,
+            titleSource: "manual",
+            ...(nextTask !== undefined ? { titleTask: nextTask } : {}),
+          });
+          if (res?.ok || res?.reason === "missing_session") break;
+        }
+      } else {
+        this.store?.patchHarnessSession?.(this.session_id, { title: this.title });
+      }
     } catch (err) {
       log.warn("setTitle failed:", err?.message || err);
     }
@@ -183,7 +216,7 @@ export class HarnessSession {
   /* ----------------------------------------------------------------- events */
 
   async _publish(kind, payload = {}, sender = "harness") {
-    if (!this.events?.publish) return null;
+    if (this._disposed || !this.events?.publish) return null;
     try {
       return await this.events.publish({
         topic: `session.${this.session_id}.${kind}`,
@@ -198,6 +231,7 @@ export class HarnessSession {
   }
 
   _publishEphemeral(payload) {
+    if (this._disposed) return;
     try {
       this.events?.publishEphemeral?.({
         topic: `session.${this.session_id}.turn_event`,
@@ -332,9 +366,12 @@ export class HarnessSession {
       usage: this.usageTotals(),
       last_preview: last ? String(last.content || "").replace(/\s+/g, " ").slice(0, 140) : "",
       last_speaker: last?.speaker || null,
-      // 自然对话化：只读范围与项目目录可用性随 summary 广播（Go 侧尚未消费，见集成 TODO）。
+      // 自然对话化：只读范围、任务文件写入权限、项目目录可用性与正式交付验收绑定随 summary 广播。
       read_only: this.readOnlyScope() || false,
+      allow_task_file_write: this._effectiveAllowTaskFileWrite(),
       project_unavailable: this.projectUnavailablePath || null,
+      pending_review: this.settings.workbench?.pending_review || null,
+      accepted_review: this.settings.workbench?.accepted_review || null,
     };
   }
 
@@ -344,8 +381,8 @@ export class HarnessSession {
    */
   readOnlyScope() {
     if (this.preset.readOnly) return "preset";
-    if (this.settings.read_only) return "session";
-    if (this._turnReadOnly) return "turn";
+    if (this.settings.read_only === "session") return "session";
+    if (this._turnReadOnly === "turn") return "turn";
     return null;
   }
 
@@ -355,27 +392,60 @@ export class HarnessSession {
   }
 
   /**
-   * 工具闸门的规则表：用户 hooks.json 规则 + 只读拒绝规则（排最前，deny 优先于 allow）。
-   * 只读关闭时原样传回，避免每次回合都新建数组。
+   * 当前回合是否允许代理写入任务文件空间（task_file_save / task_file_move）。
+   * 更严格的上层策略（preset 或会话 settings.task_file_write=false）始终优先。
+   */
+  _effectiveAllowTaskFileWrite() {
+    if (this.preset.allowTaskFileWrite === false) return false;
+    if (this.settings.task_file_write === false) return false;
+    if (this._turnTaskFileWrite === false) return false;
+    return true;
+  }
+
+  /**
+   * 工具闸门的规则表：用户 hooks.json 规则 + 只读 / 禁写任务文件拒绝规则（排最前，deny 优先于 allow）。
+   * 覆盖 preset / session / turn 全部只读来源，确保注册层与执行层规则一致。
    */
   _effectiveHooks() {
     const scope = this.readOnlyScope();
-    if (!scope || scope === "preset") {
-      // preset 自带只读由 runner 注册层保证（工具面本来就没有写入类工具），
-      // 规则层不再叠加（保留 review / research 旧会话在任务文件保存上的既有行为）。
+    const allowTaskFileWrite = this._effectiveAllowTaskFileWrite();
+    if (!scope && allowTaskFileWrite) {
       return this.hooks ?? null;
     }
     const base = Array.isArray(this.hooks) ? this.hooks : this.hooks ? [this.hooks] : [];
-    const ro = normalizeRule(readOnlyDenyRule(scope), 0, "tool_call");
-    return [ro, ...base.filter((r) => r?.id !== ro.id)];
+    const rule = scope
+      ? normalizeRule(readOnlyDenyRule(scope, { allowTaskFileWrite }), 0, "tool_call")
+      : normalizeRule(taskFileWriteDenyRule(), 0, "tool_call");
+    return [rule, ...base.filter((r) => r?.id !== rule.id)];
   }
 
-  /** 会话级只读开关（用户在输入框菜单切换；persist 到 settings）。 */
-  setReadOnly(scope) {
-    const next = READ_ONLY_SCOPES.has(scope) ? scope : false;
-    if (this.preset.readOnly && !next) return this.snapshot(); // 预设只读不可解
-    this.settings.read_only = next === "session" ? "session" : false;
+  /** 会话级只读与任务文件写入开关（持久化到 settings，并同步到已缓存 runner）。 */
+  setReadOnly(scope, { allowTaskFileWrite } = {}) {
+    if (this.busy) throw statusError("本轮仍在运行，结束后再修改读写范围。", 409);
+    if (scope !== undefined && scope !== null && scope !== false && scope !== "off" && scope !== "session") {
+      throw statusError("read_only 须为 session、false 或 off", 400);
+    }
+    if (allowTaskFileWrite !== undefined && typeof allowTaskFileWrite !== "boolean") {
+      throw statusError("task_file_write 须为布尔值", 400);
+    }
+    if (scope === "session") {
+      this.settings.read_only = "session";
+    } else if (scope === false || scope === "off") {
+      // 预设只读不可解：只关闭可关闭的会话级覆盖，readOnlyScope() 仍返回 "preset"。
+      if (!this.preset.readOnly) {
+        this.settings.read_only = false;
+      }
+    }
+    if (typeof allowTaskFileWrite === "boolean") {
+      this.settings.task_file_write = this.preset.allowTaskFileWrite === false ? false : allowTaskFileWrite;
+    }
     this._turnReadOnly = null;
+    this._turnTaskFileWrite = null;
+    if (this._runner) {
+      this._runner.setReadOnly?.(this.readOnlyScope() || false);
+      this._runner.setTaskFileWrite?.(this._effectiveAllowTaskFileWrite());
+      this._runner.hooks = this._effectiveHooks();
+    }
     try {
       this.store?.patchHarnessSession?.(this.session_id, { settings: this.settings });
     } catch (err) {
@@ -425,38 +495,129 @@ export class HarnessSession {
     }
   }
 
-  ensureRunner() {
-    if (this._runner && this._runner.engine === this.engine) return this._runner;
+  /**
+   * 校验当前绑定项目的真实身份与有效根目录（H-01）：
+   * - 未绑定项目：使用独立隔离工作区（不回退到默认项目）；
+   * - 项目行已被删除：标示不可用、退回隔离工作区（绝不沿用旧目录或回退默认项目）；
+   * - 项目目录在磁盘上失效或不是目录：标示不可用、退回隔离工作区，不私自重建；
+   * - 项目目录恢复或修改到新路径：生成新签名，触发旧 Runner 失效与重建。
+   */
+  _resolveProjectBinding() {
+    if (!this.project_id) {
+      return { sig: "unbound", project: null, projectDir: null, projectUnavailable: null, deleted: false };
+    }
+    const project = this.resolveProject();
+    if (!project) {
+      const label = this._lastKnownProjectPath
+        ? `${this._lastKnownProjectPath}（项目已删除）`
+        : `项目已删除（${this.project_id}）`;
+      return {
+        sig: `deleted:${this.project_id}:${label}`,
+        project: null,
+        projectDir: null,
+        projectUnavailable: label,
+        deleted: true,
+      };
+    }
+    const rawRoot = String(project.root_path || "").trim();
+    if (rawRoot) this._lastKnownProjectPath = rawRoot;
+    if (!rawRoot) {
+      const label = `项目目录未配置（${this.project_id}）`;
+      return {
+        sig: `missing:${this.project_id}:${label}`,
+        project: null,
+        projectDir: null,
+        projectUnavailable: label,
+        deleted: false,
+      };
+    }
+    try {
+      if (fs.existsSync(rawRoot) && fs.statSync(rawRoot).isDirectory()) {
+        let resolvedDir = path.resolve(rawRoot);
+        try { resolvedDir = fs.realpathSync.native(resolvedDir); } catch { /* keep resolved */ }
+        return {
+          sig: `bound:${this.project_id}:${resolvedDir}`,
+          project,
+          projectDir: resolvedDir,
+          projectUnavailable: null,
+          deleted: false,
+        };
+      }
+    } catch {
+      /* treat as unavailable */
+    }
+    return {
+      sig: `missing:${this.project_id}:${rawRoot}`,
+      project: null,
+      projectDir: null,
+      projectUnavailable: rawRoot,
+      deleted: false,
+    };
+  }
+
+  /**
+   * 当项目路径被修改、项目被删除或目录失效时使旧 Runner 与执行上下文失效（H-01）。
+   */
+  invalidateProjectBinding({ deleted = false, oldPath = null } = {}) {
+    if (oldPath && !this._lastKnownProjectPath) this._lastKnownProjectPath = String(oldPath);
     try {
       this._runner?.dispose?.();
     } catch {
       /* ignore */
     }
-    const project = this.resolveProject();
-    let projectDir = null;
-    let projectUnavailable = null;
-    if (project?.root_path) {
-      try {
-        if (fs.existsSync(project.root_path)) projectDir = project.root_path;
-        else projectUnavailable = project.root_path;
-      } catch {
-        projectUnavailable = project.root_path;
+    this._runner = null;
+    this._runnerProjectSig = null;
+    const binding = this._resolveProjectBinding();
+    if (binding.projectUnavailable) {
+      const prev = this.projectUnavailablePath;
+      this.projectUnavailablePath = binding.projectUnavailable;
+      if (prev !== binding.projectUnavailable) {
+        void this._publish("project_unavailable", {
+          project_id: this.project_id,
+          path: binding.projectUnavailable,
+          deleted: Boolean(deleted || binding.deleted),
+          note: (deleted || binding.deleted)
+            ? "原绑定项目已删除，请重新选择项目或解绑；在此之前代理只在隔离工作区执行，不会访问旧目录或默认项目。"
+            : "项目目录不可用，请重新选择项目或解绑；在此之前代理只在隔离工作区执行。",
+        });
       }
+    } else if (this.projectUnavailablePath !== null) {
+      this.projectUnavailablePath = null;
     }
-    // 项目目录不可用：不悄悄换目录执行——本轮退回隔离工作区并记录原路径，
-    // summary 与系统提示都会明确提示重新选择（禁止声称已读取/修改项目文件）。
+    void this._publish("updated", this.summary(), "server");
+  }
+
+  ensureRunner() {
+    const binding = this._resolveProjectBinding();
+    const { project, projectDir, projectUnavailable, deleted } = binding;
+    // 项目目录不可用 / 项目已删除：不悄悄换目录执行、不回退旧目录或默认项目——
+    // 本轮退回隔离工作区并记录原路径，summary 与系统提示都会明确提示重新选择。
     if (projectUnavailable && this.projectUnavailablePath !== projectUnavailable) {
       this.projectUnavailablePath = projectUnavailable;
       void this._publish("project_unavailable", {
         project_id: this.project_id,
         path: projectUnavailable,
-        note: "项目目录不可用，请重新选择项目或解绑；在此之前代理只在隔离工作区执行。",
+        deleted: Boolean(deleted),
+        note: deleted
+          ? "原绑定项目已删除，请重新选择项目或解绑；在此之前代理只在隔离工作区执行，不会访问旧目录或默认项目。"
+          : "项目目录不可用，请重新选择项目或解绑；在此之前代理只在隔离工作区执行。",
       });
-    } else if (!projectUnavailable) {
+    } else if (!projectUnavailable && this.projectUnavailablePath !== null) {
       this.projectUnavailablePath = null;
+      void this._publish("updated", this.summary(), "server");
     }
+    if (this._runner && this._runner.engine === this.engine && this._runnerProjectSig === binding.sig) {
+      return this._runner;
+    }
+    try {
+      this._runner?.dispose?.();
+    } catch {
+      /* ignore */
+    }
+    this._runner = null;
+    this._runnerProjectSig = binding.sig;
     const projectObj = projectDir
-      ? { name: project.name || "", root_path: projectDir, git_branch: detectGitBranch(projectDir) }
+      ? { name: project?.name || "", root_path: projectDir, git_branch: detectGitBranch(projectDir) }
       : null;
     // 新客户端省略 preset（settings.promptless）→ 不注入默认任务话术（01-natural-dialog §03
     // 迁移原则：服务端逐步移除默认话术；旧客户端显式传 preset 与旧会话保持原样）。
@@ -498,7 +659,7 @@ export class HarnessSession {
       subagents: preset.subagents || null,
       allowBrowser: this.settings.allow_browser !== undefined ? Boolean(this.settings.allow_browser) : Boolean(preset.allowBrowser),
       allowComputer: this.settings.allow_computer !== undefined ? Boolean(this.settings.allow_computer) : Boolean(preset.allowComputer),
-      allowTaskFileWrite: preset.allowTaskFileWrite !== false && this.settings.task_file_write !== false,
+      allowTaskFileWrite: this._effectiveAllowTaskFileWrite(),
       runnerKey: "main",
       approvalContext: { roomId: this.session_id, botId: "main" },
       onApprovalRequested: (request, detail) => {
@@ -530,21 +691,22 @@ export class HarnessSession {
    *   "turn" 只约束本回合（回合结束自动失效）、"session" 持久化到会话设置。
    *   应用自身保存这条消息不受只读影响（保存消息与标题和代理写文件分开管理）。
    */
-  async say({ speaker = "user", content, markdown, thinkingLevel, readOnly } = {}) {
+  async say({ speaker = "user", content, markdown, thinkingLevel, readOnly, taskFileWrite } = {}) {
     if (this._disposed) throw statusError("会话已关闭", 410);
+    if (
+      readOnly !== undefined && readOnly !== null &&
+      readOnly !== false && readOnly !== "off" &&
+      !READ_ONLY_SCOPES.has(readOnly)
+    ) {
+      throw statusError("read_only 须为 turn、session、false 或 off", 400);
+    }
+    if (taskFileWrite !== undefined && typeof taskFileWrite !== "boolean") {
+      throw statusError("task_file_write 须为布尔值", 400);
+    }
     const text = String(content ?? "").trim();
     if (!text && !markdown) throw statusError("content is required", 400);
     if (this.busy) throw statusError("任务正在执行，请等当前回合结束", 409);
-    // 只读范围先落定，再排队回合：明确的禁写要在本回合第一次工具执行前生效。
-    if (readOnly === "session") {
-      this.settings.read_only = "session";
-      try {
-        this.store?.patchHarnessSession?.(this.session_id, { settings: this.settings });
-      } catch (err) {
-        log.warn("persist read_only failed:", err?.message || err);
-      }
-    }
-    this._turnReadOnly = readOnly === "turn" ? "turn" : null;
+
     let instruction = text;
     let display = text;
     if (markdown) {
@@ -564,6 +726,30 @@ export class HarnessSession {
         this._savingMarkdown = false;
       }
     }
+    // 校验与长文本落盘全部通过后才落定本轮 / 会话权限，失败绝不泄漏或污染后续回合。
+    if (readOnly === "session") {
+      this.settings.read_only = "session";
+      if (typeof taskFileWrite === "boolean") this.settings.task_file_write = this.preset.allowTaskFileWrite !== false && taskFileWrite;
+      try {
+        this.store?.patchHarnessSession?.(this.session_id, { settings: this.settings });
+      } catch (err) {
+        log.warn("persist read_only failed:", err?.message || err);
+      }
+    } else if (readOnly === false || readOnly === "off") {
+      if (!this.preset.readOnly) {
+        this.settings.read_only = false;
+        try {
+          this.store?.patchHarnessSession?.(this.session_id, { settings: this.settings });
+        } catch (err) {
+          log.warn("persist read_only off failed:", err?.message || err);
+        }
+      }
+    }
+    const turnReadOnly = readOnly === "turn" ? "turn" : null;
+    const turnTaskFileWrite = taskFileWrite === false ? false : null;
+    this._turnReadOnly = turnReadOnly;
+    this._turnTaskFileWrite = turnTaskFileWrite;
+
     const message = this.store.appendHarnessMessage(this.session_id, {
       speaker,
       content: display,
@@ -574,7 +760,7 @@ export class HarnessSession {
     this.updated_at = message.ts;
     void this._publish("message", { message });
     if (speaker === "user") this._notifyAux("onUserMessageSaved", this, this._titleTurn(message, text, markdown));
-    this._enqueueTurn({ instruction, thinkingLevel, userText: text });
+    this._enqueueTurn({ instruction, thinkingLevel, userText: text, userMessageSeq: message.seq, turnReadOnly, turnTaskFileWrite });
     return { status: "accepted", session_id: this.session_id, message };
   }
 
@@ -596,20 +782,22 @@ export class HarnessSession {
    */
   _titleTurn(message, text, markdown) {
     const pasted = typeof markdown === "string" ? markdown.trim() : "";
+    const pastedPathPattern = /^inputs\/[0-9a-f-]{36}\/长文本\.md$/i;
     const attachmentNames = this.fileSpace.list()
-      .filter((f) => Array.isArray(f.tags) && f.tags.includes("input"))
-      .map((f) => path.posix.basename(f.path))
-      .filter((name) => name !== "长文本.md");
+      .filter((f) => Array.isArray(f.tags) && f.tags.includes("input") && !f.tags.includes("pasted_text") && !pastedPathPattern.test(String(f.path || "")))
+      .map((f) => path.posix.basename(f.path));
     return { seq: message.seq, text: String(text ?? ""), ...(pasted ? { pastedText: pasted } : {}), attachmentNames };
   }
 
-  _enqueueTurn({ instruction, thinkingLevel, userText = "" }) {
+  _enqueueTurn({ instruction, thinkingLevel, userText = "", userMessageSeq = null, turnReadOnly = null, turnTaskFileWrite = null }) {
+    if (this._disposed) return this._queue;
     this._persistState("queued", null);
     void this._publish("state_changed", { state: "queued", error: null });
     void this._publish("updated", this.summary(), "server");
     this._queue = this._queue
-      .then(() => this._runTurn({ instruction, thinkingLevel, userText }))
+      .then(() => this._runTurn({ instruction, thinkingLevel, userText, userMessageSeq, turnReadOnly, turnTaskFileWrite }))
       .catch((err) => {
+        if (this._disposed) return;
         log.error("turn queue failed", err?.stack || err);
         this._persistState("attention", errorMessage(err));
         void this._publish("state_changed", { state: "attention", error: errorMessage(err) });
@@ -640,7 +828,7 @@ export class HarnessSession {
   /* --------------------------------------------------------------- turn work */
 
   _handleTurnEvent(evt, turnId, timeline) {
-    if (!evt || !evt.type) return;
+    if (this._disposed || !evt || !evt.type) return;
     // 1) Persisted timeline construction.
     if (evt.type === "text_segment") {
       const text = String(evt.text || "").trim();
@@ -776,8 +964,10 @@ export class HarnessSession {
     this._publishEphemeral({ type, ...rest, turn_id: turnId });
   }
 
-  async _runTurn({ instruction, thinkingLevel, userText = "" }) {
+  async _runTurn({ instruction, thinkingLevel, userText = "", userMessageSeq = null, turnReadOnly = null, turnTaskFileWrite = null }) {
     if (this._disposed) return;
+    this._turnReadOnly = turnReadOnly;
+    this._turnTaskFileWrite = turnTaskFileWrite;
     this._flushDeltas();
     this._deltaBuffer.length = 0;
     this._deltaChars = 0;
@@ -796,13 +986,10 @@ export class HarnessSession {
     const subrunIds = [];
     const watchdogMs = Math.max(1000, Number(this.settings.watchdog_timeout_ms) || 120_000);
     let idleTimer = null;
-    // Token-level progress events fire 50+/s while streaming; re-arming the
-    // watchdog timer (clearTimeout+setTimeout) on every one is pure churn.
-    // Skip when the last re-arm is younger than `touchWindow` (1s, shrunk for
-    // very small watchdogs so the throttle can never eat the idle window).
     const touchWindow = Math.max(50, Math.min(1000, Math.floor(watchdogMs / 4)));
     let lastTouchMs = 0;
     const touch = () => {
+      if (this._disposed) return;
       const now = Date.now();
       if (now - lastTouchMs < touchWindow) return;
       lastTouchMs = now;
@@ -821,29 +1008,33 @@ export class HarnessSession {
 
     let result = null;
     let thrown = null;
-    // 回合开始前的任务文件快照：回合结束时对比得出「本轮是否交付了产物」。
-    const filesBefore = new Set(this.fileSpace.list().map((f) => f.file_id));
-    // 本回合加载过的技能（skill_invoke 的 tool_start 原生事件）：只按本回合判定
-    // 「明确要求审阅」，不用会话级累计（那会把早前的审阅误算到之后的普通交付上）。
+    // BUG-11：本回合通过三道判断正式交付的产物版本列表（(artifact_id, version)），
+    // 取代原先只看新 file_id 的 filesBefore 启发式（草稿不进、更新 v1→v2 同样可进待验收）。
+    const turnDeliveries = [];
     const skillsUsedThisTurn = new Set();
+    let runner = null;
     try {
-      const runner = this.ensureRunner();
-      // 只读（本轮 / 会话）在第一次工具执行前应用到已缓存的 runner：
-      // 注册层（activeToolNames 重算 + 注册表缓存失效）、执行层（hooks 规则表）、
-      // 委派层（_availableSubagentAgents 压只读）三处同时收口。
-      if (runner && typeof runner.setReadOnly === "function") {
+      runner = this.ensureRunner();
+      if (runner) {
         const scope = this.readOnlyScope();
-        runner.setReadOnly(scope || false);
+        runner.setReadOnly?.(scope || false);
+        runner.setTaskFileWrite?.(this._effectiveAllowTaskFileWrite());
         runner.hooks = this._effectiveHooks();
       }
       result = await runner.run({
         prompt: instruction,
         signal: controller.signal,
         thinkingLevel,
-        // A level the user explicitly picked for this turn must be honoured or rejected clearly;
-        // omitted / "off" falls back to the session default. Subagents get the clamp (strict=false).
         strictThinkingLevel: thinkingLevel !== undefined && thinkingLevel !== "off",
+        turnId,
+        messageSeq: userMessageSeq,
+        onArtifactDelivered: (delivery) => {
+          if (delivery?.artifact_id && Number(delivery?.version) >= 1) {
+            turnDeliveries.push(delivery);
+          }
+        },
         onEvent: (evt) => {
+          if (this._disposed) return;
           touch();
           if (evt?.type === "subagent_started" && evt.run_id) subrunIds.push(evt.run_id);
           if (evt?.type === "tool_start" && evt?.tool === "skill_invoke" && evt?.args?.name) {
@@ -858,12 +1049,22 @@ export class HarnessSession {
       if (idleTimer) clearTimeout(idleTimer);
       if (this._abortController === controller) this._abortController = null;
       this._flushDeltas();
-      // 「本轮只读」只活到这个回合结束；「会话只读」留在 settings。
       this._turnReadOnly = null;
+      this._turnTaskFileWrite = null;
+      if (runner && !this._disposed) {
+        runner.setReadOnly?.(this.readOnlyScope() || false);
+        runner.setTaskFileWrite?.(this._effectiveAllowTaskFileWrite());
+        runner.hooks = this._effectiveHooks();
+      }
+    }
+
+    // BUG-10：删会话后所有迟到回写（模型结果、消息入库、usage、状态回写、SSE 广播、aux 通知）全部丢弃。
+    if (this._disposed || (this.store?.getHarnessSession && !this.store.getHarnessSession(this.session_id))) {
+      if (this._activeTurnId === turnId) this._activeTurnId = null;
+      return;
     }
 
     const aborted = Boolean(result?.aborted || this._turnTimedOut);
-    // 主动停止不记失败（自然对话化 §03）：用户停止是 idle（已停止），只有超时/异常进 attention。
     const userStopped = aborted && !this._turnTimedOut;
     const rawError = thrown || result?.error || null;
     const failed = Boolean(rawError) && !aborted;
@@ -880,10 +1081,37 @@ export class HarnessSession {
       userStopped,
       aborted,
       failed,
-      filesBefore,
+      turnDeliveries,
       userText,
       skillsUsed: skillsUsedThisTurn,
     });
+    // BUG-11：进入待验收时严格绑定本轮最新正式交付的 (artifact_id, version)。
+    if (stateAfter === "ready" && turnDeliveries.length > 0) {
+      const latestDelivery = turnDeliveries.at(-1);
+      this.settings.workbench = {
+        ...(this.settings.workbench || {}),
+        pending_review: {
+          artifact_id: latestDelivery.artifact_id,
+          version: Number(latestDelivery.version),
+          file_id: latestDelivery.file_id || null,
+          title: latestDelivery.title || "",
+          turn_id: turnId,
+          deliveries: turnDeliveries.map((d) => ({
+            artifact_id: d.artifact_id,
+            version: Number(d.version),
+            file_id: d.file_id || null,
+            title: d.title || "",
+          })),
+        },
+        accepted_review: null,
+      };
+    } else if (turnDeliveries.length > 0 && this.settings.workbench?.pending_review) {
+      // 非审阅回合更新了同一产物版本，旧待验收绑定失效。
+      const pending = this.settings.workbench.pending_review;
+      if (turnDeliveries.some((d) => d.artifact_id === pending.artifact_id)) {
+        this.settings.workbench = { ...(this.settings.workbench || {}), pending_review: null };
+      }
+    }
 
     let message = null;
     try {
@@ -965,21 +1193,92 @@ export class HarnessSession {
    * @param {{userStopped:boolean, aborted:boolean, failed:boolean, filesBefore:Set<string>, userText:string, skillsUsed:Set<string>}} input
    * @returns {"idle"|"attention"|"ready"}
    */
-  _stateAfterTurn({ userStopped, aborted, failed, filesBefore, userText, skillsUsed }) {
+  _stateAfterTurn({ userStopped, aborted, failed, turnDeliveries = [], userText }) {
     if (userStopped) return "idle";
     if (aborted) return "attention"; // 超时（或异常中止）：给出失败原因
     if (failed) return "attention";
-    const delivered = this.fileSpace.list().some((f) => !filesBefore.has(f.file_id));
-    if (!delivered) return "idle";
-    if (isReviewRequest(userText) || (skillsUsed && skillsUsed.has("review"))) return "ready";
+    // BUG-11：仅当本轮产生真实正式交付（经三道判断且创建了产物版本）且用户明确要求验收/审阅交付物时进入 ready；
+    // 草稿、临时文件、纯文字回复及「帮我审查这份资料」均不误入待验收。
+    if (!Array.isArray(turnDeliveries) || turnDeliveries.length === 0) return "idle";
+    if (isReviewRequest(userText)) return "ready";
     return "idle";
+  }
+
+  /** 用户手动在会话里交付新版本时同步待验收绑定（避免已过期的 v1 绑定被误验收）。 */
+  syncArtifactDelivery(delivery) {
+    if (this._disposed || !delivery?.artifact_id || !Number(delivery?.version)) return;
+    const pending = this.settings.workbench?.pending_review;
+    if (pending && pending.artifact_id === delivery.artifact_id && Number(pending.version) !== Number(delivery.version)) {
+      this.settings.workbench = {
+        ...(this.settings.workbench || {}),
+        pending_review: {
+          ...pending,
+          version: Number(delivery.version),
+          title: delivery.title || pending.title,
+        },
+      };
+      this._persistState(this.state, this.error);
+      void this._publish("updated", this.summary(), "server");
+    }
   }
 
   /* ---------------------------------------------------------------- operator */
 
-  accept() {
+  accept({ artifactId = null, version = null } = {}) {
+    if (this._disposed) throw statusError("会话已关闭", 410);
     if (!TERMINAL_OK.has(this.state)) throw statusError("当前任务还未完成执行", 409);
-    if (this.state === "accepted") return this.snapshot();
+    const wb = this.settings.workbench || {};
+    const pending = wb.pending_review || null;
+    const accepted = wb.accepted_review || null;
+    const reqArtifactId = artifactId !== null && artifactId !== undefined && String(artifactId).trim() !== ""
+      ? String(artifactId).trim()
+      : null;
+    const reqVersion = version !== null && version !== undefined && version !== ""
+      ? Number(version)
+      : null;
+    if (reqVersion !== null && (!Number.isSafeInteger(reqVersion) || reqVersion < 1)) {
+      throw statusError("version 必须是正整数", 400);
+    }
+
+    if (this.state === "accepted") {
+      if (reqArtifactId !== null && accepted?.artifact_id && reqArtifactId !== accepted.artifact_id) {
+        throw statusError("请求的产物与已验收产物不一致", 409);
+      }
+      if (reqVersion !== null && accepted?.version && reqVersion !== Number(accepted.version)) {
+        throw statusError(`已验收版本为 v${accepted.version}，与请求的 v${reqVersion} 不一致`, 409);
+      }
+      return this.snapshot();
+    }
+
+    // 处于 ready：严格校验待验收版本与请求版本、数据库当前正式版一致，绝不拿 v1 验收 v2（BUG-11）。
+    if (reqArtifactId !== null && (!pending || reqArtifactId !== String(pending.artifact_id))) {
+      throw statusError("待验收产物不匹配，请先查看最新交付物", 409);
+    }
+    if (reqVersion !== null && (!pending || reqVersion !== Number(pending.version))) {
+      throw statusError(
+        pending
+          ? `当前待验收版本为 v${pending.version}，不能验收旧版本 v${reqVersion}`
+          : `当前没有与 v${reqVersion} 绑定的待验收交付物`,
+        409,
+      );
+    }
+    if (pending?.artifact_id) {
+      const latestArt = this.store?.getArtifact?.(pending.artifact_id);
+      if (latestArt && Number(latestArt.current_version) !== Number(pending.version)) {
+        throw statusError(
+          `产物已更新至 v${latestArt.current_version}，原待验收版本 v${pending.version} 已过期，请查看最新版本`,
+          409,
+        );
+      }
+    }
+
+    this.settings.workbench = {
+      ...wb,
+      pending_review: null,
+      accepted_review: pending
+        ? { artifact_id: pending.artifact_id, version: Number(pending.version), accepted_at: nowIso() }
+        : { accepted_at: nowIso() },
+    };
     this._persistState("accepted", null);
     void this._publish("state_changed", { state: "accepted", error: null });
     this._notifyAux("onTaskEnded", this, "completed");
@@ -988,9 +1287,13 @@ export class HarnessSession {
   }
 
   async setProject(projectId) {
+    if (this.busy) throw statusError("会话正在执行中，无法切换项目，请先停止当前回合", 409);
     const id = projectId ? String(projectId) : null;
     if (id && !this.store?.getProject?.(id)) throw statusError("找不到指定的项目", 404);
     this.project_id = id;
+    this._lastKnownProjectPath = null;
+    this.projectUnavailablePath = null;
+    this._runnerProjectSig = null;
     try {
       this.store?.patchHarnessSession?.(this.session_id, { project_id: id, settings: this.settings });
     } catch (err) {
@@ -1010,6 +1313,7 @@ export class HarnessSession {
 
   dispose() {
     this._disposed = true;
+    this.fileSpace?.retire?.();
     this._flushDeltas();
     if (this._abortController && !this._abortController.signal.aborted) {
       try {

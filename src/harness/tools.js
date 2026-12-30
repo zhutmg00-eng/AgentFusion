@@ -15,6 +15,22 @@
  */
 import path from "node:path";
 import { ArtifactManager, DELIVER_ACTION_AGENT } from "../artifacts/index.js";
+import { canonicalFileKey } from "./files.js";
+
+/**
+ * 构造稳定、隔离作用域的交付幂等键（BUG-07）：
+ * 绑定 sessionId + turnId + stepIndex + toolCallId + canonicalFileKey，
+ * 确保不同会话、不同回合、不同步骤复用 "call_0" 等短 ID 时互不吞并，
+ * 同时同一逻辑调用重试/重放能稳定命中幂等。
+ */
+export function buildDeliveryEventKey({ sessionId, turnId = null, stepIndex = 0, toolCallId = null, fileKey = "" } = {}) {
+  if (!toolCallId) return null;
+  const sid = String(sessionId || "unknown");
+  const tid = turnId ? String(turnId) : "standalone";
+  const step = Number.isFinite(Number(stepIndex)) ? Math.max(0, Math.trunc(Number(stepIndex))) : 0;
+  const fkey = fileKey ? canonicalFileKey(fileKey) : "file";
+  return `task_file_save:${sid}:${tid}:s${step}:${String(toolCallId)}:${fkey}`;
+}
 
 const ok = (text, details = {}) => ({
   content: [{ type: "text", text: String(text) }],
@@ -41,35 +57,47 @@ const bool = (description) => ({ type: "boolean", description });
  * 把一次 task_file_save(deliver=true) 交付成项目产物。收录被拒不算工具失败：
  * 文件已经保存，拒绝原因作为会话内提示返回（02/02「校验不通过时保留会话内错误提示」）。
  */
-async function deliverArtifact({ artifacts, fileSpace, rec, actor, toolCallId, note }) {
+async function deliverArtifact({ artifacts, fileSpace, rec, actor, eventKey, turnId = null, messageSeq = null, note }) {
   const result = await artifacts.deliver({
     fileSpace,
     fileId: rec.file_id,
     actor,
     action: DELIVER_ACTION_AGENT,
-    eventKey: toolCallId ? `task_file_save:${toolCallId}` : null,
+    eventKey: eventKey || null,
+    turnId,
+    messageSeq,
     note,
   });
   if (!result.ok) {
-    return { text: `文件已保存，但未收录为项目产物：${result.reason}`, delivered: null };
+    return { text: `文件已保存，但未收录为项目产物：${result.reason}`, delivered: null, created: false, version: null };
   }
   if (result.duplicate) {
-    return { text: "该交付事件已收录过，未新增版本。", delivered: result.artifact || null };
+    return { text: "该交付事件已收录过，未新增版本。", delivered: result.artifact || null, created: false, version: null };
   }
   if (result.unchanged) {
-    return { text: "内容与当前正式版一致，未新增版本。", delivered: result.artifact || null };
+    return { text: "内容与当前正式版一致，未新增版本。", delivered: result.artifact || null, created: false, version: null };
   }
   const version = result.version?.version ?? result.artifact?.current_version ?? 1;
   const where = result.artifact?.project_id ? "" : "（尚未归属项目，可在会话里「归入项目」）";
   return {
     text: `已收录为项目产物 v${version}${where}。`,
     delivered: result.artifact || null,
+    created: Boolean(result.created),
+    version: result.version || { version },
   };
 }
 
 /* ------------------------------------------------------------------ files */
 
-export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = true, workspaceRoot = null, artifacts = null } = {}) {
+export function taskFileTools({
+  fileSpace,
+  actor = "assistant",
+  allowWrite = true,
+  workspaceRoot = null,
+  artifacts = null,
+  getTurnContext = null,
+  onArtifactDelivered = null,
+} = {}) {
   if (!fileSpace) return [];
   // 产物管理器：调用方注入或按 fileSpace 的库懒建（快照根默认 <DATA>/harness/artifacts）。
   const artifactManager = artifacts
@@ -150,6 +178,31 @@ export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = tru
         ),
         execute: async (_id, params) => {
           try {
+            const turnCtx = typeof getTurnContext === "function" ? (getTurnContext() || {}) : {};
+            const eventKey = params.deliver === true
+              ? buildDeliveryEventKey({
+                  sessionId: fileSpace.sessionId,
+                  turnId: turnCtx.turnId || null,
+                  stepIndex: turnCtx.stepIndex ?? 0,
+                  toolCallId: _id,
+                  fileKey: params.name,
+                })
+              : null;
+
+            // BUG-07：重放/重复的交付调用必须在写盘前先判幂等，绝不能先覆写活文件再判重。
+            if (params.deliver === true && eventKey && artifactManager?.store?.hasArtifactEvent?.(eventKey)) {
+              const existingId = fileSpace.fileIdForPath?.(params.name);
+              const existingRec = existingId ? fileSpace.get?.(existingId) : null;
+              const session = artifactManager.store.getHarnessSession?.(fileSpace.sessionId) || null;
+              const existingArt = existingId && typeof artifactManager.store.getArtifactBySessionFileProject === "function"
+                ? artifactManager.store.getArtifactBySessionFileProject(fileSpace.sessionId, existingId, session?.project_id || null)
+                : (existingId ? artifactManager.store.getArtifactBySessionFile?.(fileSpace.sessionId, existingId) : null);
+              return ok(
+                "该交付事件已收录过，未新增版本。",
+                { ...(existingRec || { path: params.name }), artifact: existingArt || null, duplicate: true },
+              );
+            }
+
             const rec = await fileSpace.save({
               name: params.name,
               content: params.content,
@@ -167,12 +220,23 @@ export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = tru
                 fileSpace,
                 rec,
                 actor,
-                toolCallId: _id,
+                eventKey,
+                turnId: turnCtx.turnId || null,
+                messageSeq: turnCtx.messageSeq ?? null,
                 note: "task_file_save 标注交付",
               });
               deliverNote = " " + outcome.text;
               delivered = outcome.delivered;
-              if (delivered) {
+              if (outcome.created && delivered) {
+                const deliveryRecord = {
+                  artifact_id: delivered.artifact_id,
+                  version: outcome.version?.version ?? delivered.current_version,
+                  file_id: rec.file_id,
+                  title: delivered.title,
+                  turn_id: turnCtx.turnId || null,
+                };
+                try { onArtifactDelivered?.(deliveryRecord); } catch { /* best-effort */ }
+                try { turnCtx.onDelivered?.(deliveryRecord); } catch { /* best-effort */ }
                 await fileSpace.events?.publish?.({
                   topic: "harness.artifacts.updated",
                   sender: actor,

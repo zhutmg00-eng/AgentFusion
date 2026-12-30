@@ -50,10 +50,10 @@ import { MAX_PAGED_READ_BYTES, resolveSessionFilePath, FileSpace } from "../harn
 import { ArtifactManager, DELIVER_ACTION_USER } from "../artifacts/index.js";
 import { CONTEXT_EVENT_LIMIT, roomContextReport } from "../harness/context_monitor.js";
 import { bearerToken, isValidToken, tokensMatch } from "../desktop/protocol.js";
-import { AUX_BUDGET_DEFAULTS, AUX_DAILY_COUNTS, RecapService, ReflectionService, TitleService, createAuxGenerate } from "../auxmodel/index.js";
+import { AUX_BUDGET_DEFAULTS, AUX_DAILY_COUNTS, AUX_MANAGED_REQUEST, RecapService, ReflectionService, TitleService, createAuxGenerate } from "../auxmodel/index.js";
 import { AUX_PURPOSES, isAuxPurpose } from "../kernel/model/gateway.js";
 import { AuxScheduler } from "../auxmodel/scheduler.js";
-import { AuxBudget } from "../auxmodel/budget.js";
+import { AuxBudget, normalizeAuxPrices } from "../auxmodel/budget.js";
 
 function readChatEffort(body) {
   try { return validateTaskEffort(body.thinking_level); }
@@ -746,18 +746,30 @@ export async function createApp(options = {}) {
 /* -------------------------------------------- 03-aux-model: 辅助服务接线 */
 
 function auxModelKnown(app, modelId) {
-  const models = Array.isArray(app.engine?.models) ? app.engine.models : null;
-  if (!models) return true;
-  return models.some((m) => m.id === modelId);
+  const models = Array.isArray(app.engine?.models) ? app.engine.models : [];
+  if (models.some(m => m.id === modelId) || app.verifiedModelIds?.has(modelId)) return true;
+  const proof = readStoredSettings(app).aux_manual_verification;
+  return Boolean(proof && proof.id === modelId && proof.provider === app.providerConnection?.provider &&
+    proof.gatewayUrl === app.providerConnection?.gatewayUrl);
+}
+
+function auxAuthOf(app, config = app.aux?.config) {
+  return {
+    modelId: String(config?.modelId || ""),
+    provider: String(app.providerConnection?.provider || app.engine?.provider || ""),
+    gatewayUrl: String(app.providerConnection?.gatewayUrl || app.engine?.gatewayUrl || ""),
+  };
 }
 
 /** 把配置应用到运行中的服务：生成适配器（空 = 本地回退）、预算、回顾时间参数。 */
 function applyAuxSettings(app, config = readAuxSettings(app)) {
   const aux = app.aux;
   if (!aux) return config;
+  const prevAuth = aux._appliedAuth || null;
   aux.config = config;
   const model = String(config.modelId || "");
-  // 不得静默用主模型或未选择的服务商：modelId 为空 → generate = null → 全本地回退。
+  const nextAuth = auxAuthOf(app, config);
+  // 不得静默用主模型或未选择的服务商：modelId 为空或不在当前服务商模型列表 → generate = null → 全本地回退。
   aux.generate = model && auxModelKnown(app, model) ? createAuxGenerate({ gateway: app.engine?.modelGateway, modelId: model }) : null;
   aux.title.generate = aux.recap.generate = aux.reflection.generate = aux.generate;
   aux.budget.purposes = { ...config.budgets };
@@ -765,14 +777,35 @@ function applyAuxSettings(app, config = readAuxSettings(app)) {
   aux.budget.prices = config.prices ? { ...config.prices } : null;
   aux.budget.moneyLimit = config.moneyLimit;
   aux.recap.config = { ...aux.recap.config, ...config.recap };
+  aux._appliedAuth = nextAuth;
+  // 禁用辅助模型、切换模型或切换服务商时，立即取消待执行/在途任务并使旧配置积压队列失效（BUG-03）。
+  const authChanged = prevAuth && (
+    prevAuth.modelId !== nextAuth.modelId
+    || prevAuth.provider !== nextAuth.provider
+    || prevAuth.gatewayUrl !== nextAuth.gatewayUrl
+  );
+  if (authChanged || !aux.generate) {
+    const sessionIds = (app.store?.listHarnessSessions?.() || []).map((s) => s.session_id);
+    aux.title.invalidatePending({
+      reason: aux.generate ? "aux_config_changed" : "aux_model_not_configured",
+      sessionIds,
+    });
+  }
+  if (!config.recapEnabled || !aux.generate) {
+    aux.scheduler.cancelByPurpose?.(AUX_PURPOSES.SESSION_SUMMARY, { abortRunning: true });
+  }
+  if (!config.reflectionEnabled || !aux.generate) {
+    aux.scheduler.cancelByPurpose?.(AUX_PURPOSES.REFLECTION, { abortRunning: true });
+  }
   hookAuxGateway(app);
   return config;
 }
 
 /**
- * 网关 onUsage 已带 purpose：辅助用途的用量经 AuxBudget.record 入账（与 services 自带的
- * record 按 usage 对象去重，绝不重复计费），最近一次用量留在 app.aux.lastUsage。
- * 引擎每次 publish() 都会换新的 ModelGateway，所以按引用比对重新挂。
+ * 网关 onUsage 已带 purpose：
+ * - 由 aux 服务（经 createAuxGenerate）发起的调用由服务侧 `budget.reserve()/settle()` 单一负责结算（含并发预留、缺失 usage 保守估价与持久化）；
+ * - 直接通过网关发起的其他 aux 用途调用在此兜底记账（AuxBudget 内部按 WeakSet 去重，绝不重复计费且无内存泄漏）。
+ * 最近一次用量留在 app.aux.lastUsage。引擎每次 publish() 都会换新的 ModelGateway，所以按引用比对重新挂。
  */
 function hookAuxGateway(app) {
   const aux = app.aux;
@@ -783,9 +816,9 @@ function hookAuxGateway(app) {
   gateway.onUsage = (record) => {
     try { previous?.(record); } catch { /* previous sink is best-effort */ }
     if (!isAuxPurpose(record?.purpose)) return;
-    if (record?.usage && typeof record.usage === "object") aux.settledUsage.add(record.usage);
-    aux.budget.record(record.purpose, record.usage ?? null);
     aux.lastUsage = { purpose: record.purpose, model: record.model || null, usage: record.usage ?? null, at: Date.now() };
+    if (record.request?.[AUX_MANAGED_REQUEST]) return;
+    aux.budget.record(record.purpose, record.usage ?? null);
   };
 }
 
@@ -821,24 +854,14 @@ function createAuxServices(app, options = {}) {
   const store = app.store;
   if (!store || typeof store.compareAndSaveTitle !== "function") return null;
   const scheduler = new AuxScheduler();
-  const rawBudget = new AuxBudget();
-  // 服务侧 record 与网关 onUsage 命中同一个 usage 对象时只结算一次。
-  const settled = new Set();
-  const budget = new Proxy(rawBudget, {
-    get(target, prop) {
-      if (prop === "record") {
-        return (purpose, usage) => {
-          if (usage && typeof usage === "object") {
-            if (settled.has(usage)) return;
-            settled.add(usage);
-          }
-          target.record(purpose, usage);
-        };
-      }
-      const value = target[prop];
-      return typeof value === "function" ? value.bind(target) : value;
+  // 日预算账本持久化在 SQLite kv（aux_budget_ledger_v1），重启后不归零、跨 UTC 日界自动清零；
+  // 去重由 AuxBudget 内部 WeakSet 完成，去掉原先会导致 0 记账与内存泄漏的 Proxy + Set。
+  const budget = new AuxBudget({
+    storage: {
+      load: () => store.getKV("aux_budget_ledger_v1", null),
+      save: (snap) => store.setKV("aux_budget_ledger_v1", snap),
     },
-    set(target, prop, value) { target[prop] = value; return true; },
+    ...(options.now ? { now: options.now } : {}),
   });
   const liveSession = (id) => getSessionObject(app, id);
   const titleStore = {
@@ -869,7 +892,8 @@ function createAuxServices(app, options = {}) {
         busy: Boolean(session?.busy),
         waitingApproval: session?.state === "ready",
         lastActivityAt: rec.last_message_at ? Date.parse(rec.last_message_at) : null,
-        lastMessageSeq: session ? session.messages.length : store.listHarnessMessages(id, { limit: 1 }).length,
+        // BUG-05：严格读取 SQLite 真实 MAX(seq)，长会话截断或未驻留内存时绝不用 messages.length 代替。
+        lastMessageSeq: store.lastHarnessMessageSeq ? store.lastHarnessMessageSeq(id) : (session?.messages?.at(-1)?.seq || 0),
         recap: state.recap,
         lastOpenedAt: state.lastOpenedAt,
         lastAutoShownRecapId: state.lastAutoShownRecapId,
@@ -882,8 +906,11 @@ function createAuxServices(app, options = {}) {
     markRecapAutoShown: (id, recapId) => store.markRecapAutoShown(id, recapId),
     loadTranscript: (id) => {
       const messages = store.listHarnessMessages(id, { limit: 5000 });
+      const lastSeq = store.lastHarnessMessageSeq
+        ? store.lastHarnessMessageSeq(id)
+        : (messages.length ? Number(messages.at(-1).seq) || 0 : 0);
       return {
-        lastSeq: messages.length,
+        lastSeq,
         messages: messages.map((m) => ({
           seq: m.seq,
           role: m.speaker === "user" ? "user" : (m.speaker === "assistant" ? "assistant" : (m.kind === "tool" || m.speaker === "tool") ? "tool" : "system"),
@@ -915,10 +942,15 @@ function createAuxServices(app, options = {}) {
     },
   };
   const config = readAuxSettings(app);
-  const title = new TitleService({ store: titleStore, scheduler, budget });
+  const title = new TitleService({
+    store: titleStore,
+    scheduler,
+    budget,
+    getAuth: () => auxAuthOf(app),
+  });
   const recap = new RecapService({ store: recapStore, scheduler, budget, config: config.recap });
   const reflection = new ReflectionService({ store: reflectionStore, proposals, scheduler, budget, enabled: () => Boolean(app.aux?.config?.reflectionEnabled) });
-  const aux = { title, recap, reflection, scheduler, budget, settledUsage: settled, lastUsage: null, generate: null, config, _gateway: null };
+  const aux = { title, recap, reflection, scheduler, budget, lastUsage: null, generate: null, config, _gateway: null, _appliedAuth: null };
   app.aux = aux;
   if (options.now) { title.now = options.now; recap.now = options.now; reflection.now = options.now; }
   applyAuxSettings(app, config);
@@ -941,6 +973,10 @@ function createAuxServices(app, options = {}) {
         task: { ended: true, status, ...taskEvidenceOf(app, session) },
         transcript: taskTranscriptOf(session),
       });
+    },
+    onTitleLocked(session) {
+      if (!session?.session_id) return;
+      scheduler.cancel("title:" + session.session_id, { abortRunning: true });
     },
     onSessionGone(id) {
       recap.onSessionGone({ sessionId: id });
@@ -1165,7 +1201,7 @@ function readStoredSettings(app) {
   const parsed = typeof raw === "string" ? safeJsonParse(raw, {}) : raw;
   if (!parsed || typeof parsed !== "object") return {};
   const result = {};
-  for (const key of ["model", "gateway_url", "provider", "theme", "archetype_model_overrides", "manual_model_verified", "max_parallel", "max_subtasks", "max_iterations", "timeout_seconds", "watchdog_timeout", "aux"]) {
+  for (const key of ["model", "gateway_url", "provider", "theme", "archetype_model_overrides", "manual_model_verified", "aux_manual_verification", "max_parallel", "max_subtasks", "max_iterations", "timeout_seconds", "watchdog_timeout", "aux"]) {
     if (Object.hasOwn(parsed, key)) result[key] = parsed[key];
   }
   return result;
@@ -1214,15 +1250,23 @@ const AUX_DEFAULTS = Object.freeze({
 /** Normalised live aux config from the stored settings (never throws; illegal values fall back to defaults). */
 export function normalizeAuxSettings(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
+  const rawModel = typeof src.modelId === "string" ? src.modelId : (typeof src.model === "string" ? src.model : "");
+  const rawRecapEnabled = src.recapEnabled !== undefined ? src.recapEnabled : src.recap_enabled;
+  const rawReflectionEnabled = src.reflectionEnabled !== undefined ? src.reflectionEnabled : src.reflection_enabled;
   const out = {
-    modelId: typeof src.modelId === "string" ? src.modelId.trim() : "",
-    recapEnabled: src.recapEnabled === undefined ? AUX_DEFAULTS.recapEnabled : Boolean(src.recapEnabled),
-    reflectionEnabled: src.reflectionEnabled === undefined ? AUX_DEFAULTS.reflectionEnabled : Boolean(src.reflectionEnabled),
+    modelId: rawModel.trim(),
+    recapEnabled: rawRecapEnabled === undefined ? AUX_DEFAULTS.recapEnabled : Boolean(rawRecapEnabled),
+    reflectionEnabled: rawReflectionEnabled === undefined ? AUX_DEFAULTS.reflectionEnabled : Boolean(rawReflectionEnabled),
     budgets: {},
     dailyCounts: {},
     prices: null,
     moneyLimit: null,
     recap: { ...AUX_DEFAULTS.recap },
+  };
+  const snakeDaily = {
+    [AUX_PURPOSES.TITLE]: src.daily_titles,
+    [AUX_PURPOSES.SESSION_SUMMARY]: src.daily_summaries,
+    [AUX_PURPOSES.REFLECTION]: src.daily_reflections,
   };
   for (const purpose of Object.values(AUX_PURPOSES)) {
     const caps = src.budgets?.[purpose];
@@ -1232,17 +1276,25 @@ export function normalizeAuxSettings(raw) {
       input: Number.isFinite(input) && input > 0 ? Math.trunc(input) : AUX_DEFAULTS.budgets[purpose].input,
       output: Number.isFinite(output) && output > 0 ? Math.trunc(output) : AUX_DEFAULTS.budgets[purpose].output,
     };
-    const count = Number(src.dailyCounts?.[purpose]);
-    out.dailyCounts[purpose] = Number.isFinite(count) && count >= 0 ? Math.trunc(count) : AUX_DEFAULTS.dailyCounts[purpose];
+    const rawCount = src.dailyCounts?.[purpose] !== undefined ? src.dailyCounts[purpose] : snakeDaily[purpose];
+    const count = Number(rawCount);
+    out.dailyCounts[purpose] = rawCount !== undefined && rawCount !== null && Number.isFinite(count) && count >= 0
+      ? Math.trunc(count)
+      : AUX_DEFAULTS.dailyCounts[purpose];
   }
-  if (src.prices && typeof src.prices === "object" && Number(src.prices.inputPerMillion) >= 0 && Number(src.prices.outputPerMillion) >= 0) {
-    out.prices = { inputPerMillion: Number(src.prices.inputPerMillion), outputPerMillion: Number(src.prices.outputPerMillion) };
-  }
-  const limit = Number(src.moneyLimit);
-  out.moneyLimit = src.moneyLimit === null || src.moneyLimit === undefined ? null : (Number.isFinite(limit) && limit >= 0 ? limit : null);
-  const idle = Number(src.recap?.idleDelayMs);
-  const hours = Number(src.recap?.displayIntervalHours);
-  if (Number.isFinite(idle) && idle > 0) out.recap.idleDelayMs = Math.trunc(idle);
+  out.prices = normalizeAuxPrices(src.prices);
+  const rawLimit = src.moneyLimit !== undefined ? src.moneyLimit : src.money_limit;
+  const limit = Number(rawLimit);
+  out.moneyLimit = rawLimit === null || rawLimit === undefined || rawLimit === ""
+    ? null
+    : (Number.isFinite(limit) && limit >= 0 ? limit : null);
+  const idleMs = src.recap?.idleDelayMs !== undefined
+    ? Number(src.recap.idleDelayMs)
+    : (src.idle_delay_minutes !== undefined ? Number(src.idle_delay_minutes) * 60 * 1000 : NaN);
+  const hours = src.recap?.displayIntervalHours !== undefined
+    ? Number(src.recap.displayIntervalHours)
+    : (src.display_interval_hours !== undefined ? Number(src.display_interval_hours) : NaN);
+  if (Number.isFinite(idleMs) && idleMs > 0) out.recap.idleDelayMs = Math.trunc(idleMs);
   if (Number.isFinite(hours) && hours > 0) out.recap.displayIntervalHours = hours;
   return out;
 }
@@ -1274,6 +1326,7 @@ function settingsView(app) {
     if (value !== undefined) out[key] = value;
   }
   delete out.manual_model_verified;
+  delete out.aux_manual_verification;
   out.model = currentModel(app) || (mayUseLegacyModelFallback(app) ? (out.model || "") : "");
   out.provider = app.providerConnection?.provider || "custom";
   out.gateway_url = app.providerConnection?.gatewayUrl || out.gateway_url || GATEWAY_URL;
@@ -1326,6 +1379,7 @@ async function updateSettings(app, body) {
   if (routeChanged || has("api_key")) {
     delete next.model;
     delete next.manual_model_verified;
+    delete next.aux_manual_verification;
   }
   if (routeInput) {
     next.gateway_url = connection.gatewayUrl;
@@ -1335,11 +1389,43 @@ async function updateSettings(app, body) {
   if (typeof body.theme === "string" && body.theme.trim()) next.theme = body.theme.trim();
   if (has("aux")) {
     if (!body.aux || typeof body.aux !== "object" || Array.isArray(body.aux)) throw badProviderSetting("辅助模型设置无效。");
-    if (body.aux.modelId !== undefined && body.aux.modelId !== "" && !acceptableModelId(body.aux.modelId)) {
+    const rawAuxModel = body.aux.modelId !== undefined ? body.aux.modelId : body.aux.model;
+    if (rawAuxModel !== undefined && rawAuxModel !== "" && !acceptableModelId(rawAuxModel)) {
       throw badProviderSetting("辅助模型 ID 无效。");
     }
+    // 合并已有 aux 配置（保留未在本次表单中修改的 budgets / dailyCounts / prices），
+    // 同时让本次显式传入的字段（含 moneyLimit: null 清空上限）权威覆盖。
+    const prevAux = stored.aux && typeof stored.aux === "object" ? stored.aux : {};
+    const mergedAux = {
+      ...prevAux,
+      ...body.aux,
+      ...(prevAux.recap || body.aux.recap ? { recap: { ...(prevAux.recap || {}), ...(body.aux.recap || {}) } } : {}),
+    };
+    if (Object.hasOwn(body.aux, "modelId")) delete mergedAux.model;
+    if (Object.hasOwn(body.aux, "model")) delete mergedAux.modelId;
+    if (Object.hasOwn(body.aux, "recapEnabled")) delete mergedAux.recap_enabled;
+    if (Object.hasOwn(body.aux, "recap_enabled")) delete mergedAux.recapEnabled;
+    if (Object.hasOwn(body.aux, "reflectionEnabled")) delete mergedAux.reflection_enabled;
+    if (Object.hasOwn(body.aux, "reflection_enabled")) delete mergedAux.reflectionEnabled;
+    if (Object.hasOwn(body.aux, "moneyLimit")) delete mergedAux.money_limit;
+    if (Object.hasOwn(body.aux, "money_limit")) delete mergedAux.moneyLimit;
+    const prevModelId = String(prevAux.modelId ?? prevAux.model ?? "").trim();
+    const nextModelId = String(mergedAux.modelId ?? mergedAux.model ?? "").trim();
+    if (prevModelId && nextModelId !== prevModelId && !Object.hasOwn(body.aux, "prices")) {
+      mergedAux.prices = null;
+    }
     // 只接受合法键；预算与时间参数按 normalizeAuxSettings 收敛（非法值回落默认）。
-    next.aux = normalizeAuxSettings(body.aux);
+    if (Object.hasOwn(body.aux, "prices") && body.aux.prices !== null && !normalizeAuxPrices(body.aux.prices)) {
+      throw badProviderSetting("请分别填写有效的输入和输出单价；免费模型请明确填 0。");
+    }
+    next.aux = normalizeAuxSettings(mergedAux);
+    if (nextModelId && (routeChanged || has("api_key"))) throw badProviderSetting("请先保存模型连接，再选择该连接上的辅助模型。");
+    if (nextModelId && !auxModelKnown(app, nextModelId)) throw badProviderSetting("请先选择目录中的模型或完成本连接的模型验证。");
+    if (nextModelId && app.verifiedModelIds?.has(nextModelId)) {
+      next.aux_manual_verification = { id: nextModelId, provider: connection.provider, gatewayUrl: connection.gatewayUrl };
+    } else if (next.aux_manual_verification?.id !== nextModelId) {
+      delete next.aux_manual_verification;
+    }
   }
   for (const key of Object.keys(SETTINGS_NUMERIC)) applyNumeric(key);
   if (body.archetype_model_overrides && typeof body.archetype_model_overrides === "object") {
@@ -1387,7 +1473,9 @@ async function updateSettings(app, body) {
     next.manual_model_verified = !connection.loopback && manual;
   }
   writeKV(app, "settings", next);
-  if (has("aux")) applyAuxSettings(app, next.aux);
+  if (has("aux") || has("model") || routeChanged || has("api_key")) {
+    applyAuxSettings(app, next.aux || readAuxSettings(app));
+  }
   return settingsView(app);
 }
 
@@ -1985,6 +2073,36 @@ function invalidMarkdownInput(text) {
     Buffer.byteLength(text, "utf8") > MAX_PAGED_READ_BYTES);
 }
 
+/**
+ * 统一解析 read_only 请求契约（创建 / 追问 / PATCH 共用）：
+ *  - undefined / null：省略，保持既有策略（provided=false）；
+ *  - false / "off"：明确关闭可关闭的会话只读（provided=true, value=false）；
+ *  - "session"：会话只读（provided=true, value="session"）；
+ *  - "turn"：本轮只读（仅允许随首轮或追问消息提交；PATCH 拒绝 400）；
+ *  - 其它任何未知值一律 400 拒绝，无法保证只读时绝不按可写继续执行。
+ */
+function parseReadOnlyInput(raw, { allowTurn = true } = {}) {
+  if (raw === undefined || raw === null) return { provided: false, value: undefined };
+  if (raw === false || raw === "off") return { provided: true, value: false };
+  if (raw === "session") return { provided: true, value: "session" };
+  if (raw === "turn") {
+    if (!allowTurn) {
+      throw Object.assign(new Error("会话设置不支持 turn，仅支持 session、false 或 off"), { status: 400 });
+    }
+    return { provided: true, value: "turn" };
+  }
+  throw Object.assign(
+    new Error(allowTurn ? "read_only 须为 turn、session、false 或 off" : "read_only 须为 session、false 或 off"),
+    { status: 400 },
+  );
+}
+
+function parseTaskFileWriteInput(raw) {
+  if (raw === undefined || raw === null) return { provided: false, value: undefined };
+  if (typeof raw === "boolean") return { provided: true, value: raw };
+  throw Object.assign(new Error("task_file_write 须为布尔值"), { status: 400 });
+}
+
 async function createHarnessSession(app, body = {}) {
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
   const markdown = body.markdown_input;
@@ -1993,11 +2111,36 @@ async function createHarnessSession(app, body = {}) {
   const presetKey = presetOmitted ? DEFAULT_PRESET_KEY : String(body.preset);
   const preset = getPreset(presetKey);
   if (!preset) return { status: 400, body: { error: "请选择有效的任务方式" } };
-  // 会话级只读随创建进入 settings（Go 侧按此发送）；非法值 400。
-  if (body.read_only !== undefined && body.read_only !== null && body.read_only !== false && !["turn", "session"].includes(body.read_only)) {
-    return { status: 400, body: { error: "read_only 须为 turn 或 session" } };
+  let topReadOnly;
+  let settingsReadOnly;
+  let topTaskFileWrite;
+  let settingsTaskFileWrite;
+  try {
+    topReadOnly = parseReadOnlyInput(body.read_only, { allowTurn: true });
+    settingsReadOnly = parseReadOnlyInput(body.settings?.read_only, { allowTurn: true });
+    topTaskFileWrite = parseTaskFileWriteInput(body.task_file_write);
+    settingsTaskFileWrite = parseTaskFileWriteInput(body.settings?.task_file_write);
+  } catch (err) {
+    return { status: 400, body: { error: errorMessage(err) } };
   }
-  if (!prompt && !markdown && body.allow_empty !== true) return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
+  if (topReadOnly.provided && settingsReadOnly.provided && topReadOnly.value !== settingsReadOnly.value) {
+    return { status: 400, body: { error: "read_only 与 settings.read_only 冲突" } };
+  }
+  if (topTaskFileWrite.provided && settingsTaskFileWrite.provided && topTaskFileWrite.value !== settingsTaskFileWrite.value) {
+    return { status: 400, body: { error: "task_file_write 与 settings.task_file_write 冲突" } };
+  }
+  const effectiveReadOnly = topReadOnly.provided ? topReadOnly.value : (settingsReadOnly.provided ? settingsReadOnly.value : undefined);
+  const effectiveTaskFileWrite = topTaskFileWrite.provided ? topTaskFileWrite.value : (settingsTaskFileWrite.provided ? settingsTaskFileWrite.value : undefined);
+  const inputs = body.inputs ?? [];
+  if (!Array.isArray(inputs) || inputs.length > 3 || inputs.some((file) =>
+    typeof file?.name !== "string" || file.name.length > 180 || /[\\/\u0000-\u001f]/.test(file.name) ||
+    !/\.(txt|md|csv|json|ya?ml|log)$/i.test(file.name) || typeof file.content !== "string" ||
+    Buffer.byteLength(file.content, "utf8") > 100 * 1024)) {
+    return { status: 400, body: { error: "资料仅接受 TXT、Markdown、CSV、JSON、YAML 或 LOG，最多 3 份，每份限 100 KB" } };
+  }
+  if (!prompt && !markdown && !inputs.length && body.allow_empty !== true) {
+    return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
+  }
   if (prompt.length > 16000) return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
   let thinkingLevel;
   try {
@@ -2018,13 +2161,6 @@ async function createHarnessSession(app, body = {}) {
     return { status: 400, body: { error: "找不到指定的项目" } };
   }
   if (!app.harness?.create || !app.store) return { status: 503, body: { error: "任务执行服务尚未就绪" } };
-  const inputs = body.inputs ?? [];
-  if (!Array.isArray(inputs) || inputs.length > 3 || inputs.some((file) =>
-    typeof file?.name !== "string" || file.name.length > 180 || /[\\/\u0000-\u001f]/.test(file.name) ||
-    !/\.(txt|md|csv|json|ya?ml|log)$/i.test(file.name) || typeof file.content !== "string" ||
-    Buffer.byteLength(file.content, "utf8") > 100 * 1024)) {
-    return { status: 400, body: { error: "资料仅接受 TXT、Markdown、CSV、JSON、YAML 或 LOG，最多 3 份，每份限 100 KB" } };
-  }
   const sessionId = requestId
     ? `task-${requestId}`
     : (typeof body.session_id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(body.session_id) ? body.session_id : null);
@@ -2041,13 +2177,19 @@ async function createHarnessSession(app, body = {}) {
   }
   const titleSource = prompt || markdown?.trim().slice(0, 256) || "";
   const firstLine = titleSource.split(/\r?\n|[。！？!?]|\.(?=\s|$)/, 1)[0].trim();
+  const fallbackAttachmentTitle = !titleSource && inputs.length ? `已添加 ${inputs.length} 份资料` : "";
   const title = (typeof body.title === "string" && body.title.trim())
     ? body.title.trim().slice(0, 80)
-    : Array.from(firstLine || titleSource.replace(/\s+/g, " ") || preset.label).slice(0, 44).join("");
+    : (fallbackAttachmentTitle || Array.from(firstLine || titleSource.replace(/\s+/g, " ") || preset.label).slice(0, 44).join(""));
   let session;
   try {
     const settings = { ...(body.settings && typeof body.settings === "object" ? body.settings : {}) };
-    if (body.read_only === "session") settings.read_only = "session";
+    // turn 只读属于首轮，不得持久化到 settings.read_only；session 只读持久化。
+    delete settings.read_only;
+    if (effectiveReadOnly === "session") settings.read_only = "session";
+    else if (effectiveReadOnly === false) settings.read_only = false;
+    if (settingsTaskFileWrite.provided) settings.task_file_write = settingsTaskFileWrite.value;
+    else if (topTaskFileWrite.provided && effectiveReadOnly !== "turn") settings.task_file_write = topTaskFileWrite.value;
     session = existing || app.harness.create({
       session_id: sessionId || undefined,
       title,
@@ -2076,7 +2218,14 @@ async function createHarnessSession(app, body = {}) {
   }
   if (prompt || markdown) {
     try {
-      await session.say({ speaker: "user", content: prompt, markdown, thinkingLevel });
+      await session.say({
+        speaker: "user",
+        content: prompt,
+        markdown,
+        thinkingLevel,
+        ...(effectiveReadOnly === "turn" ? { readOnly: "turn" } : {}),
+        ...(topTaskFileWrite.provided && effectiveReadOnly === "turn" ? { taskFileWrite: topTaskFileWrite.value } : {}),
+      });
     } catch (err) {
       if (markdown && !session.busy && !session.messages.length) session._persistState("attention", errorMessage(err));
       return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
@@ -2153,6 +2302,7 @@ const ROUTES = {
   sessionFiles: /^\/api\/sessions\/([^/]+)\/files$/,
   sessionContext: /^\/api\/sessions\/([^/]+)\/context$/,
   sessionRecap: /^\/api\/sessions\/([^/]+)\/recap$/,
+  sessionRecapAck: /^\/api\/sessions\/([^/]+)\/recap\/ack$/,
   reflectionConfirm: /^\/api\/reflection\/([^/]+)\/confirm$/,
   reflectionDismiss: /^\/api\/reflection\/([^/]+)\/dismiss$/,
   sessionFile: /^\/api\/sessions\/([^/]+)\/files\/([^/]+)$/,
@@ -2243,21 +2393,77 @@ async function handleApi(app, req, res, url) {
     const session = getSessionObject(app, sessionId);
     if (!session) return notFound(res, "session not found");
     if (method === "GET") return sendJson(res, 200, session.snapshot());
-    if (method === "DELETE") return sendJson(res, 200, app.harness.delete(sessionId));
+    if (method === "DELETE") {
+      const body = await readJson(req).catch(() => ({}));
+      const rawParam = url.searchParams.get("artifacts_mode") ?? body?.artifacts_mode;
+      const explicitArtifactsMode = rawParam !== undefined && rawParam !== null && rawParam !== "";
+      const artifactsMode = String(explicitArtifactsMode ? rawParam : "detach").trim().toLowerCase();
+      if (artifactsMode !== "detach" && artifactsMode !== "delete") {
+        return sendJson(res, 400, { error: "artifacts_mode 须为 detach 或 delete" });
+      }
+      let result;
+      try {
+        result = app.harness.delete(sessionId, {
+          artifactsMode,
+          artifactManager: getArtifactsManager(app),
+          explicitArtifactsMode,
+        });
+      } catch (err) {
+        return sendJson(res, statusForError(err, 500), { error: errorMessage(err) });
+      }
+      if (artifactsMode === "delete" && result.deleted_artifacts > 0) {
+        await publishArtifactsUpdated(app, { session_id: sessionId, deleted_artifacts: result.deleted_artifacts });
+      }
+      return sendJson(res, 200, result);
+    }
     if (method === "PATCH" || method === "PUT") {
       const body = await readJson(req);
+      let topRO;
+      let settingsRO;
+      let topTFW;
+      let settingsTFW;
+      try {
+        topRO = parseReadOnlyInput(body.read_only, { allowTurn: false });
+        settingsRO = parseReadOnlyInput(body.settings?.read_only, { allowTurn: false });
+        topTFW = parseTaskFileWriteInput(body.task_file_write);
+        settingsTFW = parseTaskFileWriteInput(body.settings?.task_file_write);
+      } catch (err) {
+        return sendJson(res, 400, { error: errorMessage(err) });
+      }
+      if (topRO.provided && settingsRO.provided && topRO.value !== settingsRO.value) {
+        return sendJson(res, 400, { error: "read_only 与 settings.read_only 冲突" });
+      }
+      if (topTFW.provided && settingsTFW.provided && topTFW.value !== settingsTFW.value) {
+        return sendJson(res, 400, { error: "task_file_write 与 settings.task_file_write 冲突" });
+      }
       if (typeof body.title === "string") session.setTitle(body.title);
       if (body.project_id !== undefined) {
         try { await session.setProject(body.project_id); }
         catch (err) { return sendJson(res, statusForError(err, 400), { error: errorMessage(err) }); }
       }
+      const nextRO = topRO.provided ? topRO.value : (settingsRO.provided ? settingsRO.value : undefined);
+      const nextTFW = topTFW.provided ? topTFW.value : (settingsTFW.provided ? settingsTFW.value : undefined);
+      let settingsMutated = false;
       if (body.settings && typeof body.settings === "object") {
-        for (const key of ["allow_browser", "allow_computer", "thinking_level", "subagents_enabled", "task_file_write", "disabled_toolsets"]) {
-          if (Object.hasOwn(body.settings, key)) session.settings[key] = body.settings[key];
+        for (const key of ["allow_browser", "allow_computer", "thinking_level", "subagents_enabled", "disabled_toolsets"]) {
+          if (Object.hasOwn(body.settings, key)) {
+            session.settings[key] = body.settings[key];
+            settingsMutated = true;
+          }
         }
+      }
+      if (nextRO !== undefined || nextTFW !== undefined) {
+        try {
+          session.setReadOnly(nextRO, { allowTaskFileWrite: nextTFW });
+        } catch (err) {
+          return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });
+        }
+      }
+      if (settingsMutated) {
         app.store?.patchHarnessSession?.(sessionId, { settings: session.settings });
         session._runner?.dispose?.();
         session._runner = null;
+        void session._publish("updated", session.summary(), "server");
       }
       return sendJson(res, 200, session.snapshot());
     }
@@ -2277,14 +2483,25 @@ async function handleApi(app, req, res, url) {
     }
     const body = await readJson(req);
     let thinkingLevel;
-    try { thinkingLevel = readChatEffort(body); }
-    catch (err) { return sendJson(res, 400, { error: errorMessage(err) }); }
+    let readOnlyInput;
+    let taskFileWriteInput;
+    try {
+      thinkingLevel = readChatEffort(body);
+      readOnlyInput = parseReadOnlyInput(body.read_only, { allowTurn: true });
+      taskFileWriteInput = parseTaskFileWriteInput(body.task_file_write);
+    } catch (err) {
+      return sendJson(res, 400, { error: errorMessage(err) });
+    }
     try {
       if (invalidMarkdownInput(body.markdown_input)) return sendJson(res, 400, { error: "长文本须为非空文本，最多 2 MB" });
-      // read_only 透传：会话级已随创建进 settings；随消息发送时 session 级走 settings 通道即可，
-      // 这里只透传 turn 级（只活一回合）。非法值按无只读处理（旧客户端不受影响）。
-      const readOnly = body.read_only === "turn" ? "turn" : undefined;
-      const result = await session.say({ speaker: "user", content: body.content, markdown: body.markdown_input, thinkingLevel, readOnly });
+      const result = await session.say({
+        speaker: "user",
+        content: body.content,
+        markdown: body.markdown_input,
+        thinkingLevel,
+        ...(readOnlyInput.provided ? { readOnly: readOnlyInput.value } : {}),
+        ...(taskFileWriteInput.provided ? { taskFileWrite: taskFileWriteInput.value } : {}),
+      });
       return sendJson(res, 202, { ...result, session: session.summary() });
     } catch (err) {
       return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });
@@ -2308,18 +2525,28 @@ async function handleApi(app, req, res, url) {
     const sessionId = safeDecode(sessionAcceptMatch[1]);
     const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
     if (!session) return notFound(res, "session not found");
-    try { return sendJson(res, 200, session.accept()); }
-    catch (err) { return sendJson(res, statusForError(err, 409), { error: errorMessage(err) }); }
+    const body = await readJson(req).catch(() => ({}));
+    try {
+      if (body.expected_no_artifact === true && session.settings?.workbench?.pending_review?.artifact_id) return sendJson(res,409,{error:"交付版本已变化，请刷新后重新审阅。"});
+      return sendJson(res, 200, session.accept({
+        artifactId: body?.artifact_id ?? null,
+        version: body?.version ?? null,
+      }));
+    } catch (err) {
+      return sendJson(res, statusForError(err, 409), { error: errorMessage(err) });
+    }
   }
 
-  /* 03-aux-model：原生侧「打开会话」= 这个 GET。返回展示门决定 + 回顾（可能为 null）。 */
+  /* 03-aux-model：原生侧「打开会话」= 这个 GET（支持 ?defer_ack=1 延迟到客户端渲染成功后再 POST /recap/ack 确认，以及 ?manual=1 手动展开）。 */
   const sessionRecapMatch = pathname.match(ROUTES.sessionRecap);
   if (sessionRecapMatch && method === "GET") {
     const sessionId = safeDecode(sessionRecapMatch[1]);
     if (badPathId(sessionId) || !app.store?.getHarnessSession?.(sessionId)) return notFound(res, "session not found");
     const aux = app.aux;
     if (!aux) return sendJson(res, 200, { show: false, reason: "disabled", recap: null, stale: false, fallback: "last_reply", nextStepDraft: "" });
-    const result = await aux.recap.onSessionOpened({ sessionId });
+    const deferAck = url.searchParams.get("defer_ack") === "1" || url.searchParams.get("defer_ack") === "true";
+    const manual = url.searchParams.get("manual") === "1" || url.searchParams.get("manual") === "true";
+    const result = await aux.recap.onSessionOpened({ sessionId, commit: !deferAck, manual });
     return sendJson(res, 200, {
       show: Boolean(result.show),
       reason: result.reason,
@@ -2328,6 +2555,24 @@ async function handleApi(app, req, res, url) {
       fallback: result.fallback ?? null,
       nextStepDraft: result.nextStepDraft ?? "",
     });
+  }
+
+  /* 03-aux-model (BUG-05)：客户端实际解码并渲染回顾后的幂等确认，才刷新 lastOpenedAt 与已自动展示版本。 */
+  const sessionRecapAckMatch = pathname.match(ROUTES.sessionRecapAck);
+  if (sessionRecapAckMatch && method === "POST") {
+    const sessionId = safeDecode(sessionRecapAckMatch[1]);
+    if (badPathId(sessionId) || !app.store?.getHarnessSession?.(sessionId)) return notFound(res, "session not found");
+    const aux = app.aux;
+    if (!aux) return sendJson(res, 200, { ok: true, sessionId });
+    const body = await readJson(req).catch(() => ({}));
+    const ack = aux.recap.ackSessionOpen({
+      sessionId,
+      recapId: typeof body?.recap_id === "string" ? body.recap_id : (typeof body?.recapId === "string" ? body.recapId : null),
+      shown: Boolean(body?.shown),
+      openedAt: body?.opened_at ?? body?.openedAt ?? null,
+    });
+    if (!ack.ok) return notFound(res, "session not found");
+    return sendJson(res, 200, ack);
   }
 
   const reflectionConfirmMatch = pathname.match(ROUTES.reflectionConfirm);
@@ -2415,8 +2660,17 @@ async function handleApi(app, req, res, url) {
     const artManager = getArtifactsManager(app);
     if (!artManager) return sendJson(res, 503, { error: "产物索引暂时不可用" });
     if (method === "GET") {
-      // 会话内产物列表（含已移除）：「归入项目」与文件丢失后的重新关联入口。
-      return sendJson(res, 200, artManager.sessionView({ sessionId }));
+      // 会话内产物列表（含已移除）：「归入项目」、文件丢失后的重新关联入口，以及删会话前产物盘点。
+      const view = artManager.sessionView({ sessionId });
+      const active = view.artifacts.filter((a) => a.status === "active");
+      return sendJson(res, 200, {
+        ...view,
+        delete_preview: {
+          active_count: active.length,
+          project_bound_count: active.filter((a) => Boolean(a.project_id)).length,
+          unassigned_count: active.filter((a) => !a.project_id).length,
+        },
+      });
     }
     const body = await readJson(req);
     const artFileId = String(body?.file_id || "");
@@ -2424,8 +2678,12 @@ async function handleApi(app, req, res, url) {
     if (body.project_id !== undefined && body.project_id !== null && typeof body.project_id !== "string") {
       return sendJson(res, 400, { error: "project_id 须为字符串" });
     }
-    // 用户明确「加入项目产物」：三道判断里的交付动作 ①（user_added）。
-    const fileSpace = new FileSpace({ sessionId, store: app.store });
+    // 用户明确「加入项目产物」：三道判断里的交付动作 ①（user_added）；request_id 绑定 sessionId 隔离作用域。
+    // Use the live owner's file space; do not construct an orphan directory
+    // from an API request after a session has already been removed.
+    const owner = getSessionObject(app, sessionId);
+    if (!owner || owner._disposed || !app.store?.getHarnessSession?.(sessionId)) return notFound(res, "会话已关闭或不存在");
+    const fileSpace = owner.fileSpace;
     const result = await artManager.deliver({
       fileSpace,
       fileId: artFileId,
@@ -2433,17 +2691,24 @@ async function handleApi(app, req, res, url) {
       action: DELIVER_ACTION_USER,
       projectId: body.project_id === undefined ? undefined : (body.project_id ? String(body.project_id) : null),
       eventKey: body.event_key ? String(body.event_key)
-        : (body.request_id ? `session_artifact_add:${body.request_id}` : null),
+        : (body.request_id ? `session_artifact_add:${sessionId}:${body.request_id}` : null),
       note: "用户在会话中加入项目产物",
     });
     if (result.ok) {
+      if (result.created && result.artifact) {
+        getSessionObject(app, sessionId)?.syncArtifactDelivery?.({
+          artifact_id: result.artifact.artifact_id,
+          version: result.version?.version ?? result.artifact.current_version,
+          title: result.artifact.title,
+        });
+      }
       await publishArtifactsUpdated(app, {
         artifact_id: result.artifact?.artifact_id || null,
         session_id: sessionId,
         current_version: result.artifact?.current_version ?? null,
       });
     }
-    return sendJson(res, 200, result);
+    return sendJson(res, result.ok ? 200 : (result.code || 200), result);
   }
 
   if (method === "GET" && pathname === "/api/artifacts") {
@@ -2551,14 +2816,21 @@ async function handleApi(app, req, res, url) {
     if (!Number.isSafeInteger(version) || version < 1) {
       return sendJson(res, 400, { error: "version 必须是正整数" });
     }
-    // 恢复 v1 创建 v4：新版本号 = 当前版 + 1，旧版本完整保留。
+    const expectedVersion = body?.expected_version === undefined || body?.expected_version === null
+      ? undefined
+      : Number(body.expected_version);
+    if (expectedVersion !== undefined && (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)) {
+      return sendJson(res, 400, { error: "expected_version 必须是正整数" });
+    }
+    // 恢复 v1 创建 v4：新版本号 = 当前版 + 1，旧版本完整保留；校验快照哈希与预期版本冲突。
     const result = await artManager.restore({
       artifactId,
       version,
+      expectedVersion,
       eventKey: body.event_key ? String(body.event_key) : null,
       note: body.note ? String(body.note) : "",
     });
-    if (!result.ok) return sendJson(res, 400, { error: result.reason });
+    if (!result.ok) return sendJson(res, result.code || 400, { error: result.reason });
     await publishArtifactsUpdated(app, {
       artifact_id: artifactId,
       restored_from: version,
@@ -2575,7 +2847,7 @@ async function handleApi(app, req, res, url) {
     const body = await readJson(req);
     // 归入项目：绑定稳定项目 ID；项目必须已存在（不自动创建「未分类」）。
     const result = await artManager.claim({ artifactId, projectId: body?.project_id === undefined ? null : String(body.project_id || "") || null });
-    if (!result.ok) return sendJson(res, 400, { error: result.reason });
+    if (!result.ok) return sendJson(res, result.code || 400, { error: result.reason });
     await publishArtifactsUpdated(app, { artifact_id: artifactId, project_id: result.artifact?.project_id || null });
     return sendJson(res, 200, result);
   }
@@ -2594,7 +2866,16 @@ async function handleApi(app, req, res, url) {
       });
     }
     if (method === "DELETE") {
-      // 从项目产物移除：保留会话文件与全部历史版本；被移除版本的事件重放不再自动展示。
+      const permanent = url.searchParams.get("permanent") === "1" || url.searchParams.get("permanent") === "true";
+      if (permanent) {
+        // 明确永久删除：彻底移除该产物元数据与独立快照（区分于默认「从项目产物移除」）。
+        app.store.deleteArtifactPermanently(artifactId);
+        const dir = artManager.snapshotAbs(artifactId);
+        try { if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort */ }
+        await publishArtifactsUpdated(app, { artifact_id: artifactId, deleted: true });
+        return sendJson(res, 200, { ok: true, deleted: true, artifact_id: artifactId });
+      }
+      // 默认从项目产物移除：保留会话文件与全部历史版本；被移除版本的事件重放不再自动展示。
       const result = artManager.remove({ artifactId });
       await publishArtifactsUpdated(app, { artifact_id: artifactId, removed: true });
       return sendJson(res, 200, { ok: true, artifact: result.artifact });
@@ -2739,6 +3020,7 @@ async function handleApi(app, req, res, url) {
         await serializeProvider(app, async () => {
           const conn = app.providerConnection;
           await app.engine.reloadModels({ provider: conn.provider, gatewayUrl: conn.gatewayUrl, apiKey: providerKey(app, conn) });
+          applyAuxSettings(app);
           app.providerSyncError = "";
         });
       } catch {
@@ -2982,16 +3264,58 @@ async function handleApi(app, req, res, url) {
           const checked = validateProjectDir(body.root_path, { createIfMissing: Boolean(body.create_if_missing) });
           patch.root_path = checked.root_path;
         }
+        const pathChanged = Boolean(patch.root_path) && path.resolve(patch.root_path) !== path.resolve(existing.root_path || "");
+        if (pathChanged) {
+          const busy = app.harness?.busySessionsForProject?.(pid) || [];
+          if (busy.length > 0) {
+            if (body.force === true) {
+              for (const s of busy) s.abort("项目路径变更，已安全停止当前回合");
+              await Promise.allSettled(busy.map((s) => s.waitForIdle()));
+            } else {
+              return sendJson(res, 409, {
+                error: "该项目下有正在执行的会话，请先停止当前回合后再修改项目路径",
+                busy_sessions: busy.map((s) => s.session_id),
+              });
+            }
+          }
+        }
         const updated = app.store.updateProject(pid, patch);
         syncProjectWorkspaceRoots(app);
+        if (pathChanged) {
+          app.harness?.invalidateProject?.(pid, { oldPath: existing.root_path, newPath: updated?.root_path });
+        }
+        try {
+          await app.events?.publish?.({
+            topic: "harness.projects.updated",
+            sender: "server",
+            payload: { active_project_id: app.store.getActiveProjectId(), project: updated },
+          });
+        } catch {
+          /* ignore */
+        }
         return sendJson(res, 200, { project: updated });
       } catch (err) {
         return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });
       }
     }
     if (method === "DELETE") {
+      const body = await readJson(req).catch(() => ({}));
+      const force = body?.force === true || url.searchParams.get("force") === "1";
+      const busy = app.harness?.busySessionsForProject?.(pid) || [];
+      if (busy.length > 0) {
+        if (force) {
+          for (const s of busy) s.abort("项目已删除，已安全停止当前回合");
+          await Promise.allSettled(busy.map((s) => s.waitForIdle()));
+        } else {
+          return sendJson(res, 409, {
+            error: "该项目下有正在执行的会话，请先停止当前回合后再删除项目",
+            busy_sessions: busy.map((s) => s.session_id),
+          });
+        }
+      }
       app.store.deleteProject(pid);
       syncProjectWorkspaceRoots(app);
+      app.harness?.invalidateProject?.(pid, { deleted: true, oldPath: existing.root_path });
       try {
         await app.events?.publish?.({
           topic: "harness.projects.updated",

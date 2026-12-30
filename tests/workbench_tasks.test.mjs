@@ -2,6 +2,7 @@ import "./_helpers/env.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startServer } from "../src/api/server.js";
+import { ArtifactManager, DELIVER_ACTION_AGENT } from "../src/artifacts/index.js";
 
 test("desktop task gives one harness time to finish successive successful actions", async (t) => {
   const server = await startServer({ host: "127.0.0.1", port: 0, skipGateway: true });
@@ -74,11 +75,13 @@ test("harness sessions bind a project, persist inputs and outputs, and reopen af
   const { promise: started, resolve: begin } = Promise.withResolvers();
   const { promise: released, resolve: finish } = Promise.withResolvers();
   t.after(() => finish());
+  let notifyDelivered = null;
   server.app.harness.create = (input) => {
     const created = create(input);
     created.ensureRunner = () => ({
       engine: created.engine,
-      async run({ signal }) {
+      async run({ signal, onArtifactDelivered }) {
+        notifyDelivered = onArtifactDelivered;
         begin();
         await Promise.race([released, new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))]);
         return { text: "文档已准备。", toolsUsed: [] };
@@ -129,6 +132,24 @@ test("harness sessions bind a project, persist inputs and outputs, and reopen af
 
   const session = server.app.harness.get(sessionId);
   const output = await session.fileSpace.save({ name: "交接.md", content: "# 项目交接\n" });
+  // BUG-11：正式交付才触发审阅队列并绑定产物版本，不再用 filesBefore 启发式猜测。
+  const artMgr = new ArtifactManager({ store: server.app.store });
+  const delivered = artMgr.deliver({
+    sessionId,
+    fileId: output.file_id,
+    fileSpace: session.fileSpace,
+    projectId,
+    action: DELIVER_ACTION_AGENT,
+    note: "项目交接文档",
+    eventKey: `workbench_test:${sessionId}:${output.file_id}`,
+  });
+  assert.equal(delivered.ok, true);
+  notifyDelivered?.({
+    artifact_id: delivered.artifact.artifact_id,
+    version: delivered.version.version,
+    file_id: output.file_id,
+    title: output.path,
+  });
   finish();
   await session.waitForIdle();
   assert.equal(session.state, "ready");

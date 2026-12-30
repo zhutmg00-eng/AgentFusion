@@ -35,9 +35,10 @@ func Shell(toolbar, content func()) {
 
 // panelLayout 只保存本窗口的显示偏好。跨越宽度阈值后重新采用自适应布局。
 type panelLayout struct {
-	compact       *ui.Signal[bool]
-	drawer        *ui.Memo[bool]
-	hideInspector *ui.Signal[bool]
+	compact         *ui.Signal[bool]
+	drawer          *ui.Memo[bool]
+	manualInspector *ui.Signal[bool]
+	showInspector   *ui.Signal[bool]
 }
 
 func newPanelLayout() panelLayout {
@@ -51,7 +52,15 @@ func newPanelLayout() panelLayout {
 		w := c.Size().Get().Width
 		return w < components.DrawerThreshold || (!compact.Get() && w < components.NavCompactThreshold)
 	})
-	return panelLayout{compact: compact, drawer: drawer, hideInspector: ui.NewSignal(false)}
+	return panelLayout{compact: compact, drawer: drawer, manualInspector: ui.NewSignal(false), showInspector: ui.NewSignal(false)}
+}
+
+func (p panelLayout) inspectorVisible(m *Model) bool {
+	if p.manualInspector.Get() {
+		return p.showInspector.Get()
+	}
+	d := m.Detail.Get()
+	return d == nil || !IsPlainConversation(d) || len(d.Approvals)+len(d.Inputs)+len(d.Deliverables) > 0
 }
 
 func (p panelLayout) toolbar(m *Model) {
@@ -73,14 +82,14 @@ func (p panelLayout) toolbar(m *Model) {
 
 	rs := reviewFor(m)
 	title := func() string {
+		if m.ArtifactsOpen() {
+			return ""
+		}
 		if m.Selected.Get() == "" {
-			if m.ArtifactsOpen() {
-				return "产物"
-			}
 			if rs.open.Get() {
 				return "审阅队列"
 			}
-			return "新对话"
+			return ""
 		}
 		if d := m.Detail.Get(); d != nil && d.Title != "" {
 			return d.Title
@@ -89,10 +98,7 @@ func (p panelLayout) toolbar(m *Model) {
 	}
 	// 面包屑「项目 / 任务标题」：项目灰字、标题正文色；状态是小圆点 + 灰字（不再是彩色胶囊）。
 	project := func() string {
-		if m.Selected.Get() == "" {
-			if m.ArtifactsOpen() {
-				return ""
-			}
+		if m.Selected.Get() == "" || m.ArtifactsOpen() {
 			return ""
 		}
 		if d := m.Detail.Get(); d != nil {
@@ -103,30 +109,32 @@ func (p panelLayout) toolbar(m *Model) {
 	ui.Row().Style(components.HRow, s.PaddingX(components.Space2XL), s.Grow(1), s.MinWidth(0)).Children(func() {
 		ui.Show(func() bool { return project() != "" }, func() {
 			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.Shrink(0)).Children(func() {
-				ui.Text(project).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.MetaColor), s.NoWrap(true))
+				ui.Text(project).Tooltip(project).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.MetaColor), s.SingleLine(true), s.MaxWidth(components.NavPaneWidth))
 				ui.Text("/").Style(s.FontSize(components.FontSizeBody), s.TextColor(components.MetaColor))
 			})
 		})
-		components.BodyText(title).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.FontWeight(s.Medium))
-		ui.Show(func() bool { return m.Detail.Get() != nil }, func() {
+		components.BodyText(title).Tooltip(title).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.FontWeight(s.Medium))
+		ui.Show(func() bool { return m.Detail.Get() != nil && !m.ArtifactsOpen() }, func() {
 			components.DynamicQuietStatus(
 				func() string { return m.Detail.Get().StatusLabel() },
 				func() components.Tone { return m.Detail.Get().StatusTone() },
 			).Style(s.MarginLeft(components.SpaceXS))
 		})
 	})
-	ui.Show(func() bool { return m.Selected.Get() != "" }, func() {
+	ui.Show(func() bool { return m.Selected.Get() != "" && !m.ArtifactsOpen() }, func() {
+		ui.Show(func() bool { return titleBarActions(m) }, func() { sessionEditButtons(m) })
 		visible := func() bool {
 			if p.drawer.Get() {
 				return m.InspectorOpen.Get()
 			}
-			return !p.hideInspector.Get()
+			return p.inspectorVisible(m)
 		}
 		components.IconButton("检查器", components.IconPanel, func() {
 			if p.drawer.Peek() {
 				m.ToggleInspector()
 			} else {
-				p.hideInspector.Set(!p.hideInspector.Peek())
+				p.showInspector.Set(!visible())
+				p.manualInspector.Set(true)
 			}
 		}).Selected(visible).Style(s.Checked(s.Background(s.Transparent)), s.When(visible, s.Hover(s.Background(components.SubtleColor)))).Tooltip(func() string {
 			if visible() {

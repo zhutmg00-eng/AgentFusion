@@ -104,7 +104,8 @@ func TestNewTaskPanelPresetsAttachmentsAndDisableRules(t *testing.T) {
 		t.Fatalf("应触发一次创建: %d", len(created))
 	}
 	got := created[0]
-	if got.Prompt != "撰写 W3 发布说明" || got.Preset != "collaborate" || got.Title != "" || len(got.Inputs) != 2 {
+	// BUG-12 修正后：新对话默认不隐式发送旧 preset（留空走自然对话 promptless 路径）。
+	if got.Prompt != "撰写 W3 发布说明" || got.Preset != "" || got.Title != "" || len(got.Inputs) != 2 {
 		t.Fatalf("提交载荷不对: %+v", got)
 	}
 	if u := tt.Untracked(); len(u) > 0 {
@@ -228,5 +229,27 @@ func TestDeleteRenameApprovalAndExitConfirmDialogs(t *testing.T) {
 
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Fatalf("会话弹层存在未跟踪读取: %v", u)
+	}
+}
+
+func TestNewConversationProjectBindingLifecycle(t *testing.T) {
+	m := NewModel()
+	m.SelectProject("first")
+	if NewTaskProjectChoice(m) != "first" {
+		t.Fatal("fresh form did not inherit")
+	}
+	m.NewTaskProjectID.Set("")
+	m.SelectProject("second")
+	if NewTaskProjectChoice(m) != "" {
+		t.Fatal("explicit unbind changed")
+	}
+	m.ClearNewTaskForm()
+	if NewTaskProjectChoice(m) != "second" {
+		t.Fatal("fresh next form did not follow selected project")
+	}
+	m.NewTaskProjectID.Set("chosen")
+	m.SelectProject("third")
+	if NewTaskProjectChoice(m) != "chosen" {
+		t.Fatal("explicit project changed")
 	}
 }

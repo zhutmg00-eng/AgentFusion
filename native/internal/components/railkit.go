@@ -60,8 +60,8 @@ const (
 	// LaneDash / LaneDashGap 是未返回分支与主干等待段的虚线节奏。
 	LaneDash    = 4
 	LaneDashGap = 3
-	// LaneCardMinW 是展开的「+N」网格里单张卡片的最小宽度。
-	LaneCardMinW = 200
+	// LaneCardMinW 是主行与展开网格的换列基准，三列含间距共 536 DIP。
+	LaneCardMinW = 172
 	// LaneJoinDot 是分叉点圆点半径。
 	LaneJoinDot = 3.5
 )

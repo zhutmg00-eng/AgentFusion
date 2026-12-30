@@ -93,7 +93,9 @@ type API interface {
 	CreateSession(ctx context.Context, req client.CreateSessionRequest) (*client.Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
 	RenameSession(ctx context.Context, sessionID, title string) (*client.Session, error)
+	SetSessionReadOnly(ctx context.Context, sessionID string, readOnly any) (*client.Session, error)
 	SendMessage(ctx context.Context, sessionID, content, markdown, thinkingLevel string) (*client.SendMessageResult, error)
+	SendMessageScoped(ctx context.Context, sessionID, content, markdown, thinkingLevel string, readOnly any) (*client.SendMessageResult, error)
 	Abort(ctx context.Context, sessionID, turnID string) (*client.AbortResult, error)
 	Accept(ctx context.Context, sessionID string) (*client.Session, error)
 	DecideApproval(ctx context.Context, id, decision, scope, by string) (*client.ApprovalDecisionResult, error)
@@ -122,6 +124,20 @@ type API interface {
 	AutomationStatus(ctx context.Context) (*client.AutomationStatus, error)
 	AutomationKill(ctx context.Context) (*client.AutomationStatus, error)
 	AutomationResume(ctx context.Context) (*client.AutomationStatus, error)
+
+	// Artifacts & Recap / Reflection (BUG-04, BUG-05).
+	Artifacts(ctx context.Context) (*client.ArtifactsHome, error)
+	ProjectArtifacts(ctx context.Context, projectID string, offset, limit int, q string) (*client.ArtifactsProjectPage, error)
+	ArtifactVersions(ctx context.Context, artifactID string) (*client.ArtifactVersions, error)
+	ArtifactPreview(ctx context.Context, artifactID string, version int) (*client.ArtifactPreview, error)
+	ArtifactRaw(ctx context.Context, artifactID string, version int) ([]byte, error)
+	ArtifactRemove(ctx context.Context, artifactID string) error
+	ArtifactClaim(ctx context.Context, artifactID string, body client.ArtifactClaimBody) (*client.Artifact, error)
+	SessionRecap(ctx context.Context, sessionID string) (*client.SessionRecap, error)
+	SessionRecapManual(ctx context.Context, sessionID string) (*client.SessionRecap, error)
+	AckRecapShown(ctx context.Context, sessionID, recapID string, shown bool) error
+	ReflectionConfirm(ctx context.Context, id string) (*client.ReflectionCandidate, error)
+	ReflectionDismiss(ctx context.Context, id string) (*client.ReflectionCandidate, error)
 }
 
 // Options configures a Controller. Everything external is injected here.
@@ -184,9 +200,11 @@ func (o Options) withDefaults() Options {
 // Controller owns the shell state: it starts the service, merges the SSE
 // stream into state.Snapshot and projects it into views.Model.
 type Controller struct {
-	opts  Options
-	model *views.Model
-	act   views.Actions
+	// Only the installed snapshot owns these child run summaries.
+	currentRuns map[string]subrunView
+	opts        Options
+	model       *views.Model
+	act         views.Actions
 
 	mu        sync.Mutex
 	post      func(func())
@@ -203,16 +221,28 @@ type Controller struct {
 	connStop  context.CancelFunc
 	selected  string
 
-	snap          state.Snapshot
-	pending       map[string]*streamUpdate // per open block; protected by mu, sealed by a structural publish
-	dedupe        *state.Dedupe
-	gen           state.Generation
-	sessions      map[string]fetchedSession
-	contexts      map[string]*client.SessionContextReport
-	approvalsRaw  map[string]client.Approval
-	projects      []client.Project
-	presets       []client.Preset
-	defaultPreset string
+	snap               state.Snapshot
+	pending            map[string]*streamUpdate // per open block; protected by mu, sealed by a structural publish
+	dedupe             *state.Dedupe
+	gen                state.Generation
+	recapGen           state.Generation
+	artifactsGen       state.Generation
+	artPreviewGen      state.Generation
+	recapCancel        context.CancelFunc
+	artifactsCancel    context.CancelFunc
+	artPreviewCancel   context.CancelFunc
+	artProjectID       string
+	artProjectName     string
+	artProjectTotal    int
+	artProjectHasMore  bool
+	artProjectItems    []views.ArtifactItem
+	artPreviewVersions map[string][]views.ArtifactVersionItem
+	sessions           map[string]fetchedSession
+	contexts           map[string]*client.SessionContextReport
+	approvalsRaw       map[string]client.Approval
+	projects           []client.Project
+	presets            []client.Preset
+	defaultPreset      string
 	// health is the latest /api/health answer (probeLoop / connect), reused
 	// by the settings snapshot instead of a fourth parallel request.
 	health *client.Health
@@ -273,14 +303,15 @@ func New(opts Options) *Controller {
 // state.Snapshot 里，切换会话时由 loadSession 重新拉取（GET /api/sessions/:id），
 // 所以这里不保留也不会丢用户可见数据。
 type fetchedSession struct {
-	Title        string
-	State        string
-	Busy         bool
-	PresetLabel  string
-	Model        string // "" = 服务端没有模型
-	ProjectID    string // "" = 未绑定项目
-	ActiveTurnID string // "" = 没有在跑的回合
-	UpdatedAt    string
+	PendingReview *client.ReviewBinding
+	Title         string
+	State         string
+	Busy          bool
+	PresetLabel   string
+	Model         string // "" = 服务端没有模型
+	ProjectID     string // "" = 未绑定项目
+	ActiveTurnID  string // "" = 没有在跑的回合
+	UpdatedAt     string
 	// ReadOnly / ProjectUnavailable 是服务端 summary 的透传（01-natural-dialog.md
 	// §02/§03）：当前只读范围与不可用的项目目录路径。
 	ReadOnly           string
@@ -291,6 +322,7 @@ type fetchedSession struct {
 // slimSession 把一次会话响应（列表行或全量快照）投影成驻留形态。
 func slimSession(s *client.Session) fetchedSession {
 	out := fetchedSession{
+		PendingReview:      s.PendingReview,
 		Title:              s.Title,
 		State:              s.State,
 		Busy:               s.Busy,
@@ -421,6 +453,9 @@ func (c *Controller) Close() {
 	c.runCtx, c.runCancel = nil, nil
 	connStop := c.connStop
 	c.connStop = nil
+	c.cancelRecapLocked()
+	c.cancelArtifactsLocked()
+	c.cancelArtPreviewLocked()
 	svc := c.svc
 	c.svc, c.api = nil, nil
 	c.dead = true
@@ -573,6 +608,10 @@ func (c *Controller) connect(ctx context.Context) (*Service, API, error) {
 	c.snap = state.Snapshot{}
 	c.dedupe = state.NewDedupe(0)
 	c.gen.Next() // invalidate requests from the previous service instance
+	c.cancelRecapLocked()
+	c.cancelArtifactsLocked()
+	c.cancelArtPreviewLocked()
+	c.artPreviewVersions = map[string][]views.ArtifactVersionItem{}
 	c.sessions = map[string]fetchedSession{}
 	c.contexts = map[string]*client.SessionContextReport{}
 	c.approvalsRaw = map[string]client.Approval{}
@@ -753,6 +792,9 @@ func (c *Controller) handleEvent(ev client.Event) {
 	c.mu.Unlock()
 
 	c.publish()
+	if se.Topic == "harness.artifacts.updated" {
+		c.refreshActiveArtifacts()
+	}
 	if durable {
 		// 持久事件：防抖拉一次权威快照（sessions / 当前会话 / approvals）。
 		c.markDirty()
@@ -1166,6 +1208,7 @@ func (c *Controller) loadSession(ctx context.Context, api API, id string) {
 	next, ok := c.snap.ApplyCurrentSnapshot(sessionToStateSnapshot(sess), tok, &c.gen)
 	if ok {
 		c.snap = next
+		c.currentRuns = indexSubruns(sess.Subruns)
 		c.sessions[id] = slimSession(sess)
 		if report != nil {
 			c.contexts[id] = report
@@ -1275,6 +1318,10 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 		detail.Mode = fetched.PresetLabel
 		detail.Model = fetched.Model
 		detail.ReadOnly = fetched.ReadOnly
+		if fetched.PendingReview != nil {
+			detail.PendingArtifactID = fetched.PendingReview.ArtifactID
+			detail.PendingArtifactVersion = fetched.PendingReview.Version
+		}
 		detail.ProjectUnavailable = fetched.ProjectUnavailable
 		if detail.ProjectName == "" && fetched.ProjectID != "" {
 			detail.ProjectName = names[fetched.ProjectID]
@@ -1286,8 +1333,9 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 
 	// 消息块：只有当前会话的 state 消息属于这个会话。
 	if c.snap.CurrentSessionID == id {
+		runs := c.currentRuns
 		for _, m := range c.snap.Messages {
-			detail.Blocks = append(detail.Blocks, messageBlocks(m)...)
+			detail.Blocks = append(detail.Blocks, messageBlocksWithRuns(m, runs)...)
 		}
 		// 服务端把用户主动停止也记成 idle：最后回合被中止的是「已停止」，
 		// 否则保持中性的可继续输入（01-natural-dialog.md §03）。
@@ -1337,6 +1385,7 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 			streamID, streamText = id, turn.Text
 		}
 	}
+	detail.Blocks = withoutParallelParents(detail.Blocks)
 	return detail, streamID, streamText
 }
 
@@ -1389,6 +1438,7 @@ func (c *Controller) buildActions() views.Actions {
 	return views.Actions{
 		OnSubmit:                c.actionSubmit,
 		OnSubmitScoped:          c.actionSubmitScoped,
+		OnSetReadOnly:           c.actionSetReadOnly,
 		OnCreateTask:            c.actionCreateTask,
 		OnPickAttachments:       c.actionPickAttachments,
 		OnStop:                  c.actionStop,
@@ -1402,6 +1452,7 @@ func (c *Controller) buildActions() views.Actions {
 		OnOpenSettings:          c.actionOpenSettings,
 		OnOpenSettingsSection:   c.actionOpenSettingsSection,
 		OnSaveConnection:        c.actionSaveConnection,
+		OnSaveAuxSettings:       c.actionSaveAuxSettings,
 		OnSelectModel:           c.actionSelectModel,
 		OnRefreshModels:         c.actionRefreshModels,
 		OnVerifyModel:           c.actionVerifyModel,
@@ -1431,6 +1482,17 @@ func (c *Controller) buildActions() views.Actions {
 		OnAutomationResume:      c.actionAutomationResume,
 		OnChangeEffort:          c.actionChangeEffort,
 		LoadPreview:             c.loadPreview,
+		OnOpenArtifacts:         c.actionOpenArtifacts,
+		OnOpenArtifactsProject:  c.actionOpenArtifactsProject,
+		OnLoadMoreArtifacts:     c.actionLoadMoreArtifacts,
+		OnOpenArtifact:          c.actionOpenArtifact,
+		OnSelectArtifactVersion: c.actionSelectArtifactVersion,
+		OnRemoveArtifact:        c.actionRemoveArtifact,
+		PostToMain:              c.postToMain,
+		OnRecapJump:             c.actionRecapJump,
+		OnRecapJumpArtifact:     c.actionRecapJumpArtifact,
+		OnReflectionConfirm:     c.actionReflectionConfirm,
+		OnReflectionDismiss:     c.actionReflectionDismiss,
 	}
 }
 
@@ -1446,7 +1508,7 @@ func (c *Controller) actionChangeEffort(e views.Effort) {
 // reused if the user retries the exact same payload after a failure.
 func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 	req.Prompt = strings.TrimSpace(req.Prompt)
-	if req.Prompt == "" && req.Markdown == "" {
+	if req.Prompt == "" && req.Markdown == "" && len(req.Inputs) == 0 {
 		return
 	}
 	if !c.submitting.CompareAndSwap(false, true) {
@@ -1482,12 +1544,9 @@ func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 		ThinkingLevel: thinkingLevel(req.Effort),
 		RequestID:     reqID,
 		Inputs:        inputs,
-	}
-	// 只读范围（01-natural-dialog.md §02）：「会话只读」随创建写入 settings.read_only，
-	// 服务端持久化并在整段会话强制。TODO(集成)：「本轮只读」需消息接口接收 read_only
-	// （POST /api/sessions 的 settings 通道会把 turn 当成 session），路由补上前先不发送。
-	if req.ReadOnly == views.ReadOnlySession.String() {
-		payload.Settings = &client.CreateSessionSettings{ReadOnly: req.ReadOnly}
+		// 只读范围（"turn" / "session"）统一由顶层 read_only 发送：
+		// "turn" 仅约束首轮且不持久化；"session" 持久化到 settings；"" 省略保持默认。
+		ReadOnly: strings.TrimSpace(req.ReadOnly),
 	}
 
 	go func() {
@@ -1514,8 +1573,11 @@ func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 		c.selected = id
 		c.sessions[id] = slimSession(sess)
 		c.gen.Next()
+		c.cancelRecapLocked()
 		c.mu.Unlock()
 		c.postToMain(func() {
+			c.model.Recap.Set(nil)
+			c.model.RecapLoading.Set(false)
 			c.model.ClearNewTaskForm()
 			c.model.SelectSession(id)
 			c.publish()
@@ -1622,18 +1684,20 @@ func readBoundedFile(path string, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, limit))
 }
 
-// actionSubmitScoped 是带只读范围的提交（01-natural-dialog.md §02「用户对权限有最终控制」）。
-// 行为与 actionSubmit 一致；范围随消息上抛。TODO(集成)：POST /api/sessions/:id/messages
-// 尚未接收 read_only（src/api/server.js 未把 body 透传给 session.say，见 Lane C 集成 TODO），
-// 路由补上后把 scope.String()（"" / "turn" / "session"）放进请求体即可生效。
+// actionSubmitScoped 是带只读范围的提交（01-natural-dialog.md §02「用户对权限有最终控制」）：
+//   - ReadOnlyTurn → 随消息发送 read_only:"turn"，仅在服务端 202 受理后清空本次选择，失败重试保留；
+//   - ReadOnlySession → 随消息发送 read_only:"session" 并持久化；
+//   - ReadOnlyOff → 若服务端当前是可关闭的 "session" 只读，显式发送 read_only:false；否则省略保持既有策略。
 func (c *Controller) actionSubmitScoped(text, markdown string, scope views.ReadOnlyScope) {
-	_ = scope
-	c.actionSubmit(text, markdown)
+	c.submitMessage(text, markdown, scope, true)
 }
 
-// actionSubmit 提交新任务或追问。运行中不重复提交；只有服务端受理成功后
-// 才清空草稿（MYGO_SCREENS §1）。
+// actionSubmit 提交新任务或追问（省略 read_only，保持服务端既有策略）。
 func (c *Controller) actionSubmit(text, markdown string) {
+	c.submitMessage(text, markdown, views.ReadOnlyOff, false)
+}
+
+func (c *Controller) submitMessage(text, markdown string, scope views.ReadOnlyScope, scoped bool) {
 	text = strings.TrimSpace(text)
 	if text == "" && markdown == "" {
 		return
@@ -1650,10 +1714,28 @@ func (c *Controller) actionSubmit(text, markdown string) {
 
 	c.mu.Lock()
 	api, sel, offline := c.api, c.selected, c.conn.Offline()
+	curServerRO := ""
+	if sel != "" {
+		curServerRO = c.sessions[sel].ReadOnly
+	}
 	c.mu.Unlock()
 	if api == nil || offline {
 		c.submitting.Store(false)
 		return
+	}
+
+	var wireRO any
+	if scoped {
+		switch scope {
+		case views.ReadOnlyTurn:
+			wireRO = "turn"
+		case views.ReadOnlySession:
+			wireRO = "session"
+		case views.ReadOnlyOff:
+			if curServerRO == "session" {
+				wireRO = false
+			}
+		}
 	}
 
 	go func() {
@@ -1661,12 +1743,16 @@ func (c *Controller) actionSubmit(text, markdown string) {
 		ctx, cancel := c.reqCtx()
 		defer cancel()
 		if sel == "" {
-			sess, err := api.CreateSession(ctx, client.CreateSessionRequest{
+			req := client.CreateSessionRequest{
 				Prompt:        text,
 				Markdown:      markdown,
 				ThinkingLevel: level,
 				RequestID:     newRequestID(),
-			})
+			}
+			if scoped {
+				req.ReadOnly = scope.String()
+			}
+			sess, err := api.CreateSession(ctx, req)
 			if err != nil || sess == nil {
 				c.postToMain(func() { c.model.NewTaskError.Set(friendlyError(err)) })
 				c.markDirty()
@@ -1689,18 +1775,101 @@ func (c *Controller) actionSubmit(text, markdown string) {
 			c.publish()
 			return
 		}
-		if _, err := api.SendMessage(ctx, sel, text, markdown, level); err != nil {
-			// 409（运行中）或失败：保留草稿，刷新快照，绝不盲重试。
+		res, err := api.SendMessageScoped(ctx, sel, text, markdown, level, wireRO)
+		if err != nil {
+			// 409（运行中）或失败：保留草稿与本轮只读选择，刷新快照，绝不盲重试。
 			msg := friendlyError(err)
 			c.postToMain(func() { c.model.SessionError.Set(msg) })
 			c.markDirty()
 			c.publish()
 			return
 		}
+		if res != nil && res.Session != nil {
+			c.mu.Lock()
+			prev := c.sessions[sel]
+			updated := slimSession(res.Session)
+			if len(updated.Files) == 0 && len(prev.Files) > 0 {
+				updated.Files = prev.Files
+			}
+			c.sessions[sel] = updated
+			c.mu.Unlock()
+		}
 		c.postToMain(func() {
 			c.model.SessionError.Set("")
 			c.model.ClearSentDraft(sel, text, markdown)
+			if scoped && scope == views.ReadOnlyTurn {
+				c.model.ClearTurnReadOnly(sel)
+			}
 		})
+		c.markDirty()
+		c.publish()
+	}()
+}
+
+// actionSetReadOnly 在既有会话里直接切换或关闭「会话只读」（PATCH /api/sessions/:id）。
+// 预设只读不可关闭；服务端失败时不假装生效，回滚并刷新权威快照。
+func (c *Controller) actionSetReadOnly(scope views.ReadOnlyScope) {
+	c.mu.Lock()
+	api, sel, offline := c.api, c.selected, c.conn.Offline()
+	curServerRO := ""
+	if sel != "" {
+		curServerRO = c.sessions[sel].ReadOnly
+	}
+	c.mu.Unlock()
+	postSelected := func(fn func()) {
+		c.postToMain(func() {
+			if c.model.Selected.Peek() == sel {
+				fn()
+			}
+		})
+	}
+	if sel == "" {
+		return
+	}
+	if curServerRO == "preset" && scope == views.ReadOnlyOff {
+		postSelected(func() {
+			c.model.SetReadOnlyScope("session")
+			c.model.SessionNotice.Set("当前会话为预设只读，无法关闭。")
+		})
+		return
+	}
+	if api == nil || offline {
+		postSelected(func() {
+			c.model.SetReadOnlyScope(curServerRO)
+			c.model.SessionError.Set("服务未连接，无法修改只读设置。")
+		})
+		return
+	}
+	var wire any
+	switch scope {
+	case views.ReadOnlySession:
+		wire = "session"
+	case views.ReadOnlyOff:
+		wire = false
+	default:
+		return
+	}
+	c.invalidateFreshInstall()
+	go func() {
+		ctx, cancel := c.reqCtx()
+		defer cancel()
+		sess, err := api.SetSessionReadOnly(ctx, sel, wire)
+		if err != nil || sess == nil {
+			postSelected(func() {
+				c.model.SetReadOnlyScope(curServerRO)
+				c.model.SessionError.Set("修改只读设置失败：" + friendlyError(err))
+			})
+			c.markDirty()
+			c.publish()
+			return
+		}
+		c.mu.Lock()
+		c.sessions[sel] = slimSession(sess)
+		if raw, merr := json.Marshal(sessionToStateSnapshot(sess).Summary); merr == nil {
+			c.snap = c.snap.Apply(state.Event{Topic: "session." + sel + ".updated", Payload: raw}, nil)
+		}
+		c.mu.Unlock()
+		postSelected(func() { c.model.SessionError.Set("") })
 		c.markDirty()
 		c.publish()
 	}()
@@ -1710,9 +1879,12 @@ func (c *Controller) actionSubmit(text, markdown string) {
 func (c *Controller) actionNewTask() {
 	c.postToMain(func() {
 		c.model.SelectSession("")
+		c.model.Recap.Set(nil)
+		c.model.RecapLoading.Set(false)
 		c.mu.Lock()
 		c.selected = ""
 		c.gen.Next()
+		c.cancelRecapLocked()
 		c.mu.Unlock()
 		c.detailSig = ""
 		c.publish()
@@ -1749,6 +1921,7 @@ func (c *Controller) actionDeleteSession(id string) {
 		if c.selected == id {
 			c.selected = ""
 			c.gen.Next()
+			c.cancelRecapLocked()
 		}
 		// Reflect deletion in local snapshot immediately after server 200.
 		c.snap = c.snap.Apply(state.Event{Topic: "session." + id + ".deleted"}, nil)
@@ -1869,10 +2042,26 @@ func (c *Controller) actionAccept() {
 	if api == nil || sel == "" {
 		return
 	}
+	artifactID, version := "", 0
+	if d := c.model.Current(); d != nil && d.ID == sel {
+		artifactID, version = d.PendingArtifactID, d.PendingArtifactVersion
+	}
 	go func() {
 		ctx, cancel := c.reqCtx()
 		defer cancel()
-		sess, err := api.Accept(ctx, sel)
+		var sess *client.Session
+		var err error
+		if artifactID != "" || version > 0 {
+			if scoped, ok := api.(interface {
+				AcceptVersion(context.Context, string, string, int) (*client.Session, error)
+			}); ok && artifactID != "" && version > 0 {
+				sess, err = scoped.AcceptVersion(ctx, sel, artifactID, version)
+			} else {
+				err = errors.New("缺少完整的版本绑定，请刷新后重新审阅")
+			}
+		} else {
+			sess, err = api.Accept(ctx, sel)
+		}
 		if err != nil {
 			c.postToMain(func() { c.model.SessionError.Set("验收未通过：" + friendlyError(err)) })
 			c.markDirty()
@@ -1947,13 +2136,31 @@ func (c *Controller) actionApproval(id string, d views.ApprovalDecision) {
 	}()
 }
 
-// actionSelectSession 拉当前会话的最新快照（generation 保护过期响应）。
+// actionSelectSession 拉当前会话的最新快照与回顾（分别用 gen / recapGen 保护过期响应；
+// 会话回顾只在真实打开会话时拉取，后台刷新绝不触发，且成功展示后才 ack）。
 func (c *Controller) actionSelectSession(id string) {
 	c.mu.Lock()
 	c.selected = id
 	c.gen.Next()
+	c.cancelRecapLocked()
+	openGen := c.recapGen.Current()
 	api := c.api
+	base := c.runCtx
+	if base == nil {
+		base = context.Background()
+	}
+	var recapCtx context.Context
+	var recapCancel context.CancelFunc
+	if api != nil && id != "" {
+		recapCtx, recapCancel = context.WithTimeout(base, c.opts.RequestTimeout)
+		c.recapCancel = recapCancel
+	}
 	c.mu.Unlock()
+
+	c.postToMain(func() {
+		c.model.Recap.Set(nil)
+		c.model.RecapLoading.Set(api != nil && id != "")
+	})
 	if api == nil || id == "" {
 		return
 	}
@@ -1963,6 +2170,7 @@ func (c *Controller) actionSelectSession(id string) {
 		c.loadSession(ctx, api, id)
 		c.publish()
 	}()
+	go c.loadSessionRecap(recapCtx, recapCancel, api, id, openGen)
 }
 
 // actionRefresh 刷新；服务进程已死或启动失败时重新 launch。

@@ -155,7 +155,7 @@ func (n navCtx) pane() {
 
 		// 分组标题行：灰色小字「任务」+ 项目筛选（无边框文字下拉）。
 		ui.Row().Style(components.HRow, s.Padding(components.SpaceL, 0, components.SpaceXS, components.NavRowPadX), s.Shrink(0)).Children(func() {
-			ui.Text("任务").Style(components.MetaText)
+			ui.Text("最近会话").Style(components.MetaText)
 			ui.Spacer()
 			projectFilter(m).Style(s.MaxWidth(140), s.BorderWidth(0), s.Background(s.Transparent),
 				s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.MinHeight(components.NavRowHeight-6))
@@ -163,7 +163,7 @@ func (n navCtx) pane() {
 
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(components.SpaceM)).Children(func() {
 			ui.Show(func() bool { return len(n.shown.Get()) == 0 }, func() {
-				components.Muted("还没有最近任务。").Style(s.Padding(components.SpaceXS, components.NavRowPadX))
+				components.Muted("还没有最近会话。").Style(s.Padding(components.SpaceXS, components.NavRowPadX))
 			})
 			for _, g := range TaskGroups {
 				ui.Show(func() bool { return len(n.groups[g].Get()) > 0 }, func() {
@@ -190,6 +190,17 @@ func (n navCtx) pane() {
 
 // projectFilter 是项目筛选下拉（可访问名「项目筛选」）。
 func projectFilter(m *Model) ui.Element {
+	name := func(id string) string {
+		if id == "" {
+			return "全部项目"
+		}
+		for _, p := range m.Projects.Get() {
+			if p.ID == id {
+				return p.Name
+			}
+		}
+		return id
+	}
 	return ui.SelectNamed(m.ProjectID, func() []string {
 		ps := m.Projects.Get()
 		out := make([]string, 0, len(ps)+1)
@@ -198,17 +209,7 @@ func projectFilter(m *Model) ui.Element {
 			out = append(out, p.ID)
 		}
 		return out
-	}, func(id string) string {
-		if id == "" {
-			return "全部项目"
-		}
-		for _, p := range m.Projects.Peek() {
-			if p.ID == id {
-				return p.Name
-			}
-		}
-		return id
-	}).Label("项目筛选")
+	}, func(id string) string { return projectMenuName(name(id)) }).Label("项目筛选").Tooltip(func() string { return name(m.ProjectID.Get()) })
 }
 
 var groupHeaderStyle = s.Of(
@@ -262,7 +263,7 @@ func (n navCtx) taskRow(item SessionSummary, g TaskGroup) {
 	ui.Button("").Label(item.Title).Tooltip(item.Title+"\n"+note).OnClick(func() { n.selectTask(item.ID) }).Selected(selected).Style(
 		taskRowStyle, s.When(selected, components.ListRowSelected),
 	).Children(func() {
-		components.StatusDot(tone, components.DotSize)
+		components.QuietDot(tone, components.DotSize)
 		ui.Text(item.Title).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
 			s.SingleLine(true), s.Grow(1), s.MinWidth(0), components.MotionStatus,
 			s.TextColor(func() s.Color {
@@ -321,7 +322,7 @@ func (n navCtx) rail() {
 		ui.Box().Style(s.Height(1), s.MarginX(components.SpaceS+2), s.MarginY(components.SpaceXS), s.Background(components.DividerColor), s.Shrink(0))
 
 		ui.Show(func() bool { return len(n.shown.Get()) == 0 }, func() {
-			ui.Box().Style(s.AlignSelf(s.Center), s.Padding(components.SpaceS)).Label("还没有最近任务").Tooltip("还没有最近任务").Children(func() {
+			ui.Box().Style(s.AlignSelf(s.Center), s.Padding(components.SpaceS)).Label("还没有最近会话").Tooltip("还没有最近会话").Children(func() {
 				components.StatusDot(components.TonePending, components.DotSize+2)
 			})
 		})

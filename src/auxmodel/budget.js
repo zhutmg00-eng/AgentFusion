@@ -90,6 +90,13 @@ function dayKeyOf(now) {
   return new Date(now()).toISOString().slice(0, 10);
 }
 
+export function normalizeAuxPrices(prices) {
+  if (!prices || typeof prices !== "object") return null;
+  const {inputPerMillion, outputPerMillion} = prices;
+  if (![inputPerMillion, outputPerMillion].every(n => typeof n === "number" && Number.isFinite(n) && n >= 0)) return null;
+  return {inputPerMillion, outputPerMillion};
+}
+
 export class AuxBudget {
   /**
    * @param {Object} [options]
@@ -105,21 +112,75 @@ export class AuxBudget {
     prices = null,
     moneyLimit = null,
     now = () => Date.now(),
+    storage = null,
   } = {}) {
     this.purposes = { ...purposes };
     this.dailyCounts = { ...dailyCounts };
-    this.prices = prices && typeof prices === "object"
-      ? { inputPerMillion: Number(prices.inputPerMillion) || 0, outputPerMillion: Number(prices.outputPerMillion) || 0 }
-      : null;
+    this.prices = normalizeAuxPrices(prices);
     this.moneyLimit = Number.isFinite(Number(moneyLimit)) && moneyLimit !== null ? Number(moneyLimit) : null;
     this.now = typeof now === "function" ? now : () => Date.now();
+    this._storage = storage && typeof storage.load === "function" && typeof storage.save === "function" ? storage : null;
     this._day = dayKeyOf(this.now);
     this._spent = this._emptySpent();
+    this._inFlight = new Map();
+    this._nextReservationId = 1;
+    // WeakSet 按 usage 对象去重：无内存泄漏，且防止同一笔调用被多处重复结算。
+    this._settledUsage = new WeakSet();
+    this._loadPersisted();
   }
 
   /** Zeroed settlement counters. */
   _emptySpent() {
     return { input: 0, output: 0, cost: 0, calls: 0, byPurpose: {} };
+  }
+
+  /** 从持久化账本恢复当日消耗（跨日自动丢弃旧日数据）。 */
+  _loadPersisted() {
+    if (!this._storage) return;
+    try {
+      const saved = this._storage.load();
+      if (!saved || typeof saved !== "object" || saved.day !== this._day) return;
+      const raw = saved.spent;
+      if (!raw || typeof raw !== "object") return;
+      const spent = this._emptySpent();
+      spent.input = Math.max(0, Number(raw.input) || 0);
+      spent.output = Math.max(0, Number(raw.output) || 0);
+      spent.cost = Math.max(0, Number(raw.cost) || 0);
+      spent.calls = Math.max(0, Math.floor(Number(raw.calls) || 0));
+      if (raw.byPurpose && typeof raw.byPurpose === "object") {
+        for (const [purpose, entry] of Object.entries(raw.byPurpose)) {
+          if (!entry || typeof entry !== "object") continue;
+          spent.byPurpose[purpose] = {
+            input: Math.max(0, Number(entry.input) || 0),
+            output: Math.max(0, Number(entry.output) || 0),
+            cost: Math.max(0, Number(entry.cost) || 0),
+            calls: Math.max(0, Math.floor(Number(entry.calls) || 0)),
+          };
+        }
+      }
+      this._spent = spent;
+    } catch {
+      /* 账本读取异常不得阻塞启动 */
+    }
+  }
+
+  /** 持久化当日账本快照。 */
+  _savePersisted() {
+    if (!this._storage) return;
+    try {
+      this._storage.save({
+        day: this._day,
+        spent: {
+          ...this._spent,
+          byPurpose: Object.fromEntries(Object.entries(this._spent.byPurpose).map(
+            ([purpose, entry]) => [purpose, { ...entry }],
+          )),
+        },
+        updatedAt: this.now(),
+      });
+    } catch {
+      /* 账本写入异常不得弄崩已完成的调用 */
+    }
   }
 
   /** Roll the settlement counters over when the calendar day changed. */
@@ -128,7 +189,22 @@ export class AuxBudget {
     if (day !== this._day) {
       this._day = day;
       this._spent = this._emptySpent();
+      this._inFlight.clear();
+      this._savePersisted();
     }
+  }
+
+  /** 当前所有在途预留的合计用量。 */
+  _inFlightTotals() {
+    let input = 0;
+    let output = 0;
+    let cost = 0;
+    for (const item of this._inFlight.values()) {
+      input += item.input;
+      output += item.output;
+      cost += item.cost;
+    }
+    return { input, output, cost, count: this._inFlight.size };
   }
 
   /**
@@ -250,29 +326,91 @@ export class AuxBudget {
     const input = Math.max(0, Math.floor(Number(estimatedInput ?? caps.input)));
     const output = Math.max(0, Math.floor(Number(estimatedOutput ?? caps.output)));
     const reserved = this.reservation();
-    if (this._spent.input + input > reserved.input) return { ok: false, reason: "daily_input" };
-    if (this._spent.output + output > reserved.output) return { ok: false, reason: "daily_output" };
+    const inflight = this._inFlightTotals();
+    if (this._spent.input + inflight.input + input > reserved.input) return { ok: false, reason: "daily_input" };
+    if (this._spent.output + inflight.output + output > reserved.output) return { ok: false, reason: "daily_output" };
     if (this.moneyLimit !== null) {
       const cost = this.estimateCost({ input, output });
       if (cost === null) return { ok: false, reason: "price_unknown" };
-      if (this._spent.cost + cost > this.moneyLimit) return { ok: false, reason: "money_limit" };
+      if (this._spent.cost + inflight.cost + cost > this.moneyLimit + 1e-12) return { ok: false, reason: "money_limit" };
     }
     return { ok: true };
   }
 
   /**
-   * Settle one finished call ("按实际消耗结算"). Provider usage records are
-   * taken as-is; missing fields count as 0. Never throws — accounting must not
-   * fail a finished call.
+   * 发起模型调用前进行在途预留（防止并发超支），返回幂等的 settle / release 句柄：
+   * - 模型实际调用后在 finally 调用 `settle(usage)`：释放预留并按实际消耗结算（provider 缺失 usage 时走保守预留值，防止白嫖绕过限额）。
+   * - 未触达模型即取消时调用 `release()`：仅释放预留，不入账。
+   * @param {string} purpose
+   * @param {{estimatedInput?: number, estimatedOutput?: number}} [estimate]
+   */
+  reserve(purpose, { estimatedInput, estimatedOutput } = {}) {
+    this._rollDay();
+    const check = this.canAfford(purpose, { estimatedInput, estimatedOutput });
+    if (!check.ok) return { ok: false, reason: check.reason };
+    const caps = this.purposeCaps(purpose);
+    const input = Math.max(0, Math.floor(Number(estimatedInput ?? caps.input)));
+    const output = Math.max(0, Math.floor(Number(estimatedOutput ?? caps.output)));
+    const cost = Math.max(0, this.estimateCost({ input, output }) || 0);
+    const id = this._nextReservationId++;
+    this._inFlight.set(id, { purpose, input, output, cost });
+    let closed = false;
+    return {
+      ok: true,
+      id,
+      estimated: { input, output, cost },
+      release: () => {
+        if (closed) return;
+        closed = true;
+        this._inFlight.delete(id);
+      },
+      settle: (usage, { conservative = true } = {}) => {
+        if (closed) return;
+        closed = true;
+        this._inFlight.delete(id);
+        this.record(purpose, usage, { fallback: conservative ? { input, output } : null });
+      },
+    };
+  }
+
+  /**
+   * Settle one finished call ("按实际消耗结算").
+   * - 同一个 usage 对象经 WeakSet 去重，绝不重复计费，也无内存泄漏。
+   * - 适配器仅返回占位 cost=0 但有真实 tokens 且已配置单价时，按 prices 折算实际费用。
+   * - 通过 reserve().settle(null) 结算缺失 usage 时，使用保守预留 tokens 防止绕过日限额。
+   * Never throws — accounting must not fail a finished call.
    * @param {string} purpose
    * @param {{input?: number, output?: number, cost?: number}|null} [usage]
+   * @param {{fallback?: {input: number, output: number}|null}} [options]
    */
-  record(purpose, usage) {
+  record(purpose, usage, { fallback = null } = {}) {
     this._rollDay();
     if (!this.purposeCaps(purpose)) return;
-    const input = Math.max(0, Number(usage?.input) || 0);
-    const output = Math.max(0, Number(usage?.output) || 0);
-    const cost = Math.max(0, Number(usage?.cost) || 0);
+    if (usage && typeof usage === "object") {
+      if (this._settledUsage.has(usage)) return;
+      this._settledUsage.add(usage);
+    }
+    const rawInput = Math.max(0, Number(usage?.input) || 0);
+    const rawOutput = Math.max(0, Number(usage?.output) || 0);
+    const rawCost = Number(usage?.cost);
+    const hasExplicitCost = Number.isFinite(rawCost) && rawCost > 0;
+    const hasTokens = rawInput > 0 || rawOutput > 0;
+
+    let input = rawInput;
+    let output = rawOutput;
+    if (!hasTokens && !hasExplicitCost && fallback && typeof fallback === "object") {
+      // Provider 未返回 usage：保守按预估/上限入账，不能记 0 绕过预算。
+      input = Math.max(0, Number(fallback.input) || 0);
+      output = Math.max(0, Number(fallback.output) || 0);
+    }
+
+    let cost = 0;
+    if (hasExplicitCost) {
+      cost = rawCost;
+    } else if (this.prices !== null) {
+      cost = Math.max(0, this.estimateCost({ input, output }) || 0);
+    }
+
     const entry = this._spent.byPurpose[purpose] ?? (this._spent.byPurpose[purpose] = { input: 0, output: 0, cost: 0, calls: 0 });
     entry.input += input;
     entry.output += output;
@@ -282,6 +420,7 @@ export class AuxBudget {
     this._spent.output += output;
     this._spent.cost += cost;
     this._spent.calls += 1;
+    this._savePersisted();
   }
 
   /**

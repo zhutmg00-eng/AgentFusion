@@ -68,13 +68,25 @@ func laneSplitEqual(a, b laneSplit) bool {
 	return slices.Equal(a.vis, b.vis) && slices.Equal(a.hidden, b.hidden)
 }
 
-func allReturned(ss []LaneSub) bool {
+func joinTone(ss []LaneSub) Tone {
+	tone := ToneDone
 	for _, x := range ss {
-		if x.Tone == ToneRunning || x.Tone == ToneNeedsMe || x.Tone == TonePending {
-			return false
+		switch x.Tone {
+		case ToneNeedsMe:
+			return ToneNeedsMe
+		case ToneFailed:
+			tone = ToneFailed
+		case ToneRunning:
+			if tone != ToneFailed {
+				tone = ToneRunning
+			}
+		case TonePending:
+			if tone == ToneDone {
+				tone = TonePending
+			}
 		}
 	}
-	return true
+	return tone
 }
 
 // Lanes 画一块并行子代理：并排的浅底卡（含「+N」卡）、展开的「+N」网格与一行汇合灰字。
@@ -85,7 +97,7 @@ func Lanes(subs func() []LaneSub, o LanesOpts) ui.Element {
 	}, laneSplitEqual)
 	vis := ui.NewMemoFunc(func() []LaneSub { return split.Get().vis }, slices.Equal[[]LaneSub])
 	hidden := ui.NewMemoFunc(func() []LaneSub { return split.Get().hidden }, slices.Equal[[]LaneSub])
-	returned := ui.NewMemo(func() bool { return allReturned(subs()) })
+	tone := ui.NewMemo(func() Tone { return joinTone(subs()) })
 	more := o.More
 	if more == nil {
 		more = ui.NewSignal(false)
@@ -96,7 +108,7 @@ func Lanes(subs func() []LaneSub, o LanesOpts) ui.Element {
 		gap = SpaceXS
 	}
 	return ui.Column().Label("并行子代理").Style(s.Gap(LaneGap), s.MinWidth(0), s.Shrink(0), s.PaddingTop(SpaceXS), s.PaddingBottom(gap)).Children(func() {
-		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(LaneGap), s.MinWidth(0)).Children(func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Wrap(true), s.Align(s.Stretch), s.Gap(LaneGap), s.MinWidth(0)).Children(func() {
 			ui.ForStore(vis, func(x LaneSub) string { return x.ID }, func(st *ui.Store[LaneSub]) {
 				laneCard(st, o.OnExpand)
 			})
@@ -105,20 +117,14 @@ func Lanes(subs func() []LaneSub, o LanesOpts) ui.Element {
 			})
 		})
 		ui.Show(func() bool { return more.Get() && len(hidden.Get()) > 0 }, func() {
-			hiddenGrid(hidden)
+			hiddenGrid(hidden, o.OnExpand)
 		})
-		joinRow(returned, o)
+		joinRow(tone.Get, o)
 	})
 }
 
 // joinRow 是汇合行：一行灰字「汇合 · 2/3 已返回，主代理等待其余子代理」，前面一个随状态换形的小圆点。
-func joinRow(returned *ui.Memo[bool], o LanesOpts) {
-	tone := func() Tone {
-		if returned.Get() {
-			return ToneDone
-		}
-		return ToneRunning
-	}
+func joinRow(tone func() Tone, o LanesOpts) {
 	ui.Row().Style(HRow, s.Gap(QuietGap), s.MinWidth(0), s.PaddingTop(2)).Children(func() {
 		DynamicStatusDot(tone, DotSize)
 		ui.Text(func() string {
@@ -131,7 +137,7 @@ func joinRow(returned *ui.Memo[bool], o LanesOpts) {
 }
 
 var laneCardStyle = s.Of(
-	WashSurface, s.Position(s.Relative), s.Overflow(s.Clip), s.Grow(1), s.Basis(0), s.MinWidth(0),
+	WashSurface, s.Position(s.Relative), s.Overflow(s.Clip), s.Grow(1), s.Basis(LaneCardMinW), s.MinWidth(0),
 	s.Gap(0), MotionLaneAppear,
 )
 
@@ -151,7 +157,7 @@ var lanePanel = s.Of(
 // laneHead 是卡片首行：名字（半粗）+ 右侧小圆点与灰色状态文字。
 func laneHead(role func() string, status func() string, tone func() Tone) {
 	ui.Row().Style(HRow, s.Gap(SpaceXS+2), s.MinWidth(0)).Children(func() {
-		ui.Text(role).Unselectable().Style(styleBodyStrong, s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+		ui.Text(role).Tooltip(role).Unselectable().Style(styleBodyStrong, s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 		ui.Spacer()
 		DynamicQuietStatus(status, tone)
 	})
@@ -160,20 +166,20 @@ func laneHead(role func() string, status func() string, tone func() Tone) {
 // laneFoot 是卡片末行：当前动作（灰）+ 右侧耗时（等宽灰）。
 func laneFoot(activity, elapsed *ui.Memo[string]) {
 	ui.Row().Style(HRow, s.Gap(SpaceS), s.MinWidth(0)).Children(func() {
-		ui.Text(activity).Unselectable().Style(MetaText, s.MaxLines(1), s.MinWidth(0), s.Grow(1), s.Basis(0))
+		ui.Text(activity).Tooltip(activity.Get).Unselectable().Style(MetaText, s.MaxLines(1), s.MinWidth(0), s.Grow(1), s.Basis(0))
 		ui.Text(elapsed).Unselectable().Style(styleMonoSmall, s.TextColor(MetaColor))
 	})
 }
 
 // laneCard 是一个子代理：浅底卡，「名字 + 状态 / 任务 / 当前动作 + 耗时」三行；点击展开模型与完整结果。
 // 数据来自行 store：状态变化只重绘小圆点、换文字。
-func laneCard(st *ui.Store[LaneSub], onExpand func()) {
+func laneCard(st *ui.Store[LaneSub], onExpand func(), layout ...s.Attr) {
 	tone := st.Select(func(x *LaneSub) Tone { return x.Tone })
 	role := st.Select(func(x *LaneSub) string { return x.Role })
 	status := st.Select(func(x *LaneSub) string { return x.Status })
 	open := ui.NewSignal(false)
 	watchExpand(open, onExpand)
-	ui.Column().Style(laneCardStyle).Children(func() {
+	ui.Column().Style(laneCardStyle).Style(layout...).Children(func() {
 		parts := ui.CollapsibleBase(open)
 		parts.Trigger.Label("子代理 " + role.Peek()).Style(laneTrigger).Children(func() {
 			laneHead(role.Get, status.Get, tone.Get)
@@ -199,7 +205,7 @@ func laneCard(st *ui.Store[LaneSub], onExpand func()) {
 }
 
 func laneText(v *ui.Memo[string], st s.Attr, c s.Color) {
-	ui.Text(v).Unselectable().Style(st, s.TextColor(c), s.MaxLines(1), s.MinWidth(0))
+	ui.Text(v).Tooltip(v.Get).Unselectable().Style(st, s.TextColor(c), s.MaxLines(1), s.MinWidth(0))
 }
 
 // overflowCard 是「+N 个子代理」卡：折叠时每个子代理仍有小圆点 + 名称 + 状态文字 + 当前动作，
@@ -250,19 +256,12 @@ func overflowCard(hidden *ui.Memo[[]LaneSub], more *ui.Signal[bool], onExpand fu
 
 // hiddenGrid 是展开后的「+N」子代理：在卡片下方按每行最多 LaneMax 张的网格铺开完整浅底卡，
 // 不拉高上面的卡片。
-func hiddenGrid(hidden *ui.Memo[[]LaneSub]) {
+func hiddenGrid(hidden *ui.Memo[[]LaneSub], onExpand func()) {
 	ui.Row().Style(
 		s.Direction(s.Horizontal), s.Wrap(true), s.Align(s.Start), s.Gap(LaneGap), s.MinWidth(0), MotionExpand,
 	).Children(func() {
 		ui.ForStore(hidden, func(x LaneSub) string { return x.ID }, func(st *ui.Store[LaneSub]) {
-			ui.Column().Style(WashSurface, s.Grow(1), s.Basis(s.Percent(28)), s.MinWidth(LaneCardMinW), MotionLaneAppear).Children(func() {
-				tone := st.Select(func(x *LaneSub) Tone { return x.Tone })
-				ui.Column().Style(s.Padding(WashPadY, WashPadX), s.Gap(SpaceXS), s.MinWidth(0)).Children(func() {
-					laneHead(st.Select(func(x *LaneSub) string { return x.Role }).Get, func() string { return st.Get().Status }, tone.Get)
-					laneText(st.Select(func(x *LaneSub) string { return x.Task }), styleBody, Text2Color)
-					laneFoot(st.Select(func(x *LaneSub) string { return x.Activity }), st.Select(func(x *LaneSub) string { return x.Elapsed }))
-				})
-			})
+			laneCard(st, onExpand, s.Basis(s.Percent(28)), s.MinWidth(LaneCardMinW))
 		})
 	})
 }

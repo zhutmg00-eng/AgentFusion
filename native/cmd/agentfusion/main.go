@@ -41,7 +41,7 @@ type flags struct {
 func main() {
 	// 名称与身份在 App.Run 之前定下（docs-zh/app.md「名称与版本」）。
 	mygo.App.SetName("AgentFusion")
-	mygo.App.SetVersion("0.4.0")
+	mygo.App.SetVersion("0.4.1")
 
 	// 单实例：第二个实例把参数交给已运行的实例后退出。
 	if !mygo.App.RequestSingleInstanceLock() {

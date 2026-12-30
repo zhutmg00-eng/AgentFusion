@@ -65,16 +65,22 @@ func registerShotFonts(t *testing.T) {
 func openShell(t *testing.T, m *Model, dark bool, w, h float32) *ui.Tester {
 	t.Helper()
 	registerShotFonts(t)
+	return openShellActions(t, m, dark, w, h, Actions{})
+}
+
+func openShellActions(t *testing.T, m *Model, dark bool, w, h float32, a Actions) *ui.Tester {
+	t.Helper()
+	registerShotFonts(t)
 	return ui.NewTesterWith(func() {
 		th := components.ApplyFluent(ui.Current(), false)
 		th.SetDark(dark)
-		Workbench(m, Actions{})()
+		Workbench(m, a)()
 	}, w, h, ui.TesterOptions{Now: time.Unix(1767000000, 0)})
 }
 
 func writeShot(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	tt.MoveTo(ui.Point{X: 700, Y: 20}) // 指针停在标题栏空白处，避免悬停态进截图
+	tt.MoveTo(ui.Point{X: 80, Y: 2}) // 指针停在标题栏空白处，避免悬停态进截图
 	tt.Advance(2 * time.Second)
 	dir := os.Getenv("AF_SHOTS_DIR")
 	if dir == "" {
@@ -162,7 +168,7 @@ func TestShots(t *testing.T) {
 				writeShot(t, tt, "05-settings-approval-"+mode.suffix+".png")
 				tt.Close()
 			}
-			// lane-forms：新对话页——大输入卡 + 资料胶囊 + 右栏「等你处理」（方式卡已随预设迁移到技能移除）。
+			// lane-forms：新对话页——大输入卡 + 资料胶囊 + 可展开的「等你处理」（方式卡已随预设迁移到技能移除）。
 			{
 				m := demoModel(StateRunning)
 				m.SetSessions([]SessionSummary{
@@ -177,11 +183,15 @@ func TestShots(t *testing.T) {
 				_ = m.AddAttachment("MYGO_SCREENS.md", []byte("# 验收\n"))
 				tt := openShell(t, m, mode.dark, 1320, 860)
 				writeShot(t, tt, "forms-newtask-"+mode.suffix+".png")
+				if err := tt.Click("等你处理"); err != nil {
+					t.Fatal(err)
+				}
+				writeShot(t, tt, "inbox-"+mode.suffix+".png")
 				if !tt.HasText("等你处理") || !tt.HasText("去审批") || !tt.HasText("去验收") || !tt.HasText("需要处理") {
 					t.Errorf("新对话页缺「等你处理」: %q", tt.Texts())
 				}
 				tt.Close()
-				// 宽窗：「等你处理」独立成右栏。
+				// 宽窗：「等你处理」仍在下方。
 				tt = openShell(t, m, mode.dark, 1600, 900)
 				writeShot(t, tt, "forms-newtask-wide-"+mode.suffix+".png")
 				if !tt.HasText("等你处理") {
@@ -203,6 +213,8 @@ func TestShots(t *testing.T) {
 				tt := openShell(t, m, mode.dark, 1320, 860)
 				tt.Scroll(ui.Point{X: 760, Y: 430}, 0, 600)
 				writeShot(t, tt, "forms-settings-model-catalog-"+mode.suffix+".png")
+				tt.Scroll(ui.Point{X: 760, Y: 430}, 0, 3000)
+				writeShot(t, tt, "aux-"+mode.suffix+".png")
 				if !tt.HasText("验证通过（deepseek-reasoner）") {
 					t.Errorf("缺验证结果: %q", tt.Texts())
 				}
@@ -257,6 +269,10 @@ func missionDetail(n int) *SessionDetail {
 		{ID: "sa3", Kind: KindSubagent, Status: StatusStreaming, Title: "reviewer", Model: "claude-sonnet-4.5", Target: "审查只写密钥处理", Elapsed: ms(52000), Body: "读取 model.go\n比对 SettingsAPIKey 清空时机…"},
 		{ID: "sa4", Kind: KindSubagent, Status: StatusFailed, Title: "worker·2", Model: "gpt-5.1-codex", Target: "迁移审批区", Elapsed: ms(41000), Body: "路径不在授权范围"},
 		{ID: "sa5", Kind: KindSubagent, Status: StatusDone, Title: "researcher", Model: "gpt-5.1-mini", Target: "收集 Win11 设置页规范", Elapsed: ms(73000), Body: "SettingsCard 最小高 64"},
+	}
+	for i := range subs {
+		subs[i].ParallelID = "mission/settings"
+		subs[i].RunID = subs[i].ID
 	}
 	blocks = append(blocks, subs[:n]...)
 	blocks = append(blocks, Block{ID: "live", Kind: KindText, Status: StatusDone,
@@ -325,8 +341,8 @@ func TestShotsTimeline(t *testing.T) {
 				if !tt.HasText("已执行") {
 					t.Errorf("缺合并步骤行: %q", tt.Texts())
 				}
-				if err := tt.Click("本回合步骤"); err != nil {
-					t.Fatalf("展开合并步骤: %v", err)
+				if err := clickInTimeline(tt, "更多子代理"); err != nil {
+					t.Fatalf("展开子代理: %v", err)
 				}
 				scrollTimelineBy(tt, 170)
 				writeShot(t, tt, "tl-03-5lanes-expanded-"+mode.suffix+".png")

@@ -30,20 +30,14 @@ const (
 	// settingsControlWidth 是 SettingsCard 右侧输入类控件（网关地址、模型选择）的常规宽度。
 	settingsControlWidth = 300
 
-	// promptMinHeight 是新任务大输入卡里任务描述的最小高度（约 4 行正文）。
-	promptMinHeight = 110
-	// 为操作栏右侧的开始按钮保留空间。
-	formFieldMinWidth = 160
-	// composerInputMinHeight 是会话输入区单行时的最小高度（ControlHeight + 发丝余量）。
-	composerInputMinHeight = components.ControlHeight + 2
-	// newTaskMaxWidth 是新任务主列的阅读宽度上限（对齐 mission-fluent 01-workbench）。
-	newTaskMaxWidth = 860
-	// inboxWidth 是新任务页右栏「等你处理」的宽度，与检查器同宽。
-	inboxWidth = components.InspectorWidth
-	// newTaskMainMinWidth 是「等你处理」并排成右栏时新任务主列的最小宽度（见 inboxBeside）。
-	newTaskMainMinWidth = 520
-	// inboxCardMinWidth 是「等你处理」收进主列时每张卡片换行前的最小宽度。
-	inboxCardMinWidth = 220
+	// 新对话与会话输入框的布局尺寸（DIP）。
+	promptMinHeight        = 56
+	composerInputMinHeight = 22
+	newTaskMaxWidth        = 760
+	composerCompactWidth   = 600
+	projectNameWidth       = 192
+	attachmentMaxWidth     = 232
+	inboxMaxHeight         = 176
 	// presetCardMinWidth 是任务方式卡片换行前的最小宽度。
 	presetCardMinWidth = 120
 	// chipHeight 是资料胶囊高度（= 控件高）。

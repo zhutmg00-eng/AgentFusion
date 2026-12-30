@@ -215,7 +215,9 @@ func parseMessageMeta(raw json.RawMessage) messageMeta {
 
 // messageBlocks 把一条持久消息渲染成消息块：用户要求是纯文本块，
 // 模型消息按 meta.timeline 展开成正文 / 工具 / 子代理块。
-func messageBlocks(m state.Message) []views.Block {
+func messageBlocks(m state.Message) []views.Block { return messageBlocksWithRuns(m, nil) }
+
+func messageBlocksWithRuns(m state.Message, runs map[string]subrunView) []views.Block {
 	base := "m" + strconv.Itoa(m.Seq) + ":"
 	if strings.EqualFold(m.Speaker, "user") {
 		return []views.Block{{
@@ -247,6 +249,10 @@ func messageBlocks(m state.Message) []views.Block {
 				Status: views.StatusDone,
 			}
 			if kind == views.KindSubagent {
+				if members := parallelHistory(base, i, e, runs); len(members) > 0 {
+					out = append(out, members...)
+					continue
+				}
 				b.Title = e.Name
 				if b.Title == "" {
 					b.Title = "子代理"
@@ -329,7 +335,13 @@ func liveBlocks(turn state.LiveTurn, streaming bool) (blocks []views.Block, stre
 			if b.Title == "" {
 				b.Title = "子代理"
 			}
-			b.Target = item.Text
+			b.Target, b.Body, b.Model, b.RunID = item.Text, item.Activity, item.Model, item.RunID
+			if item.Result != "" {
+				b.Body = item.Result
+			}
+			if item.Mode == "parallel" && item.ToolCallID != "" && item.RunID != "" {
+				b.ParallelID = liveCallID(turn, item.ToolCallID)
+			}
 		default:
 			b.Kind = views.KindTool
 		}
@@ -340,6 +352,14 @@ func liveBlocks(turn state.LiveTurn, streaming bool) (blocks []views.Block, stre
 			b.Status = views.StatusDone
 			if item.OK != nil && !*item.OK {
 				b.Status = views.StatusFailed
+			}
+		}
+		if item.Type == "subagent" {
+			if item.RunID != "" {
+				b.ID = key + "sub:" + item.RunID
+			}
+			if item.Done {
+				b.Status = subrunStatus(item.Status, b.Status)
 			}
 		}
 		b.Elapsed = time.Duration(item.MS) * time.Millisecond
@@ -497,7 +517,8 @@ func detailSignature(d *views.SessionDetail) string {
 		return ""
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s|%s|%s|%s|%s|%d|%s|%t|%+v|", d.ID, d.Title, d.Mode, d.ProjectName, d.Model, d.State, d.UpdatedAt, d.Truncated, d.Usage)
+	fmt.Fprintf(&sb, "review:%s:%d|", d.PendingArtifactID, d.PendingArtifactVersion)
+	fmt.Fprintf(&sb, "%s|%s|%s|%s|%s|%d|%s|%t|%s|%s|%+v|", d.ID, d.Title, d.Mode, d.ProjectName, d.Model, d.State, d.UpdatedAt, d.Truncated, d.ReadOnly, d.ProjectUnavailable, d.Usage)
 	for _, f := range d.Inputs {
 		fmt.Fprintf(&sb, "i:%s|%s|%d|%s|%s;", f.ID, f.Name, f.Size, f.Status.Label(), f.UpdatedAt)
 	}
@@ -508,6 +529,9 @@ func detailSignature(d *views.SessionDetail) string {
 		fmt.Fprintf(&sb, "a:%s|%s|%s|%s|%s|%s|%s;", a.ID, a.Source, a.Tool, a.Reason, a.Target, a.Detail, a.Expires)
 	}
 	for _, b := range d.Blocks {
+		if b.Kind == views.KindSubagent && b.Status == views.StatusStreaming {
+			fmt.Fprintf(&sb, "run:%s|%s|%s;", b.RunID, b.ParallelID, b.Body)
+		}
 		fmt.Fprintf(&sb, "b:%s|%d|%d|%d|%s|%s|%d|%t|%s|%s;",
 			b.ID, b.Kind, b.Status, b.Elapsed, b.Title, b.Target, len(b.Body), b.User, b.Model, b.Decision)
 	}

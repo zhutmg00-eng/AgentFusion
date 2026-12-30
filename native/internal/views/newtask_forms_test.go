@@ -49,6 +49,13 @@ func TestNewTaskPanelInboxCtrlEnterAndIME(t *testing.T) {
 	}, 1320, 860)
 	defer tt.Close()
 
+	if !tt.HasText("去审批") || tt.HasText("去验收") {
+		t.Fatal("默认只直达紧急审批")
+	}
+	if err := tt.Click("等你处理"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
 	if !tt.HasText("等你处理") || !tt.HasText("去审批") || !tt.HasText("去验收") {
 		t.Fatalf("新任务页缺「等你处理」: %q", tt.Texts())
 	}
@@ -125,22 +132,35 @@ func TestFormsMotionSettles(t *testing.T) {
 	}
 }
 
-// TestInboxBeside：新任务页不显示检查器后，「等你处理」并排成右栏的宽度判定（展开左栏 / 图标栏两种）。
-func TestInboxBeside(t *testing.T) {
-	for _, c := range []struct {
-		w    float32
-		want bool
-	}{
-		{0, false}, {900, false}, {1000, true}, {1179, true}, {1180, true}, {1320, true}, {1600, true},
-	} {
-		if got := inboxBeside(c.w, c.w < components.NavCompactThreshold); got != c.want {
-			t.Errorf("inboxBeside(%v) = %v，想要 %v", c.w, got, c.want)
+// 两种左栏下待办均在输入框下方，展开后能够操作，空列表不占位。
+func TestInboxBelowComposer(t *testing.T) {
+	for _, w := range []float32{900, 1000, 1040, 1179, 1180, 1320, 1600} {
+		m := demoModel(StateRunning)
+		m.SelectSession("")
+		tt := openTester(t, m, Actions{}, w, 700)
+		tt.Advance(time.Second)
+		prompt, ok := tt.Find("新对话输入")
+		inbox, found := tt.Find("等你处理")
+		send, sent := tt.Find("发送")
+		if !ok || !found || !sent || inbox.Y < send.Y+send.H || prompt.W < min(w-360, 720) || send.X+send.W > w {
+			t.Errorf("w=%v prompt=%v inbox=%v send=%v", w, prompt, inbox, send)
 		}
+		if err := tt.Click("等你处理"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(time.Second)
+		if r, ok := tt.Find("去审批"); !ok || r.Y+r.H > 700 {
+			t.Errorf("审批不可达 %v", r)
+		}
+		m.SetSessions(nil)
+		tt.Advance(time.Second)
+		if tt.HasText("等你处理") {
+			t.Error("空列表仍占位")
+		}
+		tt.Close()
 	}
 }
 
-// TestNewTaskHidesInspector：新任务页没有任务上下文，不显示检查器（右栏与抽屉都不出现）；
-// 1320 宽时「等你处理」独立成右栏，位于主列右侧；选中任务后检查器回来。
 func TestNewTaskHidesInspector(t *testing.T) {
 	m := demoModel(StateReady)
 	m.SelectSession("")
@@ -157,8 +177,8 @@ func TestNewTaskHidesInspector(t *testing.T) {
 	if !ok {
 		t.Fatal("缺输入框")
 	}
-	if inbox.X < prompt.X+prompt.W {
-		t.Fatalf("1320 宽「等你处理」应在主列右侧: inbox=%+v prompt=%+v", inbox, prompt)
+	if inbox.Y < prompt.Y+prompt.H || inbox.X < prompt.X || inbox.X > prompt.X+prompt.W {
+		t.Fatalf("1320 宽「等你处理」应在输入框下方: inbox=%+v prompt=%+v", inbox, prompt)
 	}
 	m.SelectSession(m.Sessions.Peek()[0].ID)
 	tt.Advance(time.Second)

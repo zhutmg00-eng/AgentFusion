@@ -80,6 +80,9 @@ type CreateSessionRequest struct {
 	SessionID  string  `json:"session_id,omitempty"`
 	AllowEmpty bool    `json:"allow_empty,omitempty"`
 	Inputs     []Input `json:"inputs,omitempty"`
+	// ReadOnly 是创建时的只读范围：""（省略，保持默认）、"turn"（仅首轮只读）或
+	// "session"（会话只读持久化）。服务端对 turn 仅作用于首轮，不持久化到 settings。
+	ReadOnly string `json:"read_only,omitempty"`
 	// Settings 是可选的会话设置对象（POST /api/sessions 原样转交 harness）。
 	Settings *CreateSessionSettings `json:"settings,omitempty"`
 }
@@ -110,12 +113,21 @@ type SendMessageResult struct {
 	Status    string          `json:"status"`
 	SessionID string          `json:"session_id"`
 	Message   json.RawMessage `json:"message"`
+	Session   *Session        `json:"session,omitempty"`
 }
 
-// SendMessage performs POST /api/sessions/:id/messages. A 202 means the
-// message was accepted; a 409 comes back as a *Error with KindConflict: the
-// caller keeps the draft and refreshes the snapshot instead of retrying.
+// SendMessage performs POST /api/sessions/:id/messages without overriding the
+// session's read-only policy (read_only omitted).
 func (c *Client) SendMessage(ctx context.Context, sessionID, content, markdown, thinkingLevel string) (*SendMessageResult, error) {
+	return c.SendMessageScoped(ctx, sessionID, content, markdown, thinkingLevel, nil)
+}
+
+// SendMessageScoped performs POST /api/sessions/:id/messages with an optional
+// read_only contract field:
+//   - nil: omit read_only (preserve existing session policy)
+//   - "turn" / "session": enforce read-only for this turn or whole session
+//   - false / "off": explicitly disable closeable session read-only
+func (c *Client) SendMessageScoped(ctx context.Context, sessionID, content, markdown, thinkingLevel string, readOnly any) (*SendMessageResult, error) {
 	if sessionID == "" {
 		return nil, &Error{Kind: KindInvalidRequest, Op: "POST /api/sessions", Err: errEmptySessionID}
 	}
@@ -125,6 +137,9 @@ func (c *Client) SendMessage(ctx context.Context, sessionID, content, markdown, 
 	}
 	if thinkingLevel != "" {
 		payload["thinking_level"] = thinkingLevel
+	}
+	if readOnly != nil {
+		payload["read_only"] = readOnly
 	}
 	path := "/api/sessions/" + url.PathEscape(sessionID) + "/messages"
 	body, err := c.Do(ctx, "POST", path, payload)
@@ -136,6 +151,24 @@ func (c *Client) SendMessage(ctx context.Context, sessionID, content, markdown, 
 		if err := json.Unmarshal(body, &out); err != nil {
 			return nil, &Error{Kind: KindDecode, Op: "POST " + path, Err: err}
 		}
+	}
+	return &out, nil
+}
+
+// SetSessionReadOnly performs PATCH /api/sessions/:id {read_only} to toggle or
+// explicitly close session-level read-only ("session" or false).
+func (c *Client) SetSessionReadOnly(ctx context.Context, sessionID string, readOnly any) (*Session, error) {
+	if sessionID == "" {
+		return nil, &Error{Kind: KindInvalidRequest, Op: "PATCH /api/sessions", Err: errEmptySessionID}
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID)
+	body, err := c.Do(ctx, "PATCH", path, map[string]any{"read_only": readOnly})
+	if err != nil {
+		return nil, err
+	}
+	var out Session
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "PATCH " + path, Err: err}
 	}
 	return &out, nil
 }
@@ -175,11 +208,20 @@ func (c *Client) Abort(ctx context.Context, sessionID, turnID string) (*AbortRes
 // Accept performs POST /api/sessions/:id/accept and returns the accepted
 // snapshot. A task that has not finished comes back as a 409 conflict.
 func (c *Client) Accept(ctx context.Context, sessionID string) (*Session, error) {
+	return c.AcceptVersion(ctx, sessionID, "", 0)
+}
+
+func (c *Client) AcceptVersion(ctx context.Context, sessionID, artifactID string, version int) (*Session, error) {
 	if sessionID == "" {
 		return nil, &Error{Kind: KindInvalidRequest, Op: "POST /api/sessions", Err: errEmptySessionID}
 	}
 	path := "/api/sessions/" + url.PathEscape(sessionID) + "/accept"
-	body, err := c.Do(ctx, "POST", path, map[string]any{})
+	payload := map[string]any{"expected_no_artifact": artifactID == "" && version == 0}
+	if artifactID != "" && version > 0 {
+		payload["artifact_id"] = artifactID
+		payload["version"] = version
+	}
+	body, err := c.Do(ctx, "POST", path, payload)
 	if err != nil {
 		return nil, err
 	}

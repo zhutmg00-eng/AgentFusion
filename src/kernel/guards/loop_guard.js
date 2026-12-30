@@ -174,7 +174,20 @@ export function createGuard({ loopGuard = null, guards = null, gate = null, onMe
       };
       let gateVerdict;
       try {
-        gateVerdict = await gate({ toolName, input, toolCallId: callId }, { signal });
+        gateVerdict = await gate(
+          {
+            toolName,
+            input,
+            toolCallId: callId,
+          },
+          {
+            signal,
+            tool,
+            readOnly: tool?.readOnly === true,
+            ...(tool?.metadata !== undefined ? { metadata: tool.metadata } : {}),
+            ...(tool?.annotations !== undefined ? { annotations: tool.annotations } : {}),
+          },
+        );
       } catch (err) {
         const message = err && err.message !== undefined ? err.message : String(err);
         return deny(`工具调用被拒绝：${message}`);

@@ -146,6 +146,7 @@ export const READ_ONLY_DENY_TOOL_NAMES = Object.freeze([
   "write", "edit", "bash", "powershell", "shell", "command", "exec", "terminal", "pwsh",
 ]);
 export const READ_ONLY_DENY_TOOL_PREFIXES = Object.freeze(["browser_", "computer_"]);
+export const TASK_FILE_WRITE_TOOL_NAMES = Object.freeze([...TASK_FILE_TOOLS.write]);
 
 /** 只读约束是否拒绝该工具（纯函数，注册层与执行层共用同一份名单）。 */
 export function isReadOnlyDeniedTool(name) {
@@ -155,24 +156,48 @@ export function isReadOnlyDeniedTool(name) {
   return READ_ONLY_DENY_TOOL_PREFIXES.some((prefix) => clean.startsWith(prefix));
 }
 
+/** 是否属于动态扩展工具（MCP / Plugin）。 */
+export function isDynamicExtensionToolName(name) {
+  const clean = String(name || "").trim().toLowerCase();
+  return clean.startsWith("mcp__") || clean.startsWith("plugin__");
+}
+
 /** 只读拒绝规则的 tool match 模式（hooks.js matchTool 的 `|` + glob 语法）。 */
 export const READ_ONLY_DENY_MATCH = [...READ_ONLY_DENY_TOOL_NAMES, "browser_*", "computer_*"].join("|");
+export const READ_ONLY_STRICT_DENY_MATCH = [...READ_ONLY_DENY_TOOL_NAMES, "browser_*", "computer_*", ...TASK_FILE_WRITE_TOOL_NAMES].join("|");
+export const TASK_FILE_WRITE_DENY_MATCH = TASK_FILE_WRITE_TOOL_NAMES.join("|");
 
 /**
- * 只读（scope = "turn" | "session"）的 hooks 拒绝规则（原始形状）。
+ * 只读（scope = "turn" | "session" | "preset"）的 hooks 拒绝规则（原始形状）。
  * 由调用方经 normalizeRule 规整后塞进工具闸门的规则表（src/hooks.js createToolCallGate
  * 的第一步静态策略，先于插件与审批），因此「明确的禁写在第一次工具执行前生效，
  * 审批与插件都不能放行」。
+ * allowTaskFileWrite=true 表示「源码只读，另存报告」；false 表示「任何文件都不要改」。
  */
-export function readOnlyDenyRule(scope = "session") {
-  const kind = scope === "turn" ? "turn" : "session";
-  const label = scope === "turn" ? "本轮只读" : "会话只读";
+export function readOnlyDenyRule(scope = "session", { allowTaskFileWrite = true } = {}) {
+  const kind = scope === "turn" ? "turn" : scope === "preset" ? "preset" : "session";
+  const label = scope === "turn" ? "本轮只读" : scope === "preset" ? "预设只读" : "会话只读";
+  const strict = allowTaskFileWrite === false;
   return {
     id: `builtin.read-only.${kind}`,
     event: "tool_call",
-    match: READ_ONLY_DENY_MATCH,
+    match: strict ? READ_ONLY_STRICT_DENY_MATCH : READ_ONLY_DENY_MATCH,
     action: "deny",
-    reason: `${label}：已禁用写入、终端与桌面操作类工具。任务文件（交付物）不受影响，可用 task_file_save 保存报告。`,
+    reason: strict
+      ? `${label}（禁止修改任何文件）：已禁用项目写入、终端、桌面操作及任务文件写入工具。`
+      : `${label}：已禁用写入、终端与桌面操作类工具。任务文件（交付物）不受影响，可用 task_file_save 保存报告。`,
+    builtin: true,
+  };
+}
+
+/** 仅禁止代理写入任务文件空间（task_file_save / task_file_move）的拒绝规则。 */
+export function taskFileWriteDenyRule() {
+  return {
+    id: "builtin.task-file-write-disabled",
+    event: "tool_call",
+    match: TASK_FILE_WRITE_DENY_MATCH,
+    action: "deny",
+    reason: "当前会话已禁止代理写入或移动任务文件（task_file_write=false）。",
     builtin: true,
   };
 }

@@ -239,8 +239,7 @@ export class ReflectionService {
     if (!record || record.status !== REFLECTION_STATUS.QUEUED) return { ok: false, reason: "not_queued" };
     const running = this.store.saveTaskReflection(sessionId, taskId, { status: REFLECTION_STATUS.RUNNING, startedAt: this.now() });
     if (!running) return { ok: false, reason: "missing_session" };
-    const fail = (reason, usage) => {
-      if (usage) this.budget.record(AUX_PURPOSES.REFLECTION, usage);
+    const fail = (reason) => {
       const current = this.store.getTaskReflection(sessionId, taskId);
       if (current && current.status === REFLECTION_STATUS.RUNNING) {
         this.store.saveTaskReflection(sessionId, taskId, { status: REFLECTION_STATUS.FAILED, reason, failedAt: this.now() });
@@ -249,11 +248,17 @@ export class ReflectionService {
     };
     if (!this.enabled()) return fail("disabled");
     if (!this.generate) return fail("aux_model_not_configured");
-    if (!this.budget.canAfford(AUX_PURPOSES.REFLECTION).ok) return fail("budget");
 
     const userContent = this._renderTaskRecord(task, transcript);
     const planned = this.budget.planRequest(AUX_PURPOSES.REFLECTION, { system: REFLECTION_SYSTEM_PROMPT, userContent });
     if (!planned.fits) return fail("budget");
+    const estimate = { estimatedInput: planned.estimatedInputTokens };
+    const reservation = typeof this.budget.reserve === "function"
+      ? this.budget.reserve(AUX_PURPOSES.REFLECTION, estimate)
+      : (this.budget.canAfford(AUX_PURPOSES.REFLECTION, estimate).ok
+        ? { ok: true, settle: (u) => this.budget.record(AUX_PURPOSES.REFLECTION, u), release: () => {} }
+        : { ok: false, reason: "budget" });
+    if (!reservation.ok) return fail("budget");
 
     /** @type {{ok: boolean, text?: string, stopReason?: string|null, usage?: any}} */
     let result;
@@ -266,17 +271,18 @@ export class ReflectionService {
         ...(signal ? { signal } : {}),
       });
     } catch (err) {
+      reservation.settle(null);
       return fail(signal?.aborted ? "aborted" : `model_error:${String(err?.message || err)}`);
     }
-    if (signal?.aborted) return fail("aborted", result?.usage);
-    if (!result?.ok) return fail(`model_error:${result?.error || "unknown"}`, result?.usage);
-    if (result.stopReason && result.stopReason !== "stop") return fail(`incomplete:${result.stopReason}`, result?.usage);
+    reservation.settle(result?.usage ?? null);
+    if (signal?.aborted) return fail("aborted");
+    if (!result?.ok) return fail(`model_error:${result?.error || "unknown"}`);
+    if (result.stopReason && result.stopReason !== "stop") return fail(`incomplete:${result.stopReason}`);
     const parsed = parseReflectionOutput(result.text);
     if (!parsed.ok) {
       // "没有证据就跳过" — nothing is stored, the attempt is consumed.
-      return fail(`reflection_${parsed.reason}`, result?.usage);
+      return fail(`reflection_${parsed.reason}`);
     }
-    this.budget.record(AUX_PURPOSES.REFLECTION, result.usage);
 
     // Write-back guards: session & feature still there.
     const latest = this.store.getTaskReflection(sessionId, taskId);

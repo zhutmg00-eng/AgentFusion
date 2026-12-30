@@ -32,7 +32,7 @@ import path from "node:path";
 import { DIRS, assertNotC, ensureDirs, isCDrivePath } from "./config.js";
 import { createLogger } from "./log.js";
 import { validateSafeWindowsPath } from "./engine/tool_accuracy.js";
-import { readOnlyDenyRule } from "./harness/presets.js";
+import { isDynamicExtensionToolName, readOnlyDenyRule, taskFileWriteDenyRule } from "./harness/presets.js";
 
 const log = createLogger("hooks");
 
@@ -370,17 +370,42 @@ export function getViolations(limit = MAX_VIOLATIONS) {
 export function createToolCallGate(hooks = null, opts = {}) {
   let rules = hooks;
   const includeBuiltin = opts.includeBuiltin !== false;
-  const readOnlyScope = opts.readOnly === "turn" || opts.readOnly === "session"
+  const allowTaskFileWrite = opts.allowTaskFileWrite !== false;
+  const readOnlyScope = opts.readOnly === "turn" || opts.readOnly === "session" || opts.readOnly === "preset"
     ? opts.readOnly
     : (opts.readOnly === true ? "session" : null);
   /** 只读拒绝规则排在规则表最前（同 id 的调用方规则只保留闸门这份）。 */
   const effectiveRules = () => {
     if (!rules) rules = listHooks();
-    if (!readOnlyScope) return rules;
-    const ro = normalizeRule(readOnlyDenyRule(readOnlyScope), 0, "tool_call");
-    const rest = Array.isArray(rules) ? rules.filter((r) => r?.id !== ro.id) : [];
-    return [ro, ...rest];
+    const rest = Array.isArray(rules) ? [...rules] : [];
+    const prefix = [];
+    if (readOnlyScope) {
+      const ro = normalizeRule(readOnlyDenyRule(readOnlyScope, { allowTaskFileWrite }), 0, "tool_call");
+      prefix.push(ro);
+    } else if (!allowTaskFileWrite) {
+      const tfw = normalizeRule(taskFileWriteDenyRule(), 0, "tool_call");
+      prefix.push(tfw);
+    }
+    if (!prefix.length) return rest;
+    const prefixIds = new Set(prefix.map((r) => r.id));
+    return [...prefix, ...rest.filter((r) => !prefixIds.has(r?.id))];
   };
+  const isReadOnlyActive = (list) => Boolean(readOnlyScope)
+    || (Array.isArray(list) && list.some((r) => r && r.enabled !== false && String(r.id || "").startsWith("builtin.read-only.")));
+  const isProvenReadOnlyExtension = (event, ctx) => Boolean(
+    event?.readOnly === true
+    || ctx?.readOnly === true
+    || event?.tool?.readOnly === true
+    || ctx?.tool?.readOnly === true
+    || event?.metadata?.readOnly === true
+    || ctx?.metadata?.readOnly === true
+    || event?.annotations?.readOnlyHint === true
+    || ctx?.annotations?.readOnlyHint === true
+    || event?.tool?.metadata?.readOnly === true
+    || ctx?.tool?.metadata?.readOnly === true
+    || event?.tool?.annotations?.readOnlyHint === true
+    || ctx?.tool?.annotations?.readOnlyHint === true,
+  );
   const approval = opts.approval || null;
   const approvalContext = opts.approvalContext || {};
   const approvalTimeoutMs = Number(opts.approvalTimeoutMs) > 0 ? Number(opts.approvalTimeoutMs) : 10 * 60 * 1000;
@@ -413,14 +438,21 @@ export function createToolCallGate(hooks = null, opts = {}) {
 
     // 0)+1) 静态策略：只读拒绝（如有）+ hooks.json + 内置 C 盘写入/命令守卫
     // （最高优先级，插件与审批都排在后面，不能放行）
+    const activeRules = effectiveRules();
     let hit;
     try {
-      hit = checkToolCall(event, effectiveRules(), { includeBuiltin });
+      hit = checkToolCall(event, activeRules, { includeBuiltin });
     } catch (err) {
-      log.warn("hook evaluation failed; allowing call", err?.message || err);
-      hit = null;
+      log.warn("hook evaluation failed; failing closed:", err?.message || err);
+      return block(toolName, `策略校验异常，已按 fail-closed 拦截：${err?.message || err}`, "hooks.error");
     }
     if (hit) return block(toolName, hit.reason || "blocked by hook", hit.rule?.id || null);
+
+    // 0.5) 只读下有副作用的动态扩展（MCP / Plugin）同样在执行层 fail-closed 拒绝：
+    // 只有明确声明只读元数据的扩展工具允许通过。
+    if (isReadOnlyActive(activeRules) && isDynamicExtensionToolName(toolName) && !isProvenReadOnlyExtension(event, ctx)) {
+      return block(toolName, `只读约束：禁止执行可能产生副作用的扩展工具 ${toolName}。`, "builtin.read-only.extension");
+    }
 
     // 1.5) 插件 before_tool_call 钩子链（故障隔离：插件异常绝不影响宿主）
     if (runPluginHookFn) {

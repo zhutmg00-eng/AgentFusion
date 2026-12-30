@@ -42,7 +42,7 @@ export {
   priorityForPurpose,
 } from "./scheduler.js";
 
-export { createAuxGenerate } from "./generate.js";
+export { AUX_MANAGED_REQUEST, createAuxGenerate } from "./generate.js";
 
 export {
   MASK,

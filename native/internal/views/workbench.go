@@ -25,8 +25,9 @@ type Actions struct {
 	OnSubmit func(text, markdown string)
 	// OnSubmitScoped 是带只读范围的提交（01-natural-dialog.md §02「用户对权限有最终控制」）：
 	// scope ∈ {ReadOnlyOff, ReadOnlyTurn, ReadOnlySession}，wire 值 "" / "turn" / "session"。
-	// 未接线（nil）时输入区退回 OnSubmit——范围随消息发送的接线点见 Lane C 集成 TODO。
 	OnSubmitScoped func(text, markdown string, scope ReadOnlyScope)
+	// OnSetReadOnly 在既有会话中直接切换/关闭「会话只读」（PATCH /api/sessions/:id）。
+	OnSetReadOnly func(scope ReadOnlyScope)
 	// OnCreateTask 提交新任务表单（含预设、项目、标题、资料条、思考强度）。
 	OnCreateTask func(req NewTaskSubmit)
 	// OnPickAttachments 打开系统文件对话框选择并校验参考资料。
@@ -57,6 +58,8 @@ type Actions struct {
 	OnSelectSettingsSection func(sec SettingsSection)
 	// OnSaveConnection 保存模型连接配置（apiKey==nil 保留现有密钥；"" 清除；非空写入/替换）。
 	OnSaveConnection func(provider, gatewayURL string, apiKey *string)
+	// OnSaveAuxSettings 保存辅助模型配置（PUT /api/settings {aux:...}，BUG-05）。
+	OnSaveAuxSettings func(req AuxSettingsSubmit)
 	// OnSelectModel 设置默认模型（PUT /api/settings {model}）。
 	OnSelectModel func(modelID string)
 	// OnRefreshModels 刷新模型目录（POST /api/models/refresh + GET /api/models）。
@@ -106,11 +109,17 @@ type Actions struct {
 	// OnCancelExit 在退出确认弹层里用户取消退出。
 	OnCancelExit func()
 
-	// 产物页（Wave 2 接线）。
+	// 产物页（Wave 2 / BUG-04 接线）。
 	// OnOpenArtifacts 在用户点左栏「产物」后调用（入口拉首页分组；页面已切好）。
 	OnOpenArtifacts func()
-	// OnOpenArtifact 打开一份成果的预览（入口从产物预览端点填 Preview.Version 与来源会话）。
+	// OnOpenArtifactsProject 点击项目分组进入项目产物页（入口拉项目分页）。
+	OnOpenArtifactsProject func(projectID string)
+	// OnLoadMoreArtifacts 项目页加载下一页。
+	OnLoadMoreArtifacts func(projectID string)
+	// OnOpenArtifact 打开一份成果的预览（入口从产物预览端点填版本列表、内容与来源会话）。
 	OnOpenArtifact func(id string)
+	// OnSelectArtifactVersion 在产物预览对话框里切换到指定历史版本。
+	OnSelectArtifactVersion func(artifactID string, version int)
 	// OnRemoveArtifact 从项目产物移除（DELETE /api/artifacts/:id）。
 	OnRemoveArtifact func(id string)
 	// LoadArtifactThumb 读取并解码一份图片类成果的缩略图；没有位图时返回 nil。
@@ -184,6 +193,7 @@ var mdChunkOptions = markdown.Options{
 func Workbench(m *Model, a Actions) func() {
 	return func() {
 		panels := newPanelLayout()
+		ui.Watch(func() string { return m.Selected.Get() }, func(_, _ string) { panels.manualInspector.Set(false) })
 		Shell(func() { panels.toolbar(m) }, func() { workbench(m, a, panels) })
 	}
 }
@@ -212,8 +222,9 @@ func workbench(m *Model, a Actions, panels panelLayout) {
 			mainLayer(m, a, panels)
 		})
 
-		// 原生弹层：设置、删除会话确认、重命名会话、退出确认（永久审批改为行内确认，见 approval.go）。
+		// 原生弹层：设置、产物预览、删除会话确认、重命名会话、退出确认（永久审批改为行内确认，见 approval.go）。
 		settingsDialog(m, a)
+		artifactPreviewDialog(m, a)
 		deleteSessionAlert(m, a)
 		renameSessionDialog(m, a)
 		exitConfirmAlert(m, a)
@@ -223,9 +234,9 @@ func workbench(m *Model, a Actions, panels panelLayout) {
 // mainLayer 是内容 Layer 里的中栏 + 检查器（宽屏右栏 / 窄屏抽屉）。
 //
 // 检查器只在选中了任务时出现：新任务页没有任务上下文（没有文件、用量与任务信息），
-// 隐藏后中栏变宽，「等你处理」在 1320 宽即可独立成右栏（PR11）。
+// 新对话用完整中栏，待办在输入框下方。
 func mainLayer(m *Model, a Actions, panels panelLayout) {
-	hasSession := ui.NewMemo(func() bool { return m.Selected.Get() != "" })
+	hasSession := ui.NewMemo(func() bool { return m.Selected.Get() != "" && !m.ArtifactsOpen() })
 	{
 		ui.ZStack().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch), s.Justify(s.Start)).Children(func() {
 			centerOrPage(m, a, panels.compact)
@@ -243,7 +254,7 @@ func mainLayer(m *Model, a Actions, panels panelLayout) {
 			})
 		})
 
-		ui.Show(func() bool { return hasSession.Get() && !panels.drawer.Get() && !panels.hideInspector.Get() }, func() {
+		ui.Show(func() bool { return hasSession.Get() && !panels.drawer.Get() && panels.inspectorVisible(m) }, func() {
 			verticalRule()
 			inspector(m, a, s.Width(components.InspectorWidth), s.Height(s.Fill))
 		})
@@ -274,23 +285,28 @@ func openSettingsAction(m *Model, a Actions, sec SettingsSection) {
 func center(m *Model, a Actions, compact *ui.Signal[bool]) {
 	hasSession := ui.NewMemo(func() bool { return m.Selected.Get() != "" })
 
-	ui.Column().Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0),
-		s.Padding(components.SpaceM, components.Space2XL, components.SpaceL, components.Space2XL), s.Gap(components.SpaceM),
-		s.Align(s.Stretch),
-	).Children(func() {
-		connectionBanners(m, a)
-		projectUnavailableBanner(m)
-		ui.Show(hasSession, func() {
-			sessionHeader(m, a)
-			components.Rule()
-			sessionFeedbackBanners(m, a)
-			chatTimeline(m, a)
-			sessionRecapCard(m, a) // 会话回顾：最近消息与输入框之间（审批与失败提示在下方审批条之前优先）
-			approvalBar(m, a)
-			composer(m, a)
-		}, func() {
-			newTaskPanel(m, a, compact)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0),
+			s.Padding(components.SpaceM, components.Space2XL, components.SpaceL, components.Space2XL), s.Gap(components.SpaceM),
+			s.MaxWidth(920), s.AlignSelf(s.Center),
+			s.Align(s.Stretch),
+		).Children(func() {
+			connectionBanners(m, a)
+			projectUnavailableBanner(m)
+			ui.Show(hasSession, func() {
+				ui.Show(func() bool { return !titleBarActions(m) }, func() {
+					sessionHeader(m, a)
+					components.Rule()
+				})
+				sessionFeedbackBanners(m, a)
+				chatTimeline(m, a)
+				sessionRecapCard(m, a) // 会话回顾：最近消息与输入框之间（审批与失败提示在下方审批条之前优先）
+				approvalBar(m, a)
+				composer(m, a)
+			}, func() {
+				newTaskPanel(m, a)
+			})
 		})
 	})
 }
@@ -305,10 +321,44 @@ func sessionFeedbackBanners(m *Model, a Actions) {
 	})
 }
 
-// sessionHeader 把元信息与任务操作排在同一行，标题、项目与状态由工具栏面包屑展示。
-// ui-restraint：「停止 / 重命名 / 删除」是单色图标按钮（可访问名与提示不变），只有待验收时的
-// 「验收」是实底主按钮；元信息只留「方式」，项目在面包屑、模型在输入盒下的状态栏。
+// Plain chats can place their only actions next to the inspector in the title bar.
+func titleBarActions(m *Model) bool {
+	d := m.Detail.Get()
+	return d != nil && d.State == StateIdle && serverReadOnlyLabel(d.ReadOnly) == "" && len(d.Approvals) == 0 && IsPlainConversation(d)
+}
+
+func sessionEditButtons(m *Model) {
+	rename := func() {
+		if d := m.Detail.Peek(); d != nil {
+			m.RenameDraft.Set(d.Title)
+			m.RenameDialogOpen.Set(true)
+		}
+	}
+	remove := func() {
+		if m.Detail.Peek() != nil {
+			m.DeleteConfirmOpen.Set(true)
+		}
+	}
+	c := ui.Current()
+	ui.Show(func() bool { return c.Size().Get().Width < components.NavCompactThreshold }, func() {
+		ui.Button("").Label("更多会话操作").Tooltip("更多会话操作").Style(components.ListRow, s.Width(components.ControlHeight), s.Height(components.ControlHeight), s.Padding(0), s.Justify(s.Center)).PopoverMenuButton(func(menu *ui.Menu) {
+			menu.Item("重命名").OnClick(rename)
+			menu.Item("删除").OnClick(remove)
+		}).Children(func() { components.Icon(components.IconMore, components.IconMd, components.Text2Color) })
+	}, func() {
+		components.IconButton("重命名", components.IconRename, rename).Tooltip("重命名")
+		components.IconButton("删除", components.IconTrash, remove).Tooltip("删除")
+	})
+}
+
+// sessionHeader 保留进度、有效权限和任务操作。普通问答直接进入正文。
 func sessionHeader(m *Model, a Actions) {
+	stages := ui.NewSignal(false)
+	ui.Watch(func() string { return m.Selected.Get() }, func(_, _ string) { stages.Set(false) })
+	showStages := func() bool {
+		d := m.Detail.Get()
+		return d != nil && d.Mode != "" && !IsPlainConversation(d) && d.State != StateIdle
+	}
 	detail := func() *SessionDetail { return m.Detail.Get() }
 	running := func() bool { return detail().Running() }
 	ready := func() bool {
@@ -319,9 +369,13 @@ func sessionHeader(m *Model, a Actions) {
 
 	ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0), s.Shrink(0)).Children(func() {
 		ui.Row().Style(components.HRow, s.Gap(components.SpaceXS)).Children(func() {
-			taskMetadata(m)
-			readOnlyMarker(m)            // 只读启用后的顶部可见标记（本轮只读 / 会话只读）
-			sessionReadOnlyMarker(m) // 服务端只读范围回显（打开既有只读会话）
+			ui.Show(showStages, func() {
+				ui.Button("").Label("任务进度").Tooltip("展开或收起任务阶段").OnClick(func() { stages.Set(!stages.Peek()) }).Style(components.ListRow, components.HRow, s.PaddingX(components.SpaceS), s.Height(components.ControlHeight)).Children(func() {
+					ui.Text("任务进度").Style(components.MetaText)
+					components.Chevron(stages)
+				})
+			})
+			sessionReadOnlyMarker(m) // 顶部状态统一反映服务端已生效只读策略（预设 / 会话 / 本轮）
 			ui.Spacer()
 			ui.Show(ready, func() {
 				components.ButtonOf(components.ButtonAccent, "验收", components.IconCheck, func() {
@@ -338,22 +392,11 @@ func sessionHeader(m *Model, a Actions) {
 				}).Tooltip("停止").Style(components.MotionAppear)
 			})
 			ui.Show(hasDetail, func() {
-				components.IconButton("重命名", components.IconRename, func() {
-					if d := m.Detail.Peek(); d != nil {
-						m.RenameDraft.Set(d.Title)
-						m.RenameDialogOpen.Set(true)
-					}
-				}).Tooltip("重命名")
-				components.IconButton("删除", components.IconTrash, func() {
-					if m.Detail.Peek() != nil {
-						m.DeleteConfirmOpen.Set(true)
-					}
-				}).Tooltip("删除")
+				sessionEditButtons(m)
 			})
 		})
-		// 普通问答不显示六阶段步进条（01-natural-dialog.md §03）：整段会话只有
-		// 用户消息与助手正文时就是一场对话；有执行步骤的会话仍用步进条交代进度。
-		ui.Show(func() bool { return !IsPlainConversation(m.Detail.Get()) }, func() {
+		// 已有任务进度可按需展开，默认把空间留给对话。
+		ui.Show(func() bool { return showStages() && stages.Get() }, func() {
 			taskStepper(m) // 六阶段步进条（timeline.go）
 		})
 	})
@@ -440,10 +483,11 @@ func banner(text string, tone components.Tone, action string, onClick func()) {
 type chatRowKind int
 
 const (
-	chatUser chatRowKind = iota // 用户消息（浅底块）
-	chatFold                    // 本回合已完成步骤合并行「已执行 N 个步骤」
-	chatStep                    // 进行中 / 失败 / 停止的步骤（当前动作，展开可见证据）
-	chatText                    // 助手正文（分块 Markdown；普通问答直接排版，无结论卡头）
+	chatParallel chatRowKind = iota // 同一并行调用的子代理
+	chatUser                        // 用户消息（浅底块）
+	chatFold                        // 本回合已完成步骤合并行「已执行 N 个步骤」
+	chatStep                        // 进行中 / 失败 / 停止的步骤（当前动作，展开可见证据）
+	chatText                        // 助手正文（分块 Markdown；普通问答直接排版，无结论卡头）
 )
 
 // chatRow 是自然时间轴虚拟列表的一行。
@@ -494,7 +538,14 @@ func BuildChatRows(d *SessionDetail, liveID string, open func(key string) bool) 
 	}
 	var out []chatRow
 	turn := -1
-	turnHasUser := false
+	parallel := make(map[string]int)
+	for _, b := range d.Blocks {
+		if b.Kind == KindSubagent && b.ParallelID != "" {
+			parallel[b.ParallelID]++
+		}
+	}
+	seen := map[string]bool{}
+	var foldPart int
 	doneIdx := []int{} // 本回合已完成步骤的块下标
 	flushFold := func() {
 		if len(doneIdx) < 2 {
@@ -509,6 +560,10 @@ func BuildChatRows(d *SessionDetail, liveID string, open func(key string) bool) 
 			return
 		}
 		key := d.ID + "/turn/" + itoa(turn)
+		if foldPart > 0 {
+			key += "/" + d.Blocks[doneIdx[0]].ID
+		}
+		foldPart++
 		out = append(out, chatRow{
 			Key: "fold:" + key, Kind: chatFold, Turn: turn,
 			Steps:   len(doneIdx),
@@ -530,10 +585,17 @@ func BuildChatRows(d *SessionDetail, liveID string, open func(key string) bool) 
 	}
 	for i, b := range d.Blocks {
 		switch {
+		case b.Kind == KindSubagent && parallel[b.ParallelID] > 1:
+			if seen[b.ParallelID] {
+				continue
+			}
+			seen[b.ParallelID] = true
+			flushFold()
+			out = append(out, chatRow{Key: "parallel:" + b.ParallelID, Kind: chatParallel, FoldKey: b.ParallelID, Turn: turn})
 		case b.Kind == KindText && b.User:
 			flushFold()
 			turn++
-			turnHasUser = true
+			foldPart = 0
 			if rs := byBlock[b.ID]; len(rs) > 0 {
 				out = append(out, chatRow{Key: rs[0].Key, Kind: chatUser, Row: rs[0], Turn: turn})
 			}
@@ -555,7 +617,7 @@ func BuildChatRows(d *SessionDetail, liveID string, open func(key string) bool) 
 		}
 	}
 	flushFold()
-	_ = turnHasUser
+
 	return out
 }
 
@@ -585,6 +647,31 @@ func chatTimeline(m *Model, a Actions) {
 		return out
 	}, timelineRowsEqual)
 	var list *ui.ListElement[chatRow, string]
+	// The controller passes a persisted message sequence. Resolve it in the actual virtual list.
+	m.jumpToMessage = func(seq int) bool {
+		if list == nil {
+			return false
+		}
+		rows := items.Peek()
+		if seq <= 0 {
+			for i := len(rows) - 1; i >= 0; i-- {
+				if rows[i].Kind == chatText {
+					list.ScrollTo(i, s.Start)
+					return true
+				}
+			}
+			return false
+		}
+		prefix := "m" + itoa(seq) + ":"
+		for i, row := range rows {
+			if strings.HasPrefix(row.Row.SourceBlockID, prefix) {
+				list.ScrollTo(i, s.Start)
+				return true
+			}
+		}
+		return false
+	}
+	ui.OnCleanup(func() { m.jumpToMessage = nil })
 	hold := func() {
 		if list != nil {
 			list.ScrollBy(-1)
@@ -636,6 +723,8 @@ func chatTimeline(m *Model, a Actions) {
 // chatRowView 渲染自然时间轴的一行。
 func chatRowView(m *Model, r chatRow, folds *foldSet, hold func()) {
 	switch r.Kind {
+	case chatParallel:
+		parallelCards(m, r.FoldKey, folds, hold)
 	case chatUser:
 		components.RailRow(components.RailOpts{Gap: components.SpaceM}, func() {
 			ui.Column().Style(

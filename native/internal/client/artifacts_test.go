@@ -54,7 +54,9 @@ func TestArtifactsEndpoints(t *testing.T) {
 			_, _ = w.Write([]byte(`{"ok":true,"artifact":{"artifact_id":"a1","project_id":"p2","available":true,"available_version":3}}`))
 		case r.Method == "GET" && r.URL.Path == "/api/sessions/s1/recap":
 			_, _ = w.Write([]byte(`{"show":true,"reason":"ok","recap":{"id":"r1","sections":{"done":[{"text":"完成清单","ref":3,"artifact":{"id":"a1","name":"说明.md","version":2}}],"pending":[],"next":[{"text":"补重连场景","source":"user"}]},` +
-				`"generatedAt":"2026-12-28T10:00:00.000Z","coveredSeq":4},"stale":true,"nextStepDraft":"补重连场景"}`))
+				`"generatedAt":1798452000000,"coveredSeq":4},"stale":true,"nextStepDraft":"补重连场景"}`))
+		case r.Method == "POST" && r.URL.Path == "/api/sessions/s1/recap/ack":
+			_, _ = w.Write([]byte(`{"ok":true,"sessionId":"s1","lastAutoShownRecapId":"r1"}`))
 		case r.Method == "POST" && r.URL.Path == "/api/reflection/rc1/confirm":
 			_, _ = w.Write([]byte(`{"id":"rc1","status":"confirmed"}`))
 		case r.Method == "POST" && r.URL.Path == "/api/reflection/rc1/dismiss":
@@ -147,6 +149,10 @@ func TestArtifactsEndpoints(t *testing.T) {
 		t.Fatalf("下一步 = %+v", next)
 	}
 
+	if err := c.AckRecapShown(ctx, "s1", "r1", true); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, err := c.ReflectionConfirm(ctx, "rc1"); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +178,8 @@ func TestArtifactsEndpoints(t *testing.T) {
 		"GET /api/artifacts/a1/raw",
 		"DELETE /api/artifacts/a1",
 		"POST /api/artifacts/a1/claim",
-		"GET /api/sessions/s1/recap",
+		"GET /api/sessions/s1/recap?defer_ack=1",
+		"POST /api/sessions/s1/recap/ack",
 		"POST /api/reflection/rc1/confirm",
 		"POST /api/reflection/rc1/dismiss",
 	}
@@ -183,7 +190,8 @@ func TestArtifactsEndpoints(t *testing.T) {
 
 func strPtr(s string) *string { return &s }
 
-// TestAuxSettingsRoundTrip：aux.* 键随现有 settings 通道同步（GET 带 aux 块，PUT aux 块覆盖）。
+// TestAuxSettingsRoundTrip：aux.* 键随现有 settings 通道同步（与 Node 真实 camelCase 契约对齐，
+// 同时兼容旧 snake_case 解码；保存 aux 不携带 api_key）。
 func TestAuxSettingsRoundTrip(t *testing.T) {
 	var putBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +199,11 @@ func TestAuxSettingsRoundTrip(t *testing.T) {
 			buf := make([]byte, 4096)
 			n, _ := r.Body.Read(buf)
 			putBody = string(buf[:n])
+			_, _ = w.Write([]byte(`{"model":"gpt-x","provider":"openai","aux":{"modelId":"gpt-x-mini","recapEnabled":true,` +
+				`"reflectionEnabled":false,"recap":{"idleDelayMs":600000,"displayIntervalHours":72},"dailyCounts":{"title":50,"session_summary":10,"reflection":2},"moneyLimit":2.5}}`))
+			return
 		}
+		// GET 同时验证旧 snake_case 兼容解码。
 		_, _ = w.Write([]byte(`{"model":"gpt-x","provider":"openai","aux":{"model":"gpt-x-mini","recap_enabled":true,` +
 			`"reflection_enabled":false,"idle_delay_minutes":10,"display_interval_hours":72,"daily_titles":50,"daily_summaries":10,"daily_reflections":2}}`))
 	}))
@@ -205,13 +217,25 @@ func TestAuxSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Aux == nil || got.Aux.Model != "gpt-x-mini" || !got.Aux.RecapEnabled || got.Aux.ReflectionEnabled || got.Aux.DisplayIntervalHours != 72 {
+	if got.Aux == nil || got.Aux.ModelID != "gpt-x-mini" || !got.Aux.RecapEnabled || got.Aux.ReflectionEnabled || got.Aux.Recap == nil || got.Aux.Recap.DisplayIntervalHours != 72 || got.Aux.Recap.IdleDelayMs != 600000 {
 		t.Fatalf("aux = %+v", got.Aux)
 	}
-	if _, err := c.UpdateSettings(ctx, UpdateSettingsRequest{Aux: &AuxSettings{Model: "gpt-x-mini", RecapEnabled: true, IdleDelayMinutes: 10, DisplayIntervalHours: 72, DailyTitles: 50, DailySummaries: 10, DailyReflections: 2}}); err != nil {
+	limit := 2.5
+	updated, err := c.UpdateSettings(ctx, UpdateSettingsRequest{Aux: &AuxSettings{
+		ModelID:           "gpt-x-mini",
+		RecapEnabled:      true,
+		ReflectionEnabled: false,
+		Recap:             &AuxRecapConfig{IdleDelayMs: 600000, DisplayIntervalHours: 72},
+		DailyCounts:       map[string]int{"title": 50, "session_summary": 10, "reflection": 2},
+		MoneyLimit:        &limit,
+	}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(putBody, `"aux":{"model":"gpt-x-mini","recap_enabled":true,"reflection_enabled":false,"idle_delay_minutes":10,"display_interval_hours":72`) {
+	if updated.Aux == nil || updated.Aux.ModelID != "gpt-x-mini" || updated.Aux.MoneyLimit == nil || *updated.Aux.MoneyLimit != 2.5 {
+		t.Fatalf("updated aux = %+v", updated.Aux)
+	}
+	if !strings.Contains(putBody, `"modelId":"gpt-x-mini"`) || !strings.Contains(putBody, `"recapEnabled":true`) || !strings.Contains(putBody, `"displayIntervalHours":72`) {
 		t.Fatalf("PUT 请求体 = %s", putBody)
 	}
 	if strings.Contains(putBody, "api_key") {

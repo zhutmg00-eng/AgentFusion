@@ -5,8 +5,12 @@
 import "./_helpers/env.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { Store } from "../src/store.js";
+import { TEST_DB_DIR } from "./_helpers/env.mjs";
 import { startServer, normalizeAuxSettings } from "../src/api/server.js";
-import { AUX_PURPOSES } from "../src/kernel/model/gateway.js";
+import { AUX_PURPOSES, ModelGateway } from "../src/kernel/model/gateway.js";
 
 const usageOf = (input, output) => ({ input, output, total: input + output, cost: 0 });
 
@@ -45,8 +49,16 @@ async function until(cond, what, timeoutMs = 5000) {
 }
 
 async function boot(t, { aux } = {}) {
-  const server = await startServer({ host: "127.0.0.1", port: 0, skipGateway: true });
-  t.after(() => server.close());
+  const models = ["main-stub","aux-stub"].map(id => ({id,provider:"fixture",contextWindow:16000,maxTokens:1000}));
+  const adapter = { async *stream() {
+    yield {type:"finish",message:{role:"assistant",content:[{type:"text",text:"fixture"}],stopReason:"stop",usage:usageOf(8,1)}};
+  }};
+  const newGateway = () => new ModelGateway({adapter,defaultModelId:models[0].id});
+  const engine={models,provider:"fixture",defaultModel:models[0],defaultModelId:models[0].id,getModel:id=>models.find(m=>m.id===id),
+    modelGateway:newGateway(), gatewayStatus:{ok:true}, async reloadModels(){this.modelGateway=newGateway();}};
+  const store=new Store(path.join(TEST_DB_DIR,randomUUID()+".db"));
+  const server = await startServer({ host: "127.0.0.1", port: 0, skipGateway: true, engine, store });
+  t.after(async () => { await server.close(); store.close(); });
   fakeRunner(server);
   const http = client(server);
   if (aux) {
@@ -205,11 +217,13 @@ test("复盘：默认关闭；开启后任务终态生成候选，confirm/dismis
   const { promise: started, resolve: begin } = Promise.withResolvers();
   const { promise: released, resolve: finish } = Promise.withResolvers();
   t.after(() => finish());
+  let notifyDelivered = null;
   server.app.harness.create = (input) => {
     const created = create(input);
     created.ensureRunner = () => ({
       engine: created.engine,
-      async run({ signal }) {
+      async run({ signal, onArtifactDelivered }) {
+        notifyDelivered = onArtifactDelivered;
         begin();
         await Promise.race([released, new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))]);
         return { text: "复杂任务已完成", toolsUsed: [] };
@@ -223,10 +237,14 @@ test("复盘：默认关闭；开启后任务终态生成候选，confirm/dismis
   assert.equal(created.status, 201);
   const id = created.json.session_id;
   const session = server.app.harness.get(id);
-  // 「明确要求审阅」看的是本轮用户原话（01-natural-dialog §03），所以要在这条消息里说。
+  // 「明确要求审阅」看的是本轮用户原话，且 BUG-11 修正后必须经正式交付创建产物版本才进入 ready。
   const turn = http(`/api/sessions/${id}/messages`, "POST", { content: "做点复杂的事，完成后请审阅" });
   await started;
-  await session.fileSpace.save({ name: "复盘报告.md", content: "# 复盘报告\n\n正文", tags: ["deliverable"] });
+  const rec = await session.fileSpace.save({ name: "复盘报告.md", content: "# 复盘报告\n\n正文", tags: ["deliverable"] });
+  const { ArtifactManager, DELIVER_ACTION_AGENT } = await import("../src/artifacts/index.js");
+  const del = new ArtifactManager({ store: server.app.store }).deliver({ fileSpace: session.fileSpace, fileId: rec.file_id, actor: "assistant", action: DELIVER_ACTION_AGENT });
+  assert.equal(del.ok, true);
+  notifyDelivered?.({ artifact_id: del.artifact.artifact_id, version: del.version.version, file_id: rec.file_id, title: del.artifact.title });
   finish();
   await turn;
   await session.waitForIdle();
@@ -261,10 +279,27 @@ test("配置：aux.modelId 为空时全本地回退（generate = null），非�
   assert.equal(empty.status, 201);
   await server.app.harness.get(empty.json.session_id).waitForIdle();
   await new Promise((r) => setTimeout(r, 100));
-  // 未配置辅助模型：本地短标题保留，任务记录为 queued（从未调用、从未计费），
-  // 之后配置模型时可由 resumePending 恢复——这是 Lane B 契约的「零调用回退」。
+  // BUG-03 修正后的正确契约：未配置辅助模型时绝不落库 status=queued（旧测试断言 queued 恰为
+  // 后续配置/重启批量补跑历史会话计费的根因），而是记录 skipped/aux_model_not_configured 并保留本地标题。
   const state = server.app.store.getTitleState(empty.json.session_id);
-  assert.equal(state.titleTask.status, "queued", "无辅助模型：任务记录为 queued，不调用模型");
+  assert.equal(state.titleTask.status, "skipped", "无辅助模型：任务记录为 skipped，不得积压 queued 队列");
+  assert.equal(state.titleTask.reason, "aux_model_not_configured");
   assert.equal(state.title, "帮我写一份报告", "本地标题保留");
   assert.ok(server.app.store.getHarnessSession(empty.json.session_id).title.length > 0);
+});
+
+test("saved auxiliary settings stay bound to the refreshed gateway and explicitly priced model", async t => {
+  const {server,http}=await boot(t);
+  const unknown=await http("/api/settings","PUT",{aux:{modelId:"unlisted-fixture"}});
+  assert.equal(unknown.status,400);
+  server.app.verifiedModelIds.add("verified-fixture"); // Model verification result supplied by fixture, not a live inference.
+  const saved=await http("/api/settings","PUT",{aux:{modelId:"verified-fixture",moneyLimit:1,prices:{inputPerMillion:2,outputPerMillion:3}}});
+  assert.equal(saved.status,200);assert.equal(saved.json.aux.modelId,"verified-fixture");
+  assert.equal(saved.json.aux.usage.costKnown,true);assert.ok(server.app.aux.generate);
+  const old=server.app.aux._gateway; const oldGen=server.app.aux.generate;
+  const refreshed=await http("/api/models/refresh","POST",{});
+  assert.equal(refreshed.status,200);assert.notEqual(server.app.aux._gateway,old);
+  assert.equal(server.app.aux._gateway,server.app.engine.modelGateway);assert.notEqual(server.app.aux.generate,oldGen);
+  assert.equal(normalizeAuxSettings({prices:{},moneyLimit:1}).prices,null);
+  assert.deepEqual(normalizeAuxSettings({prices:{inputPerMillion:0,outputPerMillion:0}}).prices,{inputPerMillion:0,outputPerMillion:0});
 });

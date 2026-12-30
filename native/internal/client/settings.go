@@ -28,23 +28,99 @@ type Settings struct {
 	Aux *AuxSettings `json:"aux"`
 }
 
-// AuxSettings 是 /api/settings 里的辅助模型配置（docs/product-update/03-aux-model.md §04）：
-// 单独选择的已验证辅助模型（空 = 关闭）、会话回顾与任务复盘开关（复盘默认关）、
-// 以及可调的预算 / 回顾时间参数。0 值表示「服务端用默认」，客户端按文档试用值显示。
+// AuxRecapConfig 是 /api/settings 里 aux.recap 的时间参数（毫秒与小时）。
+type AuxRecapConfig struct {
+	IdleDelayMs          int     `json:"idleDelayMs,omitempty"`
+	DisplayIntervalHours float64 `json:"displayIntervalHours,omitempty"`
+}
+
+// AuxUsageTotals 是 aux.usage.spent / reserved 的用量汇总。
+type AuxUsageTotals struct {
+	Input  int      `json:"input"`
+	Output int      `json:"output"`
+	Cost   *float64 `json:"cost"`
+	Calls  int      `json:"calls"`
+}
+
+// AuxUsageSnapshot 是 /api/settings 里 aux.usage 的当日预算快照。
+type AuxUsageSnapshot struct {
+	Day        string         `json:"day"`
+	Reserved   AuxUsageTotals `json:"reserved"`
+	Spent      AuxUsageTotals `json:"spent"`
+	MoneyLimit *float64       `json:"moneyLimit"`
+	CostKnown  bool           `json:"costKnown"`
+}
+
+// AuxSettings 是 /api/settings 里的辅助模型配置（docs/product-update/03-aux-model.md §04），
+// 与 Node 端 src/api/server.js normalizeAuxSettings 的真实 JSON 契约对齐（BUG-05），
+// 同时保留对旧 snake_case 字段的解码兼容。
+type AuxPricePair struct {
+	Input  float64 `json:"inputPerMillion"`
+	Output float64 `json:"outputPerMillion"`
+}
 type AuxSettings struct {
-	// Model 是已验证的辅助模型 ID；空串表示未配置（零模型调用，回退本地）。
-	Model string `json:"model"`
+	Prices *AuxPricePair `json:"prices,omitempty"`
+	// ModelID 是已验证的辅助模型 ID；空串表示未配置（零模型调用，回退本地）。
+	ModelID string `json:"modelId"`
 	// RecapEnabled 开启会话回顾；ReflectionEnabled 开启任务复盘（默认关）。
-	RecapEnabled      bool `json:"recap_enabled"`
-	ReflectionEnabled bool `json:"reflection_enabled"`
-	// IdleDelayMinutes 是末轮结束后多久准备总结（默认 10）；
-	// DisplayIntervalHours 是距上次实际打开多久后自动展开回顾（默认 72）。
-	IdleDelayMinutes     int `json:"idle_delay_minutes"`
-	DisplayIntervalHours int `json:"display_interval_hours"`
-	// 日计划调用次数（默认 标题 50 / 总结 10 / 复盘 2），用于日预算预留。
-	DailyTitles      int `json:"daily_titles"`
-	DailySummaries   int `json:"daily_summaries"`
-	DailyReflections int `json:"daily_reflections"`
+	RecapEnabled      bool `json:"recapEnabled"`
+	ReflectionEnabled bool `json:"reflectionEnabled"`
+	// Recap 携带回顾时间参数（idleDelayMs / displayIntervalHours）。
+	Recap *AuxRecapConfig `json:"recap,omitempty"`
+	// DailyCounts 是按用途的日预留调用次数（title / session_summary / reflection）。
+	DailyCounts map[string]int `json:"dailyCounts,omitempty"`
+	// MoneyLimit 为严格日金额上限（nil 表示不限制金额）。
+	MoneyLimit *float64 `json:"moneyLimit"`
+	// Usage 为服务端返回的当日预算使用快照（只读，PUT 时省略）。
+	Usage *AuxUsageSnapshot `json:"usage,omitempty"`
+}
+
+// UnmarshalJSON 同时兼容 Node 规范 camelCase 与旧 snake_case 字段。
+func (a *AuxSettings) UnmarshalJSON(data []byte) error {
+	type alias AuxSettings
+	var wire struct {
+		alias
+		LegacyModel      string `json:"model"`
+		LegacyRecap      *bool  `json:"recap_enabled"`
+		LegacyReflection *bool  `json:"reflection_enabled"`
+		LegacyIdleMin    int    `json:"idle_delay_minutes"`
+		LegacyHours      int    `json:"display_interval_hours"`
+		LegacyTitles     int    `json:"daily_titles"`
+		LegacySummaries  int    `json:"daily_summaries"`
+		LegacyReflects   int    `json:"daily_reflections"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*a = AuxSettings(wire.alias)
+	if a.ModelID == "" && wire.LegacyModel != "" {
+		a.ModelID = wire.LegacyModel
+	}
+	if wire.LegacyRecap != nil && !a.RecapEnabled {
+		a.RecapEnabled = *wire.LegacyRecap
+	}
+	if wire.LegacyReflection != nil && !a.ReflectionEnabled {
+		a.ReflectionEnabled = *wire.LegacyReflection
+	}
+	if a.Recap == nil && (wire.LegacyIdleMin > 0 || wire.LegacyHours > 0) {
+		a.Recap = &AuxRecapConfig{}
+	}
+	if a.Recap != nil {
+		if a.Recap.IdleDelayMs <= 0 && wire.LegacyIdleMin > 0 {
+			a.Recap.IdleDelayMs = wire.LegacyIdleMin * 60 * 1000
+		}
+		if a.Recap.DisplayIntervalHours <= 0 && wire.LegacyHours > 0 {
+			a.Recap.DisplayIntervalHours = float64(wire.LegacyHours)
+		}
+	}
+	if a.DailyCounts == nil && (wire.LegacyTitles > 0 || wire.LegacySummaries > 0 || wire.LegacyReflects > 0) {
+		a.DailyCounts = map[string]int{
+			"title":           wire.LegacyTitles,
+			"session_summary": wire.LegacySummaries,
+			"reflection":      wire.LegacyReflects,
+		}
+	}
+	return nil
 }
 
 // UpdateSettingsRequest is the PUT /api/settings body.

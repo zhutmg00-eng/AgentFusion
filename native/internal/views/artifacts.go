@@ -94,11 +94,12 @@ type ArtifactGroup struct {
 	Latest      []ArtifactItem
 }
 
-// ArtifactProject 是项目页数据：某个项目的全部有效成果。
+// ArtifactProject 是项目页数据：某个项目的全部有效成果（支持分页加载）。
 type ArtifactProject struct {
 	ProjectID   string
 	ProjectName string
 	Total       int
+	HasMore     bool
 	Items       []ArtifactItem
 }
 
@@ -113,10 +114,11 @@ type ArtifactsModel struct {
 	// projectID 是项目页当前请求的项目 ID（"" = 首页）。入口按它决定拉首页还是项目分页。
 	projectID *ui.Signal[string]
 	// Loading 为真表示正在拉取产物数据（首页或项目页）；错误只显示一句灰字。
-	Loading  *ui.Signal[bool]
-	Error    *ui.Signal[string]
+	Loading *ui.Signal[bool]
+	Error   *ui.Signal[string]
 	// ThumbLoaders 记录已经发起过缩略图回填的成果 ID，避免同一条反复解码。
 	thumbRequested map[string]bool
+	shown          map[string]bool
 }
 
 // NewArtifactsModel 创建空产物模型。
@@ -128,7 +130,7 @@ func NewArtifactsModel() *ArtifactsModel {
 		projectID:      ui.NewSignal(""),
 		Loading:        ui.NewSignal(false),
 		Error:          ui.NewSignal(""),
-		thumbRequested: map[string]bool{},
+		thumbRequested: map[string]bool{}, shown: map[string]bool{},
 	}
 }
 
@@ -221,8 +223,12 @@ func artifactsGroupsEqual(a, b []ArtifactGroup) bool {
 type ArtifactsActions struct {
 	// OnBack 返回对话（空态里的唯一默认操作）。
 	OnBack func()
+	// OnRetry 加载失败时重新拉取当前产物页（首页或项目页）。
+	OnRetry func()
 	// OnOpenProject 点击项目名/「查看全部」进入项目页。
 	OnOpenProject func(id string)
+	// OnLoadMore 项目页加载下一页。
+	OnLoadMore func(projectID string)
 	// OnOpenArtifact 打开一份成果的预览（版本选择、来源会话、导出在预览里）。
 	OnOpenArtifact func(id string)
 	// OnRemove 从项目产物移除（保留会话文件与历史版本）。
@@ -233,24 +239,43 @@ type ArtifactsActions struct {
 }
 
 // ArtifactsPage 渲染产物首页：按项目分组，每组项目名 + 灰字总数 + 最近三份
-// 紧凑横行；没有可展示内容时只有一句说明与「返回对话」。
+// 紧凑横行；加载失败时展示错误与重试而不误报为空；没有可展示内容时只有一句说明与「返回对话」。
 func ArtifactsPage(m *ArtifactsModel, a ArtifactsActions) func() {
 	return func() {
+		query := ui.NewSignal("")
+		groups := ui.NewMemoFunc(func() []ArtifactGroup { return visibleArtifactGroups(m.Groups.Get(), query.Get()) }, artifactsGroupsEqual)
 		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
 			ui.Column().Style(
-				s.Gap(components.SpaceM), s.MinWidth(0), s.MaxWidth(720),
-				s.Align(s.Start), s.Padding(components.SpaceL, 0),
+				s.Width(s.Fill), s.Gap(components.Space2XL), s.MinWidth(0), s.MaxWidth(1040), s.AlignSelf(s.Center), s.Padding(components.Space2XL, components.Space3XL),
 			).Children(func() {
+				ui.Row().Style(components.HRow, s.Width(s.Fill)).Children(func() {
+					components.Title("产物").Style(s.FontWeight(s.Bold))
+					ui.Spacer()
+					ui.Show(func() bool { return len(m.Groups.Get()) > 0 }, func() {
+						ui.TextInput(query).Label("筛选项目或最近成果").Placeholder("搜索项目或最近成果").Style(s.Width(240), s.Radius(components.RadiusControl), s.BorderWidth(0), s.Background(components.WashColor))
+					})
+				})
 				ui.Show(func() bool { return m.Error.Get() != "" }, func() {
-					ui.Text(func() string { return m.Error.Get() }).Style(components.MetaText)
+					ui.Row().Style(components.HRow, s.Gap(components.SpaceS)).Children(func() {
+						ui.Text(func() string { return m.Error.Get() }).Style(components.MetaText)
+						if a.OnRetry != nil {
+							components.SubtleButton("重试", a.OnRetry)
+						}
+					})
 				})
 				ui.Show(func() bool { return m.Loading.Get() && len(m.Groups.Get()) == 0 }, func() {
 					components.Muted("正在读取产物…")
 				})
-				ui.Show(func() bool { return len(m.Groups.Get()) == 0 && !m.Loading.Get() }, func() {
-					artifactsEmpty(a)
+				ui.Show(func() bool {
+					return len(groups.Get()) == 0 && !m.Loading.Get() && m.Error.Get() == "" && strings.TrimSpace(query.Get()) == ""
 				}, func() {
-					groups := ui.NewMemoFunc(func() []ArtifactGroup { return m.Groups.Get() }, artifactsGroupsEqual)
+					artifactsEmpty(a)
+				})
+				ui.Show(func() bool { return len(m.Groups.Get()) > 0 }, func() {
+					ui.Show(func() bool { return len(groups.Get()) == 0 && strings.TrimSpace(query.Get()) != "" }, func() {
+						components.Muted("没有匹配的成果")
+						components.SubtleButton("清除筛选", func() { query.Set("") })
+					})
 					ui.For(groups, func(g ArtifactGroup) string { return g.ProjectID }, func(g ArtifactGroup) {
 						artifactGroupBlock(g, a, m)
 					})
@@ -271,30 +296,94 @@ func artifactsEmpty(a ArtifactsActions) {
 	})
 }
 
-// artifactGroupBlock 是一个项目分组：标题行（项目名半粗 + 灰字总数 + 查看全部）
-// 与最近三份成果的紧凑横行。层级靠字重与灰阶，没有卡片描边与彩色竖条。
-// 分组整体挂 MotionArtifact（淡入 + 上移 4 DIP）：挂在分组这一层的外面，
-// 不与卡内 TrInteractive 的行抢过渡。
+// 只在已加载的项目与最近三份中筛选。总数仍是项目的有效总数。
+func visibleArtifactGroups(all []ArtifactGroup, q string) []ArtifactGroup {
+	q = strings.ToLower(strings.TrimSpace(q))
+	var out []ArtifactGroup
+	for _, g := range all {
+		if g.ProjectID == "" || g.Total <= 0 {
+			continue
+		}
+		nameMatch := strings.Contains(strings.ToLower(g.ProjectName), q)
+		var latest []ArtifactItem
+		for _, item := range g.Latest[:min(len(g.Latest), 3)] {
+			if item.ID != "" && (nameMatch || strings.Contains(strings.ToLower(item.Title), q) || strings.Contains(item.TypeLabel(), q)) {
+				latest = append(latest, item)
+			}
+		}
+		if len(latest) > 0 {
+			g.Latest = latest
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
 func artifactGroupBlock(g ArtifactGroup, a ArtifactsActions, m *ArtifactsModel) {
-	ui.Column().Style(
-		s.Gap(components.SpaceXS+2), s.MinWidth(0), s.Width(s.Fill),
-		components.MotionArtifact,
-	).Children(func() {
+	group := ui.Column().Style(s.Gap(components.SpaceM), s.MinWidth(0), s.Width(s.Fill))
+	size := group.Size()
+	group.Children(func() {
 		ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
-			ui.Text(g.ProjectName).Style(
-				s.FontSize(components.FontSizeBody), s.FontWeight(s.Semibold),
-				s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-			)
-			components.MetaCount(func() int { return g.Total })
-			ui.Text("份成果").Style(components.MetaText, s.NoWrap(true))
+			ui.Text(g.ProjectName).Tooltip(g.ProjectName).Style(s.FontSize(components.FontSizeSubtitle), s.FontWeight(s.Bold), s.TextColor(components.TextColor), s.MinWidth(0), s.SingleLine(true))
+			ui.Text(itoa(g.Total)+" 份成果").Style(components.MetaText, s.Shrink(0), s.MarginLeft(components.SpaceXS))
+			ui.Spacer()
 			if a.OnOpenProject != nil {
-				components.SubtleButton("查看全部", func() { a.OnOpenProject(g.ProjectID) })
+				components.SubtleButton("查看项目", func() { a.OnOpenProject(g.ProjectID) }).Label("查看全部").Tooltip("查看 " + g.ProjectName + " 的全部成果")
 			}
 		})
-		ui.Column().Style(s.Gap(2), s.MinWidth(0), s.MarginX(-components.SpaceS)).Children(func() {
-			for _, item := range g.Latest {
-				artifactRow(item, a, false, m)
+		var covers []ArtifactItem
+		for _, item := range g.Latest {
+			if item.Thumb != nil {
+				covers = append(covers, item)
 			}
+		}
+		gallery := func() bool { return len(covers) >= 2 && size.Get().Width >= float32(len(covers))*240 }
+		ui.Show(gallery, func() {
+			ui.Row().Style(s.Gap(components.SpaceL), s.Align(s.Stretch), s.MinWidth(0)).Children(func() {
+				for _, item := range covers {
+					artifactEntry(m, item, true, func() { artifactCover(item, a) })
+				}
+			})
+		})
+		ui.Show(gallery, func() {
+			for _, item := range g.Latest {
+				if item.Thumb == nil {
+					artifactEntry(m, item, false, func() { artifactRow(item, a, false, m) })
+				}
+			}
+		}, func() {
+			for _, item := range g.Latest {
+				artifactEntry(m, item, false, func() { artifactRow(item, a, false, m) })
+			}
+		})
+	})
+}
+
+func artifactEntry(m *ArtifactsModel, item ArtifactItem, cover bool, content func()) {
+	box := ui.Column().Style(s.MinWidth(0))
+	if cover {
+		box.Style(s.Grow(1), s.Basis(0))
+	}
+	key := item.ID + "/" + itoa(item.Version)
+	if !m.shown[key] {
+		m.shown[key] = true
+		box.Style(components.MotionArtifact)
+	}
+	box.Children(content)
+}
+
+func artifactCover(item ArtifactItem, a ArtifactsActions) {
+	ui.Button("").Label(item.Title).Tooltip(item.Title).OnClick(func() {
+		if a.OnOpenArtifact != nil {
+			a.OnOpenArtifact(item.ID)
+		}
+	}).Style(
+		components.ArtifactCard, s.Width(s.Fill), s.MinWidth(0), s.Align(s.Stretch), s.Direction(s.Vertical), s.Padding(0), s.Gap(0), s.BorderWidth(1), s.BorderColor(components.StrokeColor), s.Overflow(s.Clip),
+	).Children(func() {
+		ui.Column().Style(s.Padding(components.SpaceM), s.Align(s.Center)).Children(func() { ui.Image(item.Thumb).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(148)) })
+		ui.Column().Style(s.Background(components.LayerColor), s.Padding(components.SpaceM, components.SpaceL), s.Gap(components.SpaceXS)).Children(func() {
+			ui.Text(item.Title).Style(s.FontSize(components.FontSizeReading), s.FontWeight(s.Bold), s.TextColor(components.TextColor), s.SingleLine(true))
+			ui.Text(item.MetaLabel()).Style(components.MetaText, s.SingleLine(true))
 		})
 	})
 }
@@ -311,14 +400,14 @@ func artifactRow(item ArtifactItem, a ArtifactsActions, withRemove bool, m *Arti
 		id := item.ID
 		ui.Effect(func() { a.OnThumb(id) })
 	}
-	ui.Button("").Label(item.Title).OnClick(func() {
+	ui.Button("").Label(item.Title).Tooltip(item.Title).OnClick(func() {
 		if a.OnOpenArtifact != nil {
 			a.OnOpenArtifact(item.ID)
 		}
 	}).Style(
 		components.ListRow,
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.SpaceS+2),
-		s.Padding(components.SpaceS, components.SpaceS+2), s.Width(s.Fill), s.MinWidth(0),
+		s.Padding(components.SpaceM, components.SpaceL), s.Radius(components.RadiusCard), s.BorderWidth(1), s.BorderColor(components.StrokeColor), s.Width(s.Fill), s.MinWidth(0),
 		s.Justify(s.Start),
 	).Children(func() {
 		if item.Thumb != nil {
@@ -338,7 +427,19 @@ func artifactRow(item ArtifactItem, a ArtifactsActions, withRemove bool, m *Arti
 		})
 		ui.Text(meta).Style(components.MetaText, s.NoWrap(true), s.Shrink(0))
 		if withRemove && a.OnRemove != nil {
-			components.SubtleButton("移除", func() { a.OnRemove(item.ID) })
+			confirm := ui.NewSignal(false)
+			components.SubtleButton("移除", func() { confirm.Set(true) }).Tooltip("从项目产物移除 " + item.Title)
+			ui.Dialog(confirm, func(panel ui.Element) {
+				panel.Label("从项目产物移除").Style(dialogPanel)
+				components.Subtitle("从项目产物移除？")
+				components.BodyText(item.Title).Style(s.MaxLines(3)).Tooltip(item.Title)
+				components.Caption("会话文件和历史版本会保留。")
+				ui.Row().Style(components.HRow).Children(func() {
+					ui.Spacer()
+					components.SubtleButton("取消", func() { confirm.Set(false) }).AutoFocus()
+					components.Button("确认移除", func() { confirm.Set(false); a.OnRemove(item.ID) })
+				})
+			})
 		}
 	})
 }
@@ -378,7 +479,7 @@ func ArtifactsProjectPage(m *ArtifactsModel, a ArtifactsActions) func() {
 			if a == nil || b == nil {
 				return a == b
 			}
-			if a.ProjectID != b.ProjectID || a.ProjectName != b.ProjectName || a.Total != b.Total || len(a.Items) != len(b.Items) {
+			if a.ProjectID != b.ProjectID || a.ProjectName != b.ProjectName || a.Total != b.Total || a.HasMore != b.HasMore || len(a.Items) != len(b.Items) {
 				return false
 			}
 			for i := range a.Items {
@@ -392,27 +493,37 @@ func ArtifactsProjectPage(m *ArtifactsModel, a ArtifactsActions) func() {
 
 		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
 			ui.Column().Style(
-				s.Gap(components.SpaceM), s.MinWidth(0), s.MaxWidth(720),
-				s.Align(s.Start), s.Padding(components.SpaceL, 0),
+				s.Width(s.Fill), s.Gap(components.Space2XL), s.MinWidth(0), s.MaxWidth(1040), s.AlignSelf(s.Center), s.Padding(components.Space2XL, components.Space3XL),
 			).Children(func() {
 				ui.Show(func() bool { return m.Error.Get() != "" }, func() {
-					ui.Text(func() string { return m.Error.Get() }).Style(components.MetaText)
+					ui.Row().Style(components.HRow, s.Gap(components.SpaceS)).Children(func() {
+						ui.Text(func() string { return m.Error.Get() }).Style(components.MetaText)
+						if a.OnRetry != nil {
+							components.SubtleButton("重试", a.OnRetry)
+						}
+					})
 				})
 				ui.Show(func() bool { return project.Get() == nil }, func() {
-					if m.Loading.Get() {
+					// 通过 ui.Show 订阅 m.Loading，避免视图体直接调用 Get()（满足 mygo vet）。
+					ui.Show(m.Loading.Get, func() {
 						components.Muted("正在读取产物…")
-					} else {
-						components.Muted("还没有选择项目")
-					}
+					}, func() {
+						ui.Show(func() bool { return m.Error.Get() == "" }, func() {
+							components.Muted("还没有选择项目")
+						})
+					})
 					if a.OnBack != nil {
 						components.SubtleButton("返回产物", a.OnBack)
 					}
 				}, func() {
 					// 项目头跟随快照换指针：读取包在 Dynamic 里保持信号跟踪。
-					// 项目页整体挂 MotionArtifact（外层），不与行内 TrInteractive 抢过渡。
+					// 筛选或分页时不重新播放入场动画。
 					ui.Dynamic(func() {
 						p := project.Get()
-						ui.Column().Style(components.MotionArtifact, s.Gap(components.SpaceM), s.MinWidth(0)).Children(func() {
+						if p == nil {
+							return
+						}
+						ui.Column().Style(s.Gap(components.SpaceM), s.MinWidth(0), s.Width(s.Fill)).Children(func() {
 							ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
 								if a.OnBack != nil {
 									components.IconButton("返回产物", components.IconChevL, a.OnBack).Tooltip("返回产物")
@@ -429,14 +540,26 @@ func ArtifactsProjectPage(m *ArtifactsModel, a ArtifactsActions) func() {
 						})
 					})
 					ui.Show(func() bool { return len(filtered.Get()) == 0 }, func() {
-						components.Muted("没有匹配的成果")
 						ui.Show(hasFilter.Get, func() {
+							components.Muted("没有匹配的成果")
 							components.SubtleButton("清除筛选", func() { m.Filter.Set("") })
+						}, func() {
+							components.Muted("该项目暂无正式产物")
 						})
 					}, func() {
-						ui.Column().Style(s.Gap(2), s.MinWidth(0), s.MarginX(-components.SpaceS)).Children(func() {
+						ui.Column().Style(s.Gap(components.SpaceS), s.MinWidth(0), s.Width(s.Fill)).Children(func() {
 							ui.For(filtered, func(item ArtifactItem) string { return item.ID }, func(item ArtifactItem) {
 								artifactRow(item, a, true, m)
+							})
+						})
+						ui.Show(func() bool {
+							p := project.Get()
+							return p != nil && p.HasMore && a.OnLoadMore != nil
+						}, func() {
+							components.SubtleButton("加载更多", func() {
+								if p := project.Peek(); p != nil && a.OnLoadMore != nil {
+									a.OnLoadMore(p.ProjectID)
+								}
 							})
 						})
 					})
@@ -448,19 +571,38 @@ func ArtifactsProjectPage(m *ArtifactsModel, a ArtifactsActions) func() {
 
 // ---------- 工作台接线（Wave 2）：导航入口与中栏页面 ----------
 
-// artifactsActionsOf 把工作台的 Actions 桥接成产物页入口：打开成果走 OnOpenArtifact
-// （入口打开预览），移除走 OnRemoveArtifact，缩略图走 LoadArtifactThumb；
-// 返回对话 / 返回产物直接切页面，不需要入口参与。
+// artifactsActionsOf 把工作台的 Actions 桥接成产物页入口：打开项目页、打开成果预览、
+// 加载更多、移除、重试与缩略图均直连 Controller；返回对话 / 返回产物切页面。
 func artifactsActionsOf(m *Model, a Actions) ArtifactsActions {
 	out := ArtifactsActions{
 		OnBack: func() {
 			if m.Page.Peek() == PageArtifactsProject {
-				m.Page.Set(PageArtifacts)
+				m.OpenArtifacts()
+				if a.OnOpenArtifacts != nil {
+					a.OnOpenArtifacts()
+				}
 				return
 			}
 			m.CloseArtifacts()
 		},
-		OnOpenProject: func(id string) { m.OpenArtifactsProject(id) },
+		OnRetry: func() {
+			if m.Page.Peek() == PageArtifactsProject {
+				if pid := m.Artifacts.ProjectID(); pid != "" && a.OnOpenArtifactsProject != nil {
+					a.OnOpenArtifactsProject(pid)
+				}
+				return
+			}
+			if a.OnOpenArtifacts != nil {
+				a.OnOpenArtifacts()
+			}
+		},
+		OnOpenProject: func(id string) {
+			m.OpenArtifactsProject(id)
+			if a.OnOpenArtifactsProject != nil {
+				a.OnOpenArtifactsProject(id)
+			}
+		},
+		OnLoadMore: a.OnLoadMoreArtifacts,
 		OnOpenArtifact: func(id string) {
 			if a.OnOpenArtifact != nil {
 				a.OnOpenArtifact(id)

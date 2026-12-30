@@ -23,6 +23,50 @@ function toPosix(p) {
   return String(p).replaceAll("\\", "/");
 }
 
+/**
+ * 规范化任务文件逻辑键：统一 POSIX 分隔符、去前导斜杠、NFC 归一并按小写折算，
+ * 解决 Windows 大小写不敏感文件系统上 Report.md 与 report.md 指向同一物理文件的问题。
+ */
+export function canonicalFileKey(relPath) {
+  const norm = sanitizeRelative(relPath);
+  return toPosix(norm).replace(/^\/+/, "").normalize("NFC").toLowerCase();
+}
+
+// The entire user-input namespace is immutable to agents. The immutable
+// metadata tag also protects older attachment records at nonstandard paths.
+function assertFileMutationAllowed(actor, rel, record = null) {
+  const key = canonicalFileKey(rel);
+  if (actor !== "user" && (key === "inputs" || key.startsWith("inputs/") || record?.tags?.includes("input"))) {
+    throw Object.assign(new Error("用户输入资料不可修改"), { code: "INPUT_FILE_PROTECTED" });
+  }
+}
+function requireRegularTarget(abs) {
+  const stat = fs.lstatSync(abs, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw new Error("目标必须是普通文件");
+}
+function makeTempSiblingPath(targetAbs, tag) {
+  return path.join(path.dirname(targetAbs), `.af-${tag}-${crypto.randomBytes(6).toString("hex")}.tmp`);
+}
+
+function safeUnlink(abs) {
+  if (!abs) return;
+  try {
+    if (fs.existsSync(abs)) fs.rmSync(abs, { force: true });
+  } catch { /* ignore */ }
+}
+
+/** Windows/NTFS 上仅大小写变化的重命名必须走两步临时名，避免原地 rename 被忽略或冲突。 */
+function twoStepRenameSync(fromAbs, toAbs) {
+  const tmpAbs = makeTempSiblingPath(toAbs, "ren");
+  fs.renameSync(fromAbs, tmpAbs);
+  try {
+    fs.renameSync(tmpAbs, toAbs);
+  } catch (err) {
+    try { fs.renameSync(tmpAbs, fromAbs); } catch { /* best-effort rollback */ }
+    throw err;
+  }
+}
+
 export function sanitizeRelative(input, fallbackName = "file.md") {
   let raw = String(input ?? "").trim();
   raw = raw.replaceAll("\\", "/");
@@ -48,6 +92,11 @@ export class FileSpace {
     this.events = events;
     this.root = assertNotC(root || path.join(DIRS.harness, "files", this.sessionId), "session files root");
     fs.mkdirSync(this.root, { recursive: true });
+  }
+
+  retire() { this._retired = true; }
+  assertActive() {
+    if (this._retired) throw Object.assign(new Error("会话已关闭"), { code: "SESSION_CLOSED", status: 410 });
   }
 
   get threadId() {
@@ -87,10 +136,18 @@ export class FileSpace {
     return this.store.getHarnessFile(this.sessionId, fileId);
   }
 
+  _matchesByCanonicalPath(relPath) {
+    const key = canonicalFileKey(relPath);
+    return this.list().filter((f) => canonicalFileKey(f.path) === key);
+  }
+
   fileIdForPath(relPath) {
     const { rel } = this.absPath(relPath);
-    const rec = this.list().find((f) => f.path === rel);
-    return rec ? rec.file_id : null;
+    const matches = this._matchesByCanonicalPath(rel);
+    if (!matches.length) return null;
+    const exact = matches.find((f) => f.path === rel);
+    if (exact) return exact.file_id;
+    return matches.length === 1 ? matches[0].file_id : null;
   }
 
   /**
@@ -101,8 +158,25 @@ export class FileSpace {
    * @returns {Promise<{file_id:string,path:string,name:string,description:string,tags:string[],updated_at:string}>}
    */
   async save({ name, content, sourcePath = null, sourceRoot = null, description = "", tags = [], actor = "assistant" } = {}) {
+    this.assertActive();
     const { abs, rel } = this.absPath(name);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
+
+    // 1) 写盘前冲突与保护校验：统一按 canonicalFileKey 判重，拒绝静默覆盖历史冲突项或用户输入附件。
+    const matches = this._matchesByCanonicalPath(rel);
+    if (matches.length > 1) {
+      const conflictPaths = matches.map((m) => m.path).join(" / ");
+      throw Object.assign(
+        new Error(`存在历史大小写冲突记录（${conflictPaths}），拒绝静默覆盖；请先重命名或移除冲突文件`),
+        { code: "FILE_CASE_COLLISION" },
+      );
+    }
+    const existing = matches[0] || null;
+    assertFileMutationAllowed(actor, rel, existing);
+    requireRegularTarget(abs);
+    if (existing) requireRegularTarget(this.absPath(existing.path).abs);
+
+    // 2) 校验输入源（在触碰目标文件之前完成所有可读性与边界检查）。
+    let realSource = null;
     if (sourcePath !== null && sourcePath !== undefined) {
       const raw = String(sourcePath).trim();
       if (!raw) throw new Error("source_path 不能为空");
@@ -127,21 +201,67 @@ export class FileSpace {
       if (stat.size > MAX_SOURCE_COPY_BYTES) {
         throw new Error(`源文件超过 ${Math.round(MAX_SOURCE_COPY_BYTES / 1024 / 1024)} MB，请先压缩或拆分`);
       }
-      if (real !== abs) fs.copyFileSync(real, abs);
-    } else {
-      if (content === undefined || content === null) throw new Error("content is required");
-      fs.writeFileSync(abs, String(content), "utf8");
+      realSource = real;
+    } else if (content === undefined || content === null) {
+      throw new Error("content is required");
     }
 
-    const existing = this.list().find((f) => f.path === rel);
-    const fileId = existing?.file_id || crypto.randomBytes(4).toString("hex");
-    const rec = this.store.upsertHarnessFile(this.sessionId, {
-      file_id: fileId,
-      path: rel,
-      description,
-      tags: Array.isArray(tags) ? tags : [],
-      updated_at: new Date().toISOString(),
-    });
+    // 3) 临时文件暂存 + 旧文件备份，保证写库失败时磁盘完整回滚，且大小写变更时更新 NTFS 目录项。
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    const tmpAbs = makeTempSiblingPath(abs, "save");
+    let backupAbs = null;
+    const oldDiskAbs = existing ? this.absPath(existing.path).abs : abs;
+    const hadOldDiskFile = fs.existsSync(oldDiskAbs);
+    let movedTargetInPlace = false;
+    let rec = null;
+
+    try {
+      if (realSource) {
+        fs.copyFileSync(realSource, tmpAbs);
+      } else {
+        fs.writeFileSync(tmpAbs, String(content), "utf8");
+      }
+
+      if (hadOldDiskFile) {
+        backupAbs = makeTempSiblingPath(oldDiskAbs, "bak");
+        fs.renameSync(oldDiskAbs, backupAbs);
+      }
+
+      fs.renameSync(tmpAbs, abs);
+      movedTargetInPlace = true;
+
+      const fileId = existing?.file_id || crypto.randomBytes(4).toString("hex");
+      const nextTags = Array.isArray(tags) ? tags : [];
+      rec = this.store.upsertHarnessFile(this.sessionId, {
+        file_id: fileId,
+        path: rel,
+        description,
+        tags: nextTags,
+        updated_at: new Date().toISOString(),
+      });
+    } catch (err) {
+      // 写库或替换失败：将磁盘回滚到操作前的状态并清理临时文件。
+      if (movedTargetInPlace) safeUnlink(abs);
+      if (backupAbs && fs.existsSync(backupAbs)) {
+        try { fs.renameSync(backupAbs, oldDiskAbs); } catch { /* best-effort rollback */ }
+      }
+      safeUnlink(tmpAbs);
+      safeUnlink(backupAbs);
+      throw err;
+    }
+
+    safeUnlink(backupAbs);
+    if (existing && existing.path !== rec.path) {
+      try {
+        this.store.updateArtifactMirror?.(this.sessionId, rec.file_id, {
+          path: rec.path,
+          title: path.posix.basename(rec.path),
+        });
+      } catch (err) {
+        log.warn("artifact mirror casing sync failed:", err?.message || err);
+      }
+    }
+
     const payload = {
       file_id: rec.file_id,
       path: rec.path,
@@ -278,23 +398,74 @@ export class FileSpace {
 
   /** Move/rename a file. The file_id is preserved. */
   async move({ fileId, path: newPath, description, actor = "assistant" } = {}) {
+    this.assertActive();
     const rec = this.store.getHarnessFile(this.sessionId, fileId);
     if (!rec) throw new Error(`file_id not found: ${fileId}`);
     const target = newPath || rec.path;
-    const { abs: oldAbs } = this.absPath(rec.path);
+    const { abs: oldAbs, rel: oldRel } = this.absPath(rec.path);
     const { abs: newAbs, rel: newRel } = this.absPath(target);
-    if (oldAbs !== newAbs) {
-      fs.mkdirSync(path.dirname(newAbs), { recursive: true });
-      if (fs.existsSync(newAbs)) throw new Error(`target already exists: ${newRel}`);
-      fs.renameSync(oldAbs, newAbs);
+    assertFileMutationAllowed(actor, oldRel, rec);
+    assertFileMutationAllowed(actor, newRel);
+    requireRegularTarget(oldAbs);
+    requireRegularTarget(newAbs);
+    const oldKey = canonicalFileKey(oldRel);
+    const newKey = canonicalFileKey(newRel);
+    const allFiles = this.list();
+
+    // 目标路径不得与任意其他记录发生规范化（含大小写）冲突。
+    const targetCollision = allFiles.find((f) => f.file_id !== rec.file_id && canonicalFileKey(f.path) === newKey);
+    if (targetCollision) {
+      throw new Error(`target already exists: ${newRel}`);
     }
-    const next = this.store.upsertHarnessFile(this.sessionId, {
-      file_id: rec.file_id,
-      path: newRel,
-      description: description === undefined ? rec.description : description,
-      tags: rec.tags,
-      updated_at: new Date().toISOString(),
-    });
+    const oldSiblings = allFiles.filter((f) => f.file_id !== rec.file_id && canonicalFileKey(f.path) === oldKey);
+
+    let diskMode = "none"; // "none" | "case_only" | "copy" | "rename"
+    if (oldRel !== newRel) {
+      fs.mkdirSync(path.dirname(newAbs), { recursive: true });
+      if (oldKey === newKey) {
+        // 仅修改大小写重命名：NTFS 上通过临时文件两步重命名，确保目录项真实更新。
+        if (fs.existsSync(oldAbs)) {
+          twoStepRenameSync(oldAbs, newAbs);
+          diskMode = "case_only";
+        }
+      } else {
+        if (fs.existsSync(newAbs)) throw new Error(`target already exists: ${newRel}`);
+        if (oldSiblings.length > 0) {
+          // 历史库有兄弟记录共享同一物理文件：复制迁出，保留原物理文件给兄弟记录。
+          const tmpAbs = makeTempSiblingPath(newAbs, "copy");
+          try {
+            fs.copyFileSync(oldAbs, tmpAbs);
+            fs.renameSync(tmpAbs, newAbs);
+          } catch (err) {
+            safeUnlink(tmpAbs);
+            throw err;
+          }
+          diskMode = "copy";
+        } else {
+          fs.renameSync(oldAbs, newAbs);
+          diskMode = "rename";
+        }
+      }
+    }
+
+    let next;
+    try {
+      next = this.store.upsertHarnessFile(this.sessionId, {
+        file_id: rec.file_id,
+        path: newRel,
+        description: description === undefined ? rec.description : description,
+        tags: rec.tags,
+        updated_at: new Date().toISOString(),
+      });
+    } catch (err) {
+      try {
+        if (diskMode === "case_only") twoStepRenameSync(newAbs, oldAbs);
+        else if (diskMode === "copy") safeUnlink(newAbs);
+        else if (diskMode === "rename") fs.renameSync(newAbs, oldAbs);
+      } catch { /* best-effort rollback */ }
+      throw err;
+    }
+
     // 产物镜像：移动/重命名不加版本（02/03 幂等），只同步 artifacts 表的路径与标题。
     try {
       this.store.updateArtifactMirror?.(this.sessionId, next.file_id, {
@@ -323,15 +494,23 @@ export class FileSpace {
   }
 
   remove({ fileId, actor = "assistant" } = {}) {
+    this.assertActive();
     const rec = this.store.getHarnessFile(this.sessionId, fileId);
     if (!rec) throw new Error(`file_id not found: ${fileId}`);
-    try {
-      const { abs } = this.absPath(rec.path);
-      if (fs.existsSync(abs)) fs.rmSync(abs, { force: true });
-    } catch (err) {
-      log.warn("remove disk file failed", err?.message || err);
-    }
+    assertFileMutationAllowed(actor, rec.path, rec);
+    requireRegularTarget(this.absPath(rec.path).abs);
+    const key = canonicalFileKey(rec.path);
+    const siblings = this.list().filter((f) => f.file_id !== rec.file_id && canonicalFileKey(f.path) === key);
     this.deleteRow(fileId);
+    // 仅当没有历史大小写冲突的兄弟记录共享该物理文件时，才删除磁盘文件。
+    if (siblings.length === 0) {
+      try {
+        const { abs } = this.absPath(rec.path);
+        if (fs.existsSync(abs)) fs.rmSync(abs, { force: true });
+      } catch (err) {
+        log.warn("remove disk file failed", err?.message || err);
+      }
+    }
     return rec;
   }
 

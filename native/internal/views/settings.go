@@ -111,6 +111,17 @@ type ModuleStatus struct {
 	Detail string
 }
 
+// AuxSettingsSubmit 是设置在保存辅助模型表单时传给 Controller 的纯数据载荷（BUG-05）。
+type AuxSettingsSubmit struct {
+	ModelID                 string
+	RecapEnabled            bool
+	ReflectionEnabled       bool
+	IdleDelayMinutes        int
+	DisplayIntervalHours    int
+	PriceInput, PriceOutput string
+	MoneyLimitText          string // 空串表示不限制金额
+}
+
 // SettingsState is the authoritative settings view model populated strictly
 // from server responses (never guessed on the frontend).
 type SettingsState struct {
@@ -134,6 +145,23 @@ type SettingsState struct {
 	VerifyMessage    string
 	ModelNotice      string
 	ModelError       string
+
+	// Aux model settings (03-aux-model / BUG-05)
+	AuxModel                      string
+	AuxRecapEnabled               bool
+	AuxReflectionEnabled          bool
+	AuxIdleMinutes                int
+	AuxDisplayHours               int
+	AuxMoneyLimit                 string
+	AuxPriceInput, AuxPriceOutput string
+	AuxSpentInput                 int
+	AuxSpentOutput                int
+	AuxSpentCalls                 int
+	AuxSpentCost                  float64
+	AuxCostKnown                  bool
+	SavingAux                     bool
+	AuxNotice                     string
+	AuxError                      string
 
 	// Approval
 	ApprovalMode   string // "smart" | "ask" | "yolo"
@@ -202,6 +230,20 @@ func settingsStateEqual(a, b SettingsState) bool {
 		a.VerifyMessage == b.VerifyMessage &&
 		a.ModelNotice == b.ModelNotice &&
 		a.ModelError == b.ModelError &&
+		a.AuxModel == b.AuxModel &&
+		a.AuxRecapEnabled == b.AuxRecapEnabled &&
+		a.AuxReflectionEnabled == b.AuxReflectionEnabled &&
+		a.AuxIdleMinutes == b.AuxIdleMinutes &&
+		a.AuxDisplayHours == b.AuxDisplayHours &&
+		a.AuxMoneyLimit == b.AuxMoneyLimit && a.AuxPriceInput == b.AuxPriceInput && a.AuxPriceOutput == b.AuxPriceOutput &&
+		a.AuxSpentInput == b.AuxSpentInput &&
+		a.AuxSpentOutput == b.AuxSpentOutput &&
+		a.AuxSpentCalls == b.AuxSpentCalls &&
+		a.AuxSpentCost == b.AuxSpentCost &&
+		a.AuxCostKnown == b.AuxCostKnown &&
+		a.SavingAux == b.SavingAux &&
+		a.AuxNotice == b.AuxNotice &&
+		a.AuxError == b.AuxError &&
 		a.ApprovalMode == b.ApprovalMode &&
 		a.SavingApproval == b.SavingApproval &&
 		a.ApprovalNotice == b.ApprovalNotice &&
@@ -685,6 +727,129 @@ func settingsModelSection(m *Model, a Actions) {
 			}},
 		)
 	})
+
+	// ---- 辅助模型（03-aux-model / BUG-05 最小可用配置表单，复用既有设置卡片组件） ----
+	settingsGroupHeader("辅助模型（标题 / 回顾 / 复盘）", nil)
+	ui.Show(func() bool { return st().AuxError != "" }, func() {
+		inlineMessage(func() string { return st().AuxError }, components.ToneFailed)
+	})
+	ui.Show(func() bool { return st().AuxNotice != "" }, func() {
+		inlineMessage(func() string { return st().AuxNotice }, components.ToneDone)
+	})
+	settingsCardWithBody(components.IconSparkle, "后台辅助模型与预算", "留空则不调用辅助模型，标题走本地回退；复盘默认关闭。", func() {
+		current := func() string {
+			if cur := st().AuxModel; cur != "" {
+				return cur
+			}
+			return "未配置（本地回退）"
+		}
+		ui.Text(current).Tooltip(current).Style(s.MaxWidth(settingsNavWidth), s.Font(components.FontMono), s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.SingleLine(true))
+	}, func() {
+		ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
+			ui.TextInput(m.SettingsAuxModel).
+				Placeholder("已验证辅助模型 ID（留空 = 关闭）").
+				Label("辅助模型 ID").
+				Style(s.Grow(1), s.MinWidth(0), s.Font(components.FontMono))
+			clearAux := components.SubtleButton("清空", func() { m.SettingsAuxModel.Set("") })
+			clearAux.Label("清空辅助模型")
+		})
+		// 目录很长时也用一个可键盘浏览的菜单，保留手动录入和清空。
+		ui.Show(func() bool { return len(st().Models) > 0 }, func() {
+			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
+				components.Caption("从目录选择")
+				ui.SelectNamed(m.SettingsAuxModel, func() []string {
+					models := st().Models
+					ids := make([]string, 0, len(models))
+					for _, model := range models {
+						ids = append(ids, model.ID)
+					}
+					return ids
+				}, func(id string) string {
+					if id == "" {
+						return "选择辅助模型"
+					}
+					return id
+				}).Label("辅助模型目录").Style(s.MaxWidth(settingsControlWidth))
+			})
+		})
+		ui.Row().Style(components.HRow, s.Gap(components.Space2XL), s.MinWidth(0)).Children(func() {
+			ui.Switch(m.SettingsAuxRecap, "会话回顾").Label("会话回顾开关")
+			ui.Switch(m.SettingsAuxReflection, "任务复盘").Label("任务复盘开关")
+		})
+		ui.Row().Style(s.Align(s.End), s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
+			field := func(value *ui.Signal[string], name, placeholder string) {
+				ui.Column().Style(s.Gap(components.SpaceXS), s.Width(132)).Children(func() {
+					components.Caption(name)
+					ui.TextInput(value).Placeholder(placeholder).Label(name).Style(s.Width(s.Fill))
+				})
+			}
+			field(m.SettingsAuxDisplayHours, "回顾展示间隔（小时）", "72")
+			field(m.SettingsAuxIdleMinutes, "回顾空闲准备（分钟）", "10")
+			field(m.SettingsAuxMoneyLimit, "日金额上限", "不限")
+			ui.Spacer()
+			saveAux := components.AccentButton("保存辅助设置", func() {
+				if a.OnSaveAuxSettings == nil {
+					return
+				}
+				a.OnSaveAuxSettings(AuxSettingsSubmit{
+					ModelID:              strings.TrimSpace(m.SettingsAuxModel.Peek()),
+					RecapEnabled:         m.SettingsAuxRecap.Peek(),
+					ReflectionEnabled:    m.SettingsAuxReflection.Peek(),
+					IdleDelayMinutes:     parsePosInt(m.SettingsAuxIdleMinutes.Peek(), 10),
+					DisplayIntervalHours: parsePosInt(m.SettingsAuxDisplayHours.Peek(), 72),
+					MoneyLimitText:       strings.TrimSpace(m.SettingsAuxMoneyLimit.Peek()),
+					PriceInput:           strings.TrimSpace(m.SettingsAuxPriceInput.Peek()), PriceOutput: strings.TrimSpace(m.SettingsAuxPriceOutput.Peek()),
+				})
+			})
+			saveAux.Disabled(func() bool { return st().SavingAux || st().Saving })
+		})
+		ui.Watch(func() string { return m.SettingsAuxModel.Get() }, func(now, was string) {
+			if now != was && now != st().AuxModel {
+				m.SettingsAuxPriceInput.Set("")
+				m.SettingsAuxPriceOutput.Set("")
+			}
+		})
+		ui.Show(func() bool { return strings.TrimSpace(m.SettingsAuxMoneyLimit.Get()) != "" }, func() {
+			ui.Row().Style(components.HRow, s.Gap(components.SpaceM), s.Wrap(true)).Children(func() {
+				for _, pair := range []struct {
+					label string
+					sig   *ui.Signal[string]
+				}{{"输入单价", m.SettingsAuxPriceInput}, {"输出单价", m.SettingsAuxPriceOutput}} {
+					ui.Column().Style(s.Width(190), s.Gap(components.SpaceXS)).Children(func() {
+						components.Caption(pair.label + "（美元/百万 tokens）")
+						ui.TextInput(pair.sig).Label(pair.label).Placeholder("免费请填 0").Style(s.Width(s.Fill))
+					})
+				}
+			})
+		})
+		ui.Text(func() string {
+			cur := st()
+			costStr := "费用未知"
+			if cur.AuxCostKnown {
+				costStr = fmt.Sprintf("$%.4f", cur.AuxSpentCost)
+			}
+			return fmt.Sprintf("今日辅助用量：%d 次调用 · 输入 %d / 输出 %d tokens · %s",
+				cur.AuxSpentCalls, cur.AuxSpentInput, cur.AuxSpentOutput, costStr)
+		}).Style(components.MetaText)
+	})
+}
+
+func parsePosInt(raw string, fallback int) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback
+	}
+	n := 0
+	for _, r := range raw {
+		if r < '0' || r > '9' {
+			return fallback
+		}
+		n = n*10 + int(r-'0')
+	}
+	if n <= 0 {
+		return fallback
+	}
+	return n
 }
 
 type approvalModeOption struct {

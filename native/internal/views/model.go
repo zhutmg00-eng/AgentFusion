@@ -153,10 +153,12 @@ func (s BlockStatus) Tone() components.Tone {
 // Block 是一条消息块。ID 是稳定键（工具用 toolCallId，子代理用 run_id，正文用消息 ID），
 // 视图按它给虚拟列表的行定键，流式正文按它拼接与封口。
 type Block struct {
-	ID      string
-	Kind    BlockKind
-	Status  BlockStatus
-	Elapsed time.Duration
+	// ParallelID 只由明确的 parallel 调用产生，在会话内唯一。RunID 用于匹配审批来源。
+	ParallelID, RunID string
+	ID                string
+	Kind              BlockKind
+	Status            BlockStatus
+	Elapsed           time.Duration
 	// Title 是工具名、子代理名或审批来源。
 	Title string
 	// Target 是工具参数摘要、目标文件或子代理任务。
@@ -346,18 +348,20 @@ type SessionSummary struct {
 
 // SessionDetail 是当前会话的快照。字段是纯数据：调用方换快照（新指针）而不是就地改它。
 type SessionDetail struct {
-	ID           string
-	Title        string
-	Mode         string
-	ProjectName  string
-	Model        string
-	State        TaskState
-	Blocks       []Block
-	Inputs       []FileItem
-	Deliverables []FileItem
-	Approvals    []Approval
-	Usage        ContextUsage
-	UpdatedAt    string
+	PendingArtifactID      string
+	PendingArtifactVersion int
+	ID                     string
+	Title                  string
+	Mode                   string
+	ProjectName            string
+	Model                  string
+	State                  TaskState
+	Blocks                 []Block
+	Inputs                 []FileItem
+	Deliverables           []FileItem
+	Approvals              []Approval
+	Usage                  ContextUsage
+	UpdatedAt              string
 	// ReadOnly / ProjectUnavailable 同 SessionSummary：服务端 summary 字段的透传。
 	ReadOnly           string
 	ProjectUnavailable string
@@ -587,6 +591,7 @@ func (d *Draft) Clear(key string) {
 // 所有信号在主线程读写；更新方法都在主线程调用。视图只读取它们，绝不就地改写
 // 切片（快照整体替换），这样 ui.List 才能按稳定键只重建变化的行。
 type Model struct {
+	jumpToMessage func(int) bool
 	// Projects 是可选项目；ProjectID 是当前筛选（"" 表示全部项目）。
 	Projects  *ui.Signal[[]Project]
 	ProjectID *ui.Signal[string]
@@ -606,6 +611,10 @@ type Model struct {
 	markdownDrafts *Draft
 	// Effort 是本轮思考强度。
 	Effort *ui.Signal[Effort]
+	// ReadOnly 是当前目标（当前会话或新对话）在输入盒菜单中的只读选择（"" / "turn" / "session"）；
+	// 按目标隔离在 readOnlyBy 中，避免把会话 A 的选择带入会话 B，也避免失败重试丢失选择。
+	ReadOnly   *ui.Signal[string]
+	readOnlyBy map[string]string
 	// Inspector 是检查器标签页下标（ui.Tabs 要求 *ui.Signal[int]）；
 	// InspectorOpen 是窄屏下检查器抽屉的开关。
 	Inspector     *ui.Signal[int]
@@ -614,6 +623,9 @@ type Model struct {
 	Live *ui.Signal[Live]
 	// Artifacts 是产物页的模型（首页分组 / 项目分页 / 筛选）；导航入口见 artifacts.go。
 	Artifacts *ArtifactsModel
+	// ArtifactPreview / ArtifactPreviewOpen 是产物预览对话框的模型（支持版本切换与来源会话跳转，BUG-04）。
+	ArtifactPreview     *ui.Signal[*ArtifactPreviewState]
+	ArtifactPreviewOpen *ui.Signal[bool]
 	// Page 是中栏当前显示的页面：对话 / 审阅队列 / 产物（首页或某个项目）。
 	Page *ui.Signal[Page]
 	// Recap 是当前会话进入时拉到的回顾（nil = 没有可展示的回顾）；
@@ -646,6 +658,14 @@ type Model struct {
 	SettingsProvider    *ui.Signal[string]
 	SettingsGatewayURL  *ui.Signal[string]
 	SettingsManualModel *ui.Signal[string]
+	// Aux model settings form inputs (BUG-05)
+	SettingsAuxModel                              *ui.Signal[string]
+	SettingsAuxRecap                              *ui.Signal[bool]
+	SettingsAuxReflection                         *ui.Signal[bool]
+	SettingsAuxIdleMinutes                        *ui.Signal[string]
+	SettingsAuxDisplayHours                       *ui.Signal[string]
+	SettingsAuxMoneyLimit                         *ui.Signal[string]
+	SettingsAuxPriceInput, SettingsAuxPriceOutput *ui.Signal[string]
 
 	// Settings section inputs (pure user input; never populated from server state).
 	SettingsMemorySearch      *ui.Signal[string] // memory search box
@@ -698,47 +718,59 @@ func newModelWithEffort(e Effort) *Model {
 		Markdown:                    ui.NewSignal(""),
 		markdownDrafts:              NewDraft(),
 		Effort:                      ui.NewSignal(e),
+		ReadOnly:                    ui.NewSignal(""),
+		readOnlyBy:                  map[string]string{},
 		Inspector:                   ui.NewSignal(int(InspectorFiles)),
 		InspectorOpen:               ui.NewSignal(false),
 		Live:                        ui.NewSignal(Live{}),
 		Presets:                     ui.NewSignalFunc[[]PresetOption](defaultPresetOptions(), slices.Equal[[]PresetOption]),
-		NewTaskPreset:               ui.NewSignal("collaborate"),
-		NewTaskProjectID:            ui.NewSignal(""),
-		NewTaskTitle:                ui.NewSignal(""),
-		NewTaskInputs:               ui.NewSignalFunc[[]Attachment](nil, slices.Equal[[]Attachment]),
-		NewTaskError:                ui.NewSignal(""),
-		NewTaskSubmitting:           ui.NewSignal(false),
-		SettingsOpen:                ui.NewSignal(false),
-		SettingsSection:             ui.NewSignal(SettingsModel),
-		Settings:                    ui.NewSignalFunc(SettingsState{ApprovalMode: "smart"}, settingsStateEqual),
-		SettingsAPIKey:              ui.NewSignal(""),
-		SettingsProvider:            ui.NewSignal("custom"),
-		SettingsGatewayURL:          ui.NewSignal(""),
-		SettingsManualModel:         ui.NewSignal(""),
-		SettingsMemorySearch:        ui.NewSignal(""),
-		SettingsMemoryDraft:         ui.NewSignal(""),
-		SettingsMemoryEditID:        ui.NewSignal(""),
-		SettingsMemoryEditBody:      ui.NewSignal(""),
-		SettingsMCPName:             ui.NewSignal(""),
-		SettingsMCPCommand:          ui.NewSignal(""),
-		SettingsMCPArgs:             ui.NewSignal(""),
-		SettingsPluginDir:           ui.NewSignal(""),
-		SettingsMemoryPinDraft:      ui.NewSignal(false),
-		SettingsAutomationConfirm:   ui.NewSignal(false),
-		SessionNotice:               ui.NewSignal(""),
-		SessionError:                ui.NewSignal(""),
-		DeleteConfirmOpen:           ui.NewSignal(false),
-		RenameDialogOpen:            ui.NewSignal(false),
-		RenameDraft:                 ui.NewSignal(""),
-		ApprovalAlwaysConfirm:       ui.NewSignal[*Approval](nil),
-		ExitConfirmOpen:             ui.NewSignal(false),
-		Artifacts:                   NewArtifactsModel(),
-		Page:                        ui.NewSignal(PageConversation),
-		Recap:                       ui.NewSignal[*Recap](nil),
-		RecapLoading:                ui.NewSignal(false),
-		ReflectionCandidates:        ui.NewSignalFunc[[]ReflectionCandidate](nil, reflectionCandidatesEqual),
-		recapDismissed:              map[string]bool{},
-		details:                     map[string]*SessionDetail{},
+		// BUG-12：新对话默认不隐式携带旧 preset（空串走服务端自然对话 promptless 路径）。
+		NewTaskPreset:           ui.NewSignal(""),
+		NewTaskProjectID:        ui.NewSignal(inheritProject),
+		NewTaskTitle:            ui.NewSignal(""),
+		NewTaskInputs:           ui.NewSignalFunc[[]Attachment](nil, slices.Equal[[]Attachment]),
+		NewTaskError:            ui.NewSignal(""),
+		NewTaskSubmitting:       ui.NewSignal(false),
+		SettingsOpen:            ui.NewSignal(false),
+		SettingsSection:         ui.NewSignal(SettingsModel),
+		Settings:                ui.NewSignalFunc(SettingsState{ApprovalMode: "smart", AuxRecapEnabled: true, AuxIdleMinutes: 10, AuxDisplayHours: 72}, settingsStateEqual),
+		SettingsAPIKey:          ui.NewSignal(""),
+		SettingsProvider:        ui.NewSignal("custom"),
+		SettingsGatewayURL:      ui.NewSignal(""),
+		SettingsManualModel:     ui.NewSignal(""),
+		SettingsAuxModel:        ui.NewSignal(""),
+		SettingsAuxRecap:        ui.NewSignal(true),
+		SettingsAuxReflection:   ui.NewSignal(false),
+		SettingsAuxIdleMinutes:  ui.NewSignal("10"),
+		SettingsAuxDisplayHours: ui.NewSignal("72"),
+		SettingsAuxMoneyLimit:   ui.NewSignal(""),
+		SettingsAuxPriceInput:   ui.NewSignal(""), SettingsAuxPriceOutput: ui.NewSignal(""),
+		SettingsMemorySearch:      ui.NewSignal(""),
+		SettingsMemoryDraft:       ui.NewSignal(""),
+		SettingsMemoryEditID:      ui.NewSignal(""),
+		SettingsMemoryEditBody:    ui.NewSignal(""),
+		SettingsMCPName:           ui.NewSignal(""),
+		SettingsMCPCommand:        ui.NewSignal(""),
+		SettingsMCPArgs:           ui.NewSignal(""),
+		SettingsPluginDir:         ui.NewSignal(""),
+		SettingsMemoryPinDraft:    ui.NewSignal(false),
+		SettingsAutomationConfirm: ui.NewSignal(false),
+		SessionNotice:             ui.NewSignal(""),
+		SessionError:              ui.NewSignal(""),
+		DeleteConfirmOpen:         ui.NewSignal(false),
+		RenameDialogOpen:          ui.NewSignal(false),
+		RenameDraft:               ui.NewSignal(""),
+		ApprovalAlwaysConfirm:     ui.NewSignal[*Approval](nil),
+		ExitConfirmOpen:           ui.NewSignal(false),
+		Artifacts:                 NewArtifactsModel(),
+		ArtifactPreview:           ui.NewSignal[*ArtifactPreviewState](nil),
+		ArtifactPreviewOpen:       ui.NewSignal(false),
+		Page:                      ui.NewSignal(PageConversation),
+		Recap:                     ui.NewSignal[*Recap](nil),
+		RecapLoading:              ui.NewSignal(false),
+		ReflectionCandidates:      ui.NewSignalFunc[[]ReflectionCandidate](nil, reflectionCandidatesEqual),
+		recapDismissed:            map[string]bool{},
+		details:                   map[string]*SessionDetail{},
 	}
 }
 
@@ -759,6 +791,57 @@ func (m *Model) SetDetail(d *SessionDetail) {
 	m.details[d.ID] = d
 	if m.Selected.Peek() == d.ID {
 		m.Detail.Set(d)
+		m.syncReadOnlyFromServer(d)
+	}
+}
+
+// syncReadOnlyFromServer 让当前会话输入盒的只读下拉与服务端生效策略保持一致：
+// - 服务端为 "session" / "preset" 时下拉回显 "session"（上层更严格策略优先）；
+// - 服务端关闭会话只读（""）时，仅在本地不是尚未提交的 "turn" 选择时收敛回 ""。
+func (m *Model) syncReadOnlyFromServer(d *SessionDetail) {
+	if d == nil {
+		return
+	}
+	switch strings.TrimSpace(d.ReadOnly) {
+	case "preset", "session":
+		m.readOnlyBy[d.ID] = "session"
+		if m.ReadOnly.Peek() != "session" {
+			m.ReadOnly.Set("session")
+		}
+	case "turn":
+		// 服务端正在执行本轮只读：保持当前选择，等回合完成后由服务端收敛。
+	default:
+		cur := m.ReadOnly.Peek()
+		if cur == "session" {
+			delete(m.readOnlyBy, d.ID)
+			m.ReadOnly.Set("")
+		}
+	}
+}
+
+// SetReadOnlyScope 更新当前目标（当前会话或新对话）的只读选择，并按目标隔离存储。
+func (m *Model) SetReadOnlyScope(wire string) {
+	key := draftKey(m.Selected.Peek())
+	clean := ReadOnlyScopeOf(wire).String()
+	if clean == "" {
+		delete(m.readOnlyBy, key)
+	} else {
+		m.readOnlyBy[key] = clean
+	}
+	if m.ReadOnly.Peek() != clean {
+		m.ReadOnly.Set(clean)
+	}
+}
+
+// ClearTurnReadOnly 在服务端确认受理一条「本轮只读」消息后清除该会话的一次性选择；
+// 失败重试时不调用，因此重试不会丢失本轮只读。「会话只读」不受影响。
+func (m *Model) ClearTurnReadOnly(sessionID string) {
+	key := draftKey(sessionID)
+	if m.readOnlyBy[key] == "turn" {
+		delete(m.readOnlyBy, key)
+	}
+	if draftKey(m.Selected.Peek()) == key && m.ReadOnly.Peek() == "turn" {
+		m.ReadOnly.Set("")
 	}
 }
 
@@ -781,9 +864,28 @@ func (m *Model) SelectSession(id string) bool {
 	}
 	m.Drafts.Set(draftKey(cur), m.Draft.Peek())
 	m.markdownDrafts.Set(draftKey(cur), m.Markdown.Peek())
+	if ro := m.ReadOnly.Peek(); ro == "" {
+		delete(m.readOnlyBy, draftKey(cur))
+	} else {
+		m.readOnlyBy[draftKey(cur)] = ro
+	}
 	m.Selected.Set(id)
 	m.Draft.Set(m.Drafts.Get(draftKey(id)))
 	m.Markdown.Set(m.markdownDrafts.Get(draftKey(id)))
+	nextRO := m.readOnlyBy[draftKey(id)]
+	if id != "" {
+		if d, ok := m.details[id]; ok && (d.ReadOnly == "session" || d.ReadOnly == "preset") {
+			nextRO = "session"
+			m.readOnlyBy[id] = "session"
+		} else if nextRO == "session" {
+			// 目标会话本地缓存过 session，但服务端详情尚未确认时以实际详情为准（切回来不误带）。
+			if d, ok := m.details[id]; ok && d.ReadOnly == "" {
+				nextRO = ""
+				delete(m.readOnlyBy, id)
+			}
+		}
+	}
+	m.ReadOnly.Set(nextRO)
 	m.SessionNotice.Set("")
 	m.SessionError.Set("")
 	m.DeleteConfirmOpen.Set(false)
@@ -802,6 +904,7 @@ func (m *Model) SelectSession(id string) bool {
 // ForgetSession removes cached detail and draft for a deleted session.
 func (m *Model) ForgetSession(id string) {
 	delete(m.details, id)
+	delete(m.readOnlyBy, id)
 	m.Drafts.Clear(id)
 	m.markdownDrafts.Clear(id)
 	if m.Selected.Peek() == id {
@@ -809,27 +912,28 @@ func (m *Model) ForgetSession(id string) {
 		m.Detail.Set(nil)
 		m.Draft.Set(m.Drafts.Get(NewTaskKey))
 		m.Markdown.Set(m.markdownDrafts.Get(NewTaskKey))
+		m.ReadOnly.Set(m.readOnlyBy[NewTaskKey])
 	}
 }
 
 // SetPresets installs task mode presets fetched from GET /api/presets.
+// BUG-12：不再把空的 NewTaskPreset 回填为默认旧 preset（如 "collaborate"），
+// 确保新对话默认省略 preset 走自然对话 promptless 路径；仅当用户显式选了无效非空 preset 时清回空串。
 func (m *Model) SetPresets(ps []PresetOption, defaultKey string) {
+	_ = defaultKey
 	if len(ps) > 0 {
 		m.Presets.Set(slices.Clone(ps))
 	}
-	if defaultKey != "" {
-		cur := m.NewTaskPreset.Peek()
-		found := false
-		for _, p := range ps {
-			if p.Key == cur {
-				found = true
-				break
-			}
-		}
-		if !found || cur == "" {
-			m.NewTaskPreset.Set(defaultKey)
+	cur := m.NewTaskPreset.Peek()
+	if cur == "" {
+		return
+	}
+	for _, p := range ps {
+		if p.Key == cur {
+			return
 		}
 	}
+	m.NewTaskPreset.Set("")
 }
 
 // AddAttachment validates and appends an attachment to the new-task form.
@@ -866,11 +970,14 @@ func (m *Model) RemoveAttachment(idx int) {
 // ClearNewTaskForm resets prompt, title, attachments and errors after a
 // confirmed session creation.
 func (m *Model) ClearNewTaskForm() {
+	m.NewTaskProjectID.Set(inheritProject)
 	m.Drafts.Clear(NewTaskKey)
 	m.markdownDrafts.Clear(NewTaskKey)
+	delete(m.readOnlyBy, NewTaskKey)
 	if m.Selected.Peek() == "" {
 		m.Draft.Set("")
 		m.Markdown.Set("")
+		m.ReadOnly.Set("")
 	}
 	m.NewTaskTitle.Set("")
 	m.NewTaskInputs.Set(nil)
@@ -904,6 +1011,22 @@ func (m *Model) SetSettings(st SettingsState, syncForm bool) {
 			m.SettingsProvider.Set(st.Provider)
 		}
 		m.SettingsGatewayURL.Set(st.GatewayURL)
+		m.SettingsAuxModel.Set(st.AuxModel)
+		m.SettingsAuxRecap.Set(st.AuxRecapEnabled)
+		m.SettingsAuxReflection.Set(st.AuxReflectionEnabled)
+		if st.AuxIdleMinutes > 0 {
+			m.SettingsAuxIdleMinutes.Set(itoa(st.AuxIdleMinutes))
+		} else {
+			m.SettingsAuxIdleMinutes.Set("10")
+		}
+		if st.AuxDisplayHours > 0 {
+			m.SettingsAuxDisplayHours.Set(itoa(st.AuxDisplayHours))
+		} else {
+			m.SettingsAuxDisplayHours.Set("72")
+		}
+		m.SettingsAuxMoneyLimit.Set(st.AuxMoneyLimit)
+		m.SettingsAuxPriceInput.Set(st.AuxPriceInput)
+		m.SettingsAuxPriceOutput.Set(st.AuxPriceOutput)
 	}
 }
 
@@ -1139,6 +1262,22 @@ func (m *Model) OpenArtifactsProject(projectID string) {
 // CloseArtifacts 回到对话（产物首页空态与项目页「返回产物」共用）。
 func (m *Model) CloseArtifacts() { m.Page.Set(PageConversation) }
 
+// OpenArtifactPreview 打开产物预览对话框并装入初始状态（BUG-04）。
+func (m *Model) OpenArtifactPreview(st *ArtifactPreviewState) {
+	m.ArtifactPreview.Set(st)
+	m.ArtifactPreviewOpen.Set(st != nil)
+}
+
+// SetArtifactPreview 更新产物预览对话框内容（不改变开关状态，除非 st==nil）。
+func (m *Model) SetArtifactPreview(st *ArtifactPreviewState) {
+	m.ArtifactPreview.Set(st)
+}
+
+// CloseArtifactPreview 关闭产物预览对话框。
+func (m *Model) CloseArtifactPreview() {
+	m.ArtifactPreviewOpen.Set(false)
+}
+
 // ArtifactsOpen 报告当前是否在产物页（首页或项目页）。用 Get 而非 Peek：
 // 它在 ui.Show 的条件里被读取，需要建立依赖追踪，Page 变化时中栏才会切换。
 func (m *Model) ArtifactsOpen() bool {
@@ -1146,6 +1285,9 @@ func (m *Model) ArtifactsOpen() bool {
 }
 
 // ---------- 会话回顾 ----------
+
+// JumpToMessage 定位回顾的真实来源，不在当前消息范围时返回 false。
+func (m *Model) JumpToMessage(seq int) bool { return m.jumpToMessage != nil && m.jumpToMessage(seq) }
 
 // SetRecap 安装当前会话的回顾（nil 表示没有）。切回同一会话时已收起过的回顾不再展开。
 func (m *Model) SetRecap(r *Recap) {

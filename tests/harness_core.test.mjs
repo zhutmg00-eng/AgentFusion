@@ -186,7 +186,7 @@ test("task file space: sanitize, save/move/remove, bounded paging and near file_
 
   const fs1 = new FileSpace({ sessionId: "fs-1", store, events });
   const long = Array.from({ length: 150 }, (_, i) => `L${i + 1}${i === 76 || i === 139 ? " needle here" : " payload"}`).join("\n");
-  const first = await fs1.save({ name: "reports/long.txt", content: long, description: "长文件", tags: ["draft", "input"], actor: "main" });
+  const first = await fs1.save({ name: "reports/long.txt", content: long, description: "长文件", tags: ["draft", "source"], actor: "main" });
   assert.match(first.file_id, /^[0-9a-f]{8}$/);
   assert.equal(first.path, "reports/long.txt");
   assert.equal(first.file_id, fs1.fileIdForPath("reports/long.txt"));
@@ -627,7 +627,7 @@ test("HarnessSession lifecycle: queued/running → ready, busy guards, subruns, 
   let reviewTurn = false;
   const fakeRunner = (options) => ({
     engine: null,
-    run: async ({ onEvent }) => {
+    run: async ({ onEvent, onArtifactDelivered }) => {
       onEvent({ type: "text_delta", delta: "你好" });
       onEvent({ type: "text_delta", delta: "，世界" });
       onEvent({ type: "text_segment", text: "你好，世界" });
@@ -638,11 +638,18 @@ test("HarnessSession lifecycle: queued/running → ready, busy guards, subruns, 
       onEvent({ type: "subagent_finished", run_id: "sr_00000001", tool_call_id: "t2", agent: "explore", task: "看看目录", status: "done", result: "找到了 3 个文件", error: null, usage: { input: 5, output: 3, cacheRead: 1, cacheWrite: 0 }, model: "deepseek-flash", ms: 7, activity: [{ type: "tool_start", tool: "ls" }] });
       onEvent({ type: "tool_end", tool: "subagent", toolCallId: "t2", error: false, ms: 7 });
       if (release) await release;
-      // 审阅回合：模型加载 review 技能并交付审阅报告（进入待验收的唯一路径）。
+      // BUG-11 修正后：进入 ready 必须经过正式产物交付（ArtifactManager.deliver）并通知回合回调，
+      // 不再依赖旧 filesBefore 新增 file_id 启发式。
       if (reviewTurn) {
         onEvent({ type: "tool_start", tool: "skill_invoke", args: { name: "review" }, toolCallId: "t3" });
         onEvent({ type: "tool_end", tool: "skill_invoke", toolCallId: "t3", error: false, ms: 3 });
-        await options.fileSpace.save({ name: "审阅报告.md", content: "# 审阅报告\n通过。", description: "审阅交付", tags: ["deliverable"], actor: "main" });
+        const rec = await options.fileSpace.save({ name: "审阅报告.md", content: "# 审阅报告\n通过。", description: "审阅交付", tags: ["deliverable"], actor: "main" });
+        const { ArtifactManager, DELIVER_ACTION_AGENT } = await import("../src/artifacts/index.js");
+        const artMgr = new ArtifactManager({ store: options.store });
+        const del = artMgr.deliver({ fileSpace: options.fileSpace, fileId: rec.file_id, actor: "main", action: DELIVER_ACTION_AGENT });
+        if (del.ok && del.created) {
+          onArtifactDelivered?.({ artifact_id: del.artifact.artifact_id, version: del.version.version, file_id: rec.file_id, title: del.artifact.title });
+        }
       }
       return {
         text: reviewTurn ? "已按 review 技能完成审阅，报告见附件。" : "你好，世界",
@@ -725,7 +732,7 @@ test("HarnessSession lifecycle: queued/running → ready, busy guards, subruns, 
   // 只有「明确要求审阅」并交付了产物的回合才进入 ready（审阅队列）。
   assert.throws(() => session.accept(), (err) => err.status === 409 && /还未完成执行/.test(err.message));
   reviewTurn = true;
-  await session.say({ content: "请审阅这份材料，给出带证据的审阅报告" });
+  await session.say({ content: "请审阅这份材料并给出审阅报告，完成后交付等我验收" });
   await session.waitForIdle();
   reviewTurn = false;
   assert.equal(session.state, "ready");

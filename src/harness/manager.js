@@ -17,11 +17,14 @@
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
+import { DIRS, assertNotC } from "../config.js";
 import { createLogger } from "../log.js";
 import { HarnessSession } from "./session.js";
 import { DEFAULT_PRESET_KEY, getPreset } from "./presets.js";
 import { kernelDbPath } from "./kernel_backend.js";
 import { SessionStore } from "../kernel/session/store.js";
+import { ArtifactManager } from "../artifacts/manager.js";
 
 const log = createLogger("harness.manager");
 const BUSY_STATES = new Set(["queued", "running"]);
@@ -260,6 +263,30 @@ export class HarnessManager {
     return Array.from(this.sessions.values());
   }
 
+  /** 返回当前绑定到指定项目且正在执行中的会话列表（H-01 运行中冲突检测）。 */
+  busySessionsForProject(projectId) {
+    const pid = String(projectId || "");
+    if (!pid) return [];
+    return this.list().filter((s) => s.project_id === pid && s.busy);
+  }
+
+  /** 使所有绑定到指定项目的会话失效其旧 Runner 与工具注册表上下文（H-01）。 */
+  invalidateProject(projectId, opts = {}) {
+    const pid = String(projectId || "");
+    if (!pid) return 0;
+    let count = 0;
+    for (const session of this.sessions.values()) {
+      if (session.project_id !== pid) continue;
+      try {
+        session.invalidateProjectBinding?.(opts);
+        count += 1;
+      } catch (err) {
+        log.warn("invalidateProjectBinding failed:", session.session_id, err?.message || err);
+      }
+    }
+    return count;
+  }
+
   /**
    * Summaries of all live sessions, newest-first. With the event bus wired this
    * serves frozen cached summaries and rebuilds only the dirty sessions; the
@@ -296,16 +323,39 @@ export class HarnessManager {
   }
 
   /**
-   * Delete a session: fusion tables, kernel-side rows, the thread's events and
-   * the summary cache entry all go together. The `session.<id>.deleted`
-   * tombstone is published AFTER the event cleanup, so exactly one row — the
-   * deletion record — survives for the thread.
+   * Delete a session (BUG-10):
+   *   1) 立即标记 disposed、中止在途回合与辅助任务、移出活跃表，阻止任何迟到写库/SSE 广播；
+   *   2) 删除会话文件前先按 artifactsMode 处置产物：
+   *      - "detach"（默认）：确保所有可恢复版本固化为 SHA-256 验真的独立快照副本后再删除会话文件；
+   *      - "delete"：级联彻底删除本会话独占的产物记录与快照目录（绝不触碰用户项目原文件）；
+   *   3) 删除 fusion 表、kernel 会话、线程事件，清理 <DATA>/harness/files/<sessionId> 目录；
+   *   4) 广播最终 `session.<id>.deleted` 墓碑事件。
    */
-  delete(sessionId) {
+  delete(sessionId, { artifactsMode = "detach", artifactManager = null, explicitArtifactsMode = false } = {}) {
     const id = String(sessionId);
+    const mode = artifactsMode === "delete" ? "delete" : artifactsMode === "detach" ? "detach" : null;
+    if (!mode) {
+      throw Object.assign(new Error("artifacts_mode 须为 detach 或 delete"), { status: 400 });
+    }
     const session = this.sessions.get(id);
     // Capture a kernel store handle BEFORE dispose nulls the runner's backend.
     const kernelStore = this._kernelStoreRef || this._probeKernelStore();
+    const artMgr = artifactManager || (this.store ? new ArtifactManager({ store: this.store }) : null);
+    const artifactReport = { artifacts_mode: mode, deleted_artifacts: 0, materialized_snapshots: 0 };
+    if (mode === "detach" && artMgr) {
+      const mat = artMgr.materializeIndependentSnapshots(id);
+      artifactReport.materialized_snapshots = Number(mat?.materialized || 0);
+    }
+
+    let removedArtifacts = [];
+    if (this.store?.deleteSessionMetadata) {
+      removedArtifacts = this.store.deleteSessionMetadata(id, mode === "delete");
+    } else {
+      if (mode === "delete" && artMgr) throw new Error("此存储不能原子删除产物");
+      this.store?.deleteHarnessSession?.(id);
+    }
+    // Only after the authoritative commit may we retire the in-memory session
+    // and remove its owned files. Never convert a database error into success.
     if (session) {
       try {
         session.dispose();
@@ -314,10 +364,13 @@ export class HarnessManager {
       }
       this.sessions.delete(id);
     }
-    try {
-      this.store?.deleteHarnessSession?.(id);
-    } catch (err) {
-      log.warn("deleteHarnessSession failed:", err?.message || err);
+    // 立即取消该会话的辅助任务（标题/回顾/复盘），防止删除过程中或删除后回写。
+    try { this.aux?.onSessionGone?.(id); } catch (err) { log.warn("aux onSessionGone failed:", err?.message || err); }
+
+    if (mode === "delete" && artMgr) {
+      const del = artMgr.deleteSnapshotDirectories(removedArtifacts);
+      artifactReport.deleted_artifacts = del.deleted_artifacts;
+      artifactReport.deleted_artifact_ids = del.artifact_ids;
     }
     const kernelReport = this._deleteKernelSessions(id, kernelStore);
     if (kernelReport.sessions > 0) {
@@ -328,16 +381,28 @@ export class HarnessManager {
     } catch (err) {
       log.warn("deleteThreadEvents failed:", err?.message || err);
     }
+
+    // 清理会话专属文件空间（严格限定在 <DATA>/harness/files/<id> 内，绝不触碰用户项目目录）。
+    try {
+      const filesBase = path.resolve(assertNotC(path.join(DIRS.harness, "files"), "harness files root"));
+      const sessionFilesDir = path.resolve(filesBase, id);
+      if (sessionFilesDir.startsWith(filesBase + path.sep) && fs.existsSync(sessionFilesDir)) {
+        fs.rmSync(sessionFilesDir, { recursive: true, force: true });
+      }
+    } catch (err) {
+      log.warn("delete session files dir failed:", id, err?.message || err);
+    }
+
     this._summaryCache.delete(id);
     this._dirtySummaries.delete(id);
-    try { this.aux?.onSessionGone?.(id); } catch (err) { log.warn("aux onSessionGone failed:", err?.message || err); }
     void this.events?.publish?.({
       topic: `session.${id}.deleted`,
       sender: "server",
-      payload: { session_id: id },
+      payload: { session_id: id, artifacts_mode: mode },
       thread_id: `session:${id}`,
     });
-    return { ok: true, session_id: id };
+    const includeReport = explicitArtifactsMode || artifactReport.deleted_artifacts > 0 || artifactReport.materialized_snapshots > 0;
+    return includeReport ? { ok: true, session_id: id, ...artifactReport } : { ok: true, session_id: id };
   }
 
   /* --------------------------------------------- summary cache invalidation */

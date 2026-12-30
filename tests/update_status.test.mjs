@@ -1,5 +1,6 @@
 import "./_helpers/env.mjs";
 import test from "node:test";
+import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import { createUpdateChecker, LATEST_RELEASE_API, RELEASES_URL } from "../src/update_status.js";
 import { startServer } from "../src/api/server.js";
@@ -75,7 +76,9 @@ test("concurrent users coalesce, refresh requests cool down, and network errors 
 
 test("workbench HTTP update endpoint reports the actual app version without browser caching", async (t) => {
   let called = 0;
-  const svc = await startServer({host:"127.0.0.1",port:0,skipGateway:true,updateFetch:async () => {called++;return ok(data("0.4.1"));}});
+  const [major,minor,patch] = JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8")).version.split(".").map(Number);
+  const futureVersion = [major,minor,patch+1].join(".");
+  const svc = await startServer({host:"127.0.0.1",port:0,skipGateway:true,updateFetch:async () => {called++;return ok(data(futureVersion));}});
   t.after(()=>svc.close());
   assert.equal(called,0);
   const prefsUrl = svc.url + "/api/update/preferences";

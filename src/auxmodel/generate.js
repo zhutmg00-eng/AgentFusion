@@ -20,6 +20,9 @@
  */
 import { AUX_PURPOSES } from "../kernel/model/gateway.js";
 
+/** 内部标记：标识由 aux 服务托管预算预留与结算的请求，避免 gateway.onUsage 与服务重复计费。 */
+export const AUX_MANAGED_REQUEST = Symbol("agentfusion.aux_managed_request");
+
 /**
  * Build the aux `generate` adapter over a ModelGateway and an explicitly
  * chosen aux model id. Returns **null** when no aux model is configured —
@@ -58,6 +61,7 @@ export function createAuxGenerate({ gateway, modelId }) {
       ...(signal ? { signal } : {}),
       purpose: AUX_PURPOSES[purpose] ?? String(purpose ?? ""),
     };
+    Object.defineProperty(request, AUX_MANAGED_REQUEST, { value: true, enumerable: false });
     return gateway.generateOnce(request);
   };
 }

@@ -64,13 +64,9 @@ func ReadOnlyScopeOf(wire string) ReadOnlyScope {
 var AllReadOnlyScopes = []ReadOnlyScope{ReadOnlyOff, ReadOnlyTurn, ReadOnlySession}
 
 // composerState 是输入区的界面状态（按 Model 隔离，工作台销毁时清理）：
-// 只读范围（本轮 / 会话）与新对话项目的「一次性沿用」标记。
-// 真正的权限执行在服务端（src/hooks.js 工具闸门）；这里只负责选择、显示与随消息上抛。
+// 仅保留新对话项目的「一次性沿用」标记；只读范围已移入 Model（按会话 ID 隔离，
+// 避免 A 会话的选择泄漏到 B，且失败重试不丢选择）。
 type composerState struct {
-	// readOnly 存 wire 值（"" / "turn" / "session"），下拉直接绑定。
-	readOnly *ui.Signal[string]
-	// newTaskProjectSynced：新对话是否已经做过「沿用当前项目」的一次性初始化。
-	newTaskProjectSynced *ui.Signal[bool]
 }
 
 var composerStates = map[*Model]*composerState{}
@@ -79,10 +75,7 @@ func composerFor(m *Model) *composerState {
 	if cs, ok := composerStates[m]; ok {
 		return cs
 	}
-	cs := &composerState{
-		readOnly:             ui.NewSignal(""),
-		newTaskProjectSynced: ui.NewSignal(false),
-	}
+	cs := &composerState{}
 	composerStates[m] = cs
 	ui.OnCleanup(func() { forgetComposer(m, cs) })
 	return cs
@@ -94,16 +87,17 @@ func forgetComposer(m *Model, cs *composerState) {
 	}
 }
 
-// readOnlyWire 是当前只读范围的 wire 值（"" / "turn" / "session"）。
-func (cs *composerState) readOnlyWire() string { return cs.readOnly.Peek() }
-
-// readOnlyActive 报告是否启用了任一只读范围（顶部标记据此显示）。
-func (cs *composerState) readOnlyActive() bool { return cs.readOnly.Peek() != "" }
-
-// afterSubmit 在一次成功提交后收敛界面状态：「本轮只读」只活一条消息。
-func (cs *composerState) afterSubmit() {
-	if cs.readOnly.Peek() == ReadOnlyTurn.String() {
-		cs.readOnly.Set("")
+// serverReadOnlyLabel 把服务端生效的 read_only wire 值映射成顶部状态文案。
+func serverReadOnlyLabel(wire string) string {
+	switch strings.TrimSpace(wire) {
+	case "preset":
+		return "预设只读"
+	case "session":
+		return "会话只读"
+	case "turn":
+		return "本轮只读"
+	default:
+		return ""
 	}
 }
 
@@ -124,49 +118,143 @@ func chatEnterToSubmit(ta *ui.TextAreaElement, submit func()) {
 }
 
 // readOnlySelect 是输入盒菜单里的只读范围选择（文字下拉，无新配色）。
-// 选项就是 wire 值，可访问名「只读范围」；真正的强制在服务端三处闸门。
-func readOnlySelect(m *Model) ui.Element {
-	cs := composerFor(m)
-	return ui.SelectNamed(cs.readOnly, func() []string {
+// 选项绑定到按会话隔离的 m.ReadOnly；既有会话切到「会话只读」或关闭「会话只读」时
+// 立即通过 OnSetReadOnly 同步到服务端，顶部状态始终以服务端生效策略为准。
+func readOnlySelect(m *Model, a Actions) ui.Element {
+	sel := ui.NewSignal(m.ReadOnly.Peek())
+	ui.Watch(func() string { return m.ReadOnly.Get() }, func(v, _ string) {
+		if sel.Peek() != v {
+			sel.Set(v)
+		}
+	})
+	ui.Watch(func() string { return sel.Get() }, func(v, prev string) {
+		if m.ReadOnly.Peek() == v {
+			return
+		}
+		m.SetReadOnlyScope(v)
+		if m.Selected.Peek() == "" || a.OnSetReadOnly == nil {
+			return
+		}
+		curServer := strings.TrimSpace(field(m.Detail.Peek(), func(d *SessionDetail) string { return d.ReadOnly }))
+		if v == ReadOnlySession.String() && curServer != "session" && curServer != "preset" {
+			a.OnSetReadOnly(ReadOnlySession)
+		} else if v == ReadOnlyOff.String() && (curServer == "session" || prev == ReadOnlySession.String()) {
+			a.OnSetReadOnly(ReadOnlyOff)
+		}
+	})
+	el := ui.SelectNamed(sel, func() []string {
 		out := make([]string, 0, len(AllReadOnlyScopes))
 		for _, r := range AllReadOnlyScopes {
 			out = append(out, r.String())
 		}
 		return out
 	}, func(wire string) string {
+		if m.Selected.Get() != "" && field(m.Detail.Get(), func(d *SessionDetail) string { return d.ReadOnly }) == "preset" {
+			return "预设只读"
+		}
 		return ReadOnlyScopeOf(wire).Label()
-	}).Label("只读范围").Style(s.Width(formFieldMinWidth))
+	}).Label("只读范围").Style(composerMenu, s.Shrink(0)).Tooltip("选择本轮或会话的读写权限")
+	el.Disabled(func() bool {
+		if m.Selected.Get() == "" {
+			return false
+		}
+		d := m.Detail.Get()
+		return d != nil && (d.Running() || strings.TrimSpace(d.ReadOnly) == "preset")
+	})
+	return el
 }
 
-// readOnlyMarker 是顶部可见的只读标记：灰点 + 文字（本轮只读 / 会话只读）。
-// 没有新配色：状态点用中性灰，文字常在（01-natural-dialog.md「启用后显示可见标记」）。
-func readOnlyMarker(m *Model) {
-	cs := composerFor(m)
-	ui.Show(func() bool { return cs.readOnlyActive() }, func() {
-		ui.Row().Style(components.HRow, s.Gap(components.QuietGap), components.MotionAppear).Children(func() {
-			components.DynamicQuietStatus(
-				func() string { return ReadOnlyScopeOf(cs.readOnly.Get()).Label() },
-				func() components.Tone { return components.TonePending },
-			)
+// 权限、项目与紧凑强度共用原生 Select 的键盘操作和焦点行为。
+var composerMenu = s.Of(s.MinWidth(0), s.Height(components.ControlHeight), s.PaddingX(components.SpaceS), s.Gap(components.SpaceS), s.Radius(components.RadiusControl), s.BorderWidth(0), s.Background(s.Transparent), s.TextColor(components.Text2Color), s.FontSize(components.FontSizeBody), s.Hover(s.Background(components.SubtleColor)))
+
+func composerSurface(input **ui.TextAreaElement, content func()) {
+	wrap := ui.Column().Style(components.RingSurface, s.MinWidth(0), s.Shrink(0)).Children(func() {
+		ui.Column().Style(components.InputSurface, s.MinWidth(0), s.Shrink(0)).Children(content)
+	})
+	wrap.Style(components.InputFocusRing(*input))
+}
+
+func composerToolbar(m *Model, a Actions, first bool, enabled *ui.Memo[bool], submit, stop func()) {
+	row := ui.Row().Style(components.HRow, s.MinWidth(0), s.Gap(components.SpaceXS), s.Padding(components.SpaceS, components.SpaceL, components.SpaceM, components.SpaceM), s.Shrink(0))
+	size := row.Size()
+	compact := ui.NewMemo(func() bool { w := size.Get().Width; return w > 0 && w < composerCompactWidth })
+	running := ui.NewMemo(func() bool { return !first && m.Detail.Get().Running() })
+	row.Children(func() {
+		if first {
+			components.IconButton("添加资料", components.IconAdd, func() {
+				if a.OnPickAttachments != nil {
+					a.OnPickAttachments()
+				}
+			}).Tooltip("添加参考资料（最多 3 份）").Disabled(func() bool { return len(m.NewTaskInputs.Get()) >= MaxAttachments || m.NewTaskSubmitting.Get() })
+			newTaskProjectSelect(m)
+		} else {
+			name := func() string {
+				if d := m.Detail.Get(); d != nil && d.ProjectName != "" {
+					return d.ProjectName
+				}
+				return "未绑定项目"
+			}
+			ui.Text(name).Tooltip(name).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text2Color), s.MarginLeft(components.SpaceS), s.SingleLine(true), s.MaxWidth(projectNameWidth), s.MinWidth(0), s.Shrink(1))
+		}
+		readOnlySelect(m, a)
+		ui.Spacer()
+		if !first {
+			model := func() string { return field(m.Detail.Get(), func(d *SessionDetail) string { return d.Model }) }
+			ui.Text(model).Tooltip(model).Style(components.MetaText, s.SingleLine(true), s.MinWidth(0), s.MaxWidth(projectNameWidth), s.MarginRight(components.SpaceS))
+		}
+		label := "本轮思考强度"
+		if first {
+			label = "思考强度"
+		}
+		ui.Show(compact, func() {
+			val := ui.NewSignal(m.Effort.Peek().String())
+			var opts []string
+			for _, lv := range EffortLevels {
+				opts = append(opts, lv.String())
+			}
+			ui.Watch(func() Effort { return m.Effort.Get() }, func(v, _ Effort) { val.Set(v.String()) })
+			ui.Watch(func() string { return val.Get() }, func(v, _ string) {
+				for _, lv := range EffortLevels {
+					if lv.String() == v && lv != m.Effort.Peek() {
+						m.Effort.Set(lv)
+						if a.OnChangeEffort != nil {
+							a.OnChangeEffort(lv)
+						}
+						break
+					}
+				}
+			})
+			ui.SelectNamed(val, opts, func(v string) string { return "强度 · " + v }).Label(label).Style(composerMenu, s.Shrink(0)).Tooltip(func() string { return m.Effort.Get().Hint() })
+		}, func() {
+			ui.Text("强度").Style(components.MetaText, s.NoWrap(true), s.Shrink(0))
+			effortSegmented(m, a, label).Tooltip(func() string { return m.Effort.Get().Hint() })
+		})
+		if first {
+			ui.Show(m.NewTaskSubmitting, func() { components.QuietStatus("正在发送…", components.ToneRunning) })
+		}
+		ui.ZStack().Style(s.Shrink(0), s.Width(components.SendButtonSize), s.Height(components.SendButtonSize), s.MarginLeft(components.SpaceS)).Children(func() {
+			ui.Box().Style(ui.Animate(trCrossFade), s.Opacity(func() float32 {
+				if running.Get() {
+					return 0
+				}
+				return 1
+			})).IgnoreInput(running).Children(func() {
+				components.RoundButton("发送", components.IconArrowUp, true, submit).Tooltip("Enter 发送 · Shift+Enter 换行").Disabled(func() bool { return !enabled.Get() })
+			})
+			ui.Show(running, func() {
+				components.RoundButton("停止本轮", components.IconStop, false, stop).Style(s.Background(components.WashColor), motionCrossFade)
+			})
 		})
 	})
 }
 
-// sessionComposer 是会话底部的输入盒（MYGO_SCREENS §1；ui-restraint 克制版）：
-//
-//   - 一个大圆角盒（RadiusInput 16、1 DIP 控件线、无阴影），聚焦只把描边加深一档；
-//   - Enter 发送、Shift+Enter 换行、Ctrl+Enter 也发送；输入法组合期间 Enter 不发送（ta.Composing）；
-//   - 底行左侧「强度 默认 低 中 高」无底色文字分段，右侧灰色提示 + 32 DIP 圆形发送按钮；
-//     运行中发送按钮原位交叉淡化为「停止本轮」文字按钮：发送按钮仍在树里（禁用、读屏可读到不可用）；
-//   - 盒下一条灰色状态栏：项目 · 模型 · 上下文占用，只显示快照里真有的字段，不伪造；
-//   - 视图不自己清空草稿：提交只上抛，等服务端受理后由调用方 ClearDraft。
+// sessionComposer 只上抛草稿，受理后由入口清空。
 func sessionComposer(m *Model, a Actions) {
 	running := ui.NewMemo(func() bool { return m.Detail.Get().Running() })
 	draft := m.messageDraft()
 	canSubmit := ui.NewMemo(func() bool {
 		return !running.Get() && draft.Get().valid()
 	})
-	cs := composerFor(m)
 
 	var ta *ui.TextAreaElement
 	submit := func() {
@@ -174,15 +262,13 @@ func sessionComposer(m *Model, a Actions) {
 			return
 		}
 		d := draft.Peek()
-		// 携带只读范围上抛（接线方未提供 OnSubmitScoped 时退回 OnSubmit，
-		// 范围信息由集成阶段接入，见 Lane C 报告的集成 TODO）。
+		// 携带按会话隔离的只读范围上抛；不在此处清掉「本轮只读」，只有服务端
+		// 真正受理成功后才由入口 ClearTurnReadOnly，避免失败重试丢掉只读选择。
 		if a.OnSubmitScoped != nil {
-			a.OnSubmitScoped(d.text, d.markdown, ReadOnlyScopeOf(cs.readOnly.Get()))
+			a.OnSubmitScoped(d.text, d.markdown, ReadOnlyScopeOf(m.ReadOnly.Peek()))
 		} else if a.OnSubmit != nil {
 			a.OnSubmit(d.text, d.markdown)
 		}
-		// 「本轮只读」只随这一条消息；「会话只读」保持到用户关闭。
-		cs.afterSubmit()
 	}
 	stop := func() {
 		if running.Peek() && a.OnStop != nil {
@@ -191,77 +277,19 @@ func sessionComposer(m *Model, a Actions) {
 	}
 
 	ui.Column().Style(s.Gap(components.SpaceXS+2), s.Shrink(0), s.MinWidth(0)).Children(func() {
-		ui.Column().Style(
-			components.InputSurface,
-			s.Padding(components.SpaceS+2, components.SpaceS+2, components.SpaceS, components.SpaceL),
-			s.Gap(components.SpaceXS), s.Shrink(0), s.MinWidth(0),
-		).Children(func() {
-			ta = ui.TextArea(m.Draft).Lines(1, 6).Placeholder("补充要求，Enter 发送…").OnPaste(m.pasteMarkdown).OnSubmit(submit)
+		composerSurface(&ta, func() {
+			ta = ui.TextArea(m.Draft).Lines(1, 6).Placeholder("继续这个话题…").OnPaste(m.pasteMarkdown).OnSubmit(submit)
 			ta.Label("补充要求")
-			ta.OnTextKey(func(k ui.TextKey) bool {
-				// 会话里 Enter 发送、Shift+Enter 换行；组合输入期间不发送（MYGO_SCREENS §1）。
-				if k.Key != ui.KeyEnter || k.Mods&ui.Shift != 0 || k.Mods&ui.Ctrl != 0 {
-					return false
-				}
-				if ta != nil && ta.Composing() {
-					return false
-				}
-				submit()
-				return true
-			})
-			ta.Style(
-				s.MinHeight(composerInputMinHeight), s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightBody),
-				s.Padding(components.SpaceXS+components.GapTight, components.SpaceS-2, components.SpaceXS+components.GapTight, 0),
-				s.Background(s.Transparent), s.TextColor(components.TextColor),
-				s.BorderWidth(0), s.Width(s.Fill),
-			)
-
-			markdownChip(m, draft)
-			ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.MinWidth(0), s.Wrap(true)).Children(func() {
-				readOnlySelect(m)
-				ui.Text("强度").Style(components.MetaText, s.NoWrap(true), s.MarginRight(components.SpaceXS))
-				effortSegmented(m, a, "本轮思考强度").Tooltip(func() string { return m.Effort.Get().Hint() })
-				ui.Spacer()
-
-				// 右侧提示：随运行状态交叉淡化（同一位置，靠右对齐）。
-				ui.ZStack().Style(s.Align(s.End), s.Justify(s.Center), s.MinWidth(0)).Children(func() {
-					ui.Show(running, func() {
-						ui.Row().Style(components.HRow, s.Gap(components.QuietGap), motionCrossFade).Children(func() {
-							components.StatusDot(components.ToneRunning, components.DotSize)
-							ui.Text("运行中，可先写下一条").Style(components.MetaText, s.NoWrap(true))
-						})
-					}, func() {
-						ui.Text("Enter 发送 · Shift+Enter 换行").Style(components.MetaText, s.NoWrap(true), motionCrossFade)
-					})
-				})
-
-				// 发送 / 停止本轮：同位交叉淡化。
-				ui.ZStack().Style(s.Align(s.End), s.Justify(s.Center), s.Shrink(0), s.MarginLeft(components.SpaceXS)).Children(func() {
-					ui.Box().Style(
-						ui.Animate(trCrossFade),
-						s.Opacity(func() float32 {
-							if running.Get() {
-								return 0
-							}
-							return 1
-						}),
-					).IgnoreInput(running).Children(func() {
-						send := components.RoundButton("发送", components.IconSend, true, submit)
-						send.Disabled(func() bool { return !canSubmit.Get() })
-					})
-					ui.Show(running, func() {
-						ui.Box().Style(motionCrossFade).Children(func() {
-							components.ButtonOf(components.ButtonSubtle, "停止本轮", components.IconStop, stop)
-						})
-					})
-				})
-			})
+			chatEnterToSubmit(ta, submit)
+			ta.Style(s.MinHeight(composerInputMinHeight), s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightBody), s.MarginTop(components.SpaceM), s.MarginBottom(components.SpaceXS), s.Padding(0, components.SpaceXL), s.Background(s.Transparent), s.TextColor(components.TextColor), s.BorderWidth(0), s.Width(s.Fill))
+			ui.Show(func() bool { return draft.Get().markdown != "" }, func() { ui.Column().Style(s.PaddingX(components.SpaceL)).Children(func() { markdownChip(m, draft) }) })
+			composerToolbar(m, a, false, canSubmit, submit, stop)
 		})
 		composerStatusBar(m)
 	})
 }
 
-// composerStatusBar 是输入盒下的灰色状态栏：项目 · 模型 · 上下文占用。
+// composerStatusBar 是输入盒下的灰色状态栏：运行提示和上下文占用。
 // 每一段只在快照里有值时出现（上下文没有数据时不显示 0）。
 func composerStatusBar(m *Model) {
 	parts := ui.NewMemoFunc(func() []string {
@@ -270,11 +298,8 @@ func composerStatusBar(m *Model) {
 			return nil
 		}
 		var out []string
-		if d.ProjectName != "" {
-			out = append(out, d.ProjectName)
-		}
-		if d.Model != "" {
-			out = append(out, d.Model)
+		if d.Running() {
+			out = append(out, "运行中，可先写下一条")
 		}
 		if p := d.Usage.Percent(); p >= 0 {
 			out = append(out, "上下文 "+itoa(p)+"%")
@@ -328,17 +353,18 @@ func effortSegmented(m *Model, a Actions, label string) ui.Element {
 	return components.TextSegmented(idx, label, names...)
 }
 
-// sessionReadOnlyMarker 是服务端只读范围的回显（01-natural-dialog.md §02「项目范围始终看得见」）：
-// 打开既有只读会话时，顶部沿用 composer 的 readOnlyMarker 样式显示「会话只读 / 本轮只读」；
-// ReadOnly 为空或 "false" 时不显示。与用户在输入盒选的范围互不覆盖。
+// sessionReadOnlyMarker 是顶部唯一权威的只读状态回显：完全反映服务端已生效策略
+// （"preset" → 预设只读，"session" → 会话只读，"turn" → 本轮只读），不与未提交的本地草稿混淆。
 func sessionReadOnlyMarker(m *Model) {
 	ui.Show(func() bool {
 		d := m.Detail.Get()
-		return d != nil && ReadOnlyScopeOf(d.ReadOnly) != ReadOnlyOff
+		return d != nil && serverReadOnlyLabel(d.ReadOnly) != ""
 	}, func() {
 		ui.Row().Style(components.HRow, s.Gap(components.QuietGap), components.MotionAppear).Children(func() {
 			components.DynamicQuietStatus(
-				func() string { return ReadOnlyScopeOf(field(m.Detail.Get(), func(d *SessionDetail) string { return d.ReadOnly })).Label() },
+				func() string {
+					return serverReadOnlyLabel(field(m.Detail.Get(), func(d *SessionDetail) string { return d.ReadOnly }))
+				},
 				func() components.Tone { return components.TonePending },
 			)
 		})
@@ -348,11 +374,23 @@ func sessionReadOnlyMarker(m *Model) {
 // projectUnavailableBanner 是「项目目录不可用」的中性提示横幅（非阻塞）：告知路径，
 // 不悄悄换目录；用户可以继续阅读与输入（服务端自行拒绝写入）。
 func projectUnavailableBanner(m *Model) {
-	ui.Show(func() bool {
+	unavailable := ui.NewMemo(func() string {
 		d := m.Detail.Get()
-		return d != nil && strings.TrimSpace(d.ProjectUnavailable) != "" && strings.TrimSpace(d.ProjectUnavailable) != m.projectUnavailableDismissed.Get()
-	}, func() {
-		banner("项目目录不可用："+strings.TrimSpace(field(m.Detail.Get(), func(d *SessionDetail) string { return d.ProjectUnavailable }))+"，请在设置里重新选择目录。",
+		if d == nil {
+			return ""
+		}
+		p := strings.TrimSpace(d.ProjectUnavailable)
+		if p == "" || p == m.projectUnavailableDismissed.Get() {
+			return ""
+		}
+		return p
+	})
+	ui.Dynamic(func() {
+		p := unavailable.Get()
+		if p == "" {
+			return
+		}
+		banner("项目目录不可用："+p+"，请在设置里重新选择目录。",
 			components.TonePending, "知道了", func() { m.DismissProjectUnavailable() })
 	})
 }

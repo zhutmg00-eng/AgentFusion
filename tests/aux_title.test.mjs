@@ -364,11 +364,25 @@ test("服务：重启不重复计费 —— 任务记录跨实例生效；queued
   assert.equal(resent.reason, "already_attempted");
   assert.equal(stub2.calls.length, 0, "重启后零新调用（running 已计费）");
 
-  // queued 任务（从未开始）可安全恢复，且恢复也只此一次。
+  // BUG-03 修正后的更严格契约：
+  // 1) 未带 authorized:true 的历史/未配置积压 queued 记录不得恢复（防止重启后批量补跑）；
+  const { store: storeLegacy } = makeService();
+  storeLegacy.state.set("s-legacy-q", {
+    exists: true, title: "历史占位", titleSource: TITLE_SOURCE.AUTO, titleRevision: 1,
+    titleTask: { status: TITLE_TASK_STATUS.QUEUED, triggerSeq: 1, baseRevision: 1, excerpt: "历史未授权内容" },
+  });
+  assert.equal(isTitleTaskResumable(storeLegacy.getTitleState("s-legacy-q").titleTask), false, "未授权历史 queued 任务不得恢复");
+  const stubLegacy = createStubGenerate([{ ok: true, text: "不应生成", stopReason: "stop" }]);
+  const svcLegacy = new TitleService({ store: storeLegacy, generate: stubLegacy.generate, scheduler: new AuxScheduler() });
+  assert.equal(svcLegacy.resumePending("s-legacy-q").resumed, false);
+  await svcLegacy.scheduler.drain();
+  assert.equal(stubLegacy.calls.length, 0, "未授权历史队列零模型调用");
+
+  // 2) 明确授权（authorized:true）且模型一致的 queued 任务（从未开始）可安全恢复，且恢复也只此一次。
   const { store: store3 } = makeService();
   store3.state.set("s3", {
     exists: true, title: "占位", titleSource: TITLE_SOURCE.AUTO, titleRevision: 2,
-    titleTask: { status: TITLE_TASK_STATUS.QUEUED, triggerSeq: 4, baseRevision: 2, excerpt: "用户首条消息内容" },
+    titleTask: { status: TITLE_TASK_STATUS.QUEUED, authorized: true, triggerSeq: 4, baseRevision: 2, excerpt: "用户首条消息内容" },
   });
   assert.equal(isTitleTaskResumable(store3.getTitleState("s3").titleTask), true);
   const stub3 = createStubGenerate([{ ok: true, text: "恢复后的标题", stopReason: "stop" }]);

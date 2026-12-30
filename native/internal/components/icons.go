@@ -34,6 +34,7 @@ const (
 	IconFolder     IconName = "bold/project"
 	IconDoc        IconName = "bold/file"
 	IconAttach     IconName = "bold/attachment"
+	IconArrowUp    IconName = "arrowUp"
 	IconSend       IconName = "solid/send"
 	IconStop       IconName = "solid/stop"
 	IconChevD      IconName = "chevD"
@@ -77,6 +78,7 @@ const (
 const svgHead = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">`
 
 var iconPaths = map[IconName]string{
+	IconArrowUp:  `<path d="M10 17V3M4.5 8.5 10 3l5.5 5.5" stroke-width="2"/>`,
 	IconChevL:    `<path d="M12.5 5 7.5 10 12.5 15"/>`,
 	IconChevU:    `<path d="M5 12.5 10 7.5 15 12.5"/>`,
 	IconFilter:   `<path d="M3.5 5h13M6 10h8M8.5 15h3"/>`,

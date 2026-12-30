@@ -247,6 +247,39 @@ export class AuxScheduler {
   }
 
   /**
+   * Cancel every waiting/ready (and optionally running) task matching `purpose`
+   * (e.g. aux model disabled, switched, or provider changed).
+   * @param {string} purpose
+   * @param {{abortRunning?: boolean}} [options]
+   * @returns {number}
+   */
+  cancelByPurpose(purpose, { abortRunning = true } = {}) {
+    const target = String(purpose ?? "");
+    let count = 0;
+    for (const task of [...this._waiting.values()]) {
+      if (task.purpose === target) {
+        this.cancel(task.taskId, { abortRunning: false });
+        count += 1;
+      }
+    }
+    for (const task of [...this._ready]) {
+      if (task.purpose === target) {
+        this.cancel(task.taskId, { abortRunning: false });
+        count += 1;
+      }
+    }
+    if (abortRunning) {
+      for (const task of [...this._running]) {
+        if (task.purpose === target) {
+          task.controller.abort();
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }
+
+  /**
    * Register the settle sink: `(task, { status, result?, error? })` with status
    * "completed" | "failed" | "cancelled" | "aborted". Sink errors are swallowed.
    * @param {(task: any, outcome: any) => void} callback

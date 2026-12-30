@@ -67,7 +67,7 @@ test("manager: 三道判断端到端 —— 无交付动作、自称完成不收
   assert.equal(ghost.stage, "content");
 
   // ④ 上传资料类别默认不收录（代理标注也不行）。
-  const input = await space.save({ name: "inputs/1-参考资料.md", content: "资料内容", tags: ["input"] });
+  const input = await space.save({ actor: "user", name: "inputs/1-参考资料.md", content: "资料内容", tags: ["input"] });
   const rejectedKind = await deliver(manager, space, { fileId: input.file_id });
   assert.equal(rejectedKind.ok, false);
   assert.equal(rejectedKind.stage, "action");
@@ -395,7 +395,7 @@ test("manager: 用户「加入项目产物」收录上传资料（例外路径�
   const { store, manager } = openWorld("user_add");
   store.upsertHarnessSession({ session_id: "sess-u", title: "用户加料" });
   const space = newSpace(store, "sess-u");
-  const rec = await space.save({ name: "inputs/1-参考资料.md", content: "资料正文", tags: ["input"] });
+  const rec = await space.save({ actor: "user", name: "inputs/1-参考资料.md", content: "资料正文", tags: ["input"] });
 
   // 代理标注：拒绝（输入类别）。
   const agent = await deliver(manager, space, { fileId: rec.file_id, action: DELIVER_ACTION_AGENT });

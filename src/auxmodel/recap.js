@@ -467,24 +467,59 @@ export class RecapService {
 
   /**
    * The user ACTUALLY opened the session (UI event only — never a background
-   * operation). Evaluates the display gate against the PREVIOUS open, then
-   * refreshes the timestamp and remembers a one-time auto expansion.
-   * @param {{sessionId: string}} input
+   * operation). Evaluates the display gate against the PREVIOUS open.
+   *
+   * BUG-05：支持 `commit: false`（由客户端在成功解码并实际展示后再调 `ackSessionOpen` 确认消耗），
+   * 避免请求失败、解码失败或快速切走会话时提前消耗 72h 自动展示资格；
+   * `manual: true` 用于用户手动点击「查看上次整理」，不消耗自动展示状态。
+   *
+   * @param {{sessionId: string, commit?: boolean, manual?: boolean}} input
    * @returns {Promise<{show: boolean, reason: string, recap?: any, stale?: boolean,
    *                    fallback?: string, nextStepDraft?: string}>}
    */
-  async onSessionOpened({ sessionId }) {
+  async onSessionOpened({ sessionId, commit = true, manual = false }) {
     const view = this.store.getRecapView(sessionId);
     if (!view || view.exists === false) return { show: false, reason: "missing_session" };
+    if (manual) {
+      if (!view.recap || typeof view.recap !== "object") {
+        return { show: false, reason: "no_recap", fallback: "last_reply" };
+      }
+      return {
+        show: true,
+        reason: "manual",
+        recap: view.recap,
+        stale: recapIsStale(view.recap, view.lastMessageSeq),
+        nextStepDraft: nextStepDraft(view.recap),
+      };
+    }
     const at = this.now();
     const decision = shouldAutoShowRecap(view, { now: at, config: this.config });
-    // The real open refreshes the timestamp — AFTER the interval was computed.
-    this.store.noteSessionOpened(sessionId, at);
-    if (decision.show) this.store.markRecapAutoShown(sessionId, view.recap.id);
+    if (commit) {
+      // Legacy immediate-commit path (when caller does not use defer_ack + ackSessionOpen).
+      this.store.noteSessionOpened(sessionId, at);
+      if (decision.show) this.store.markRecapAutoShown(sessionId, view.recap.id);
+    }
     return {
       ...decision,
       ...(decision.show ? { nextStepDraft: nextStepDraft(decision.recap) } : {}),
     };
+  }
+
+  /**
+   * 幂等确认展示（BUG-05）：客户端真正解码并把回顾渲染到当前会话后再调用，
+   * 刷新 `lastOpenedAt` 并（在 `shown === true` 时）将 `(sessionId, recapId)` 记为已自动展示。
+   * @param {{sessionId: string, recapId?: string|null, shown?: boolean, openedAt?: number|null}} input
+   */
+  ackSessionOpen({ sessionId, recapId = null, shown = false, openedAt = null } = {}) {
+    const view = this.store.getRecapView(sessionId);
+    if (!view || view.exists === false) return { ok: false, reason: "missing_session" };
+    const at = Number.isFinite(Number(openedAt)) && Number(openedAt) > 0 ? Math.trunc(Number(openedAt)) : this.now();
+    this.store.noteSessionOpened(sessionId, at);
+    const id = typeof recapId === "string" && recapId.trim() ? recapId.trim() : null;
+    if (shown && id) {
+      this.store.markRecapAutoShown(sessionId, id);
+    }
+    return { ok: true, sessionId, lastOpenedAt: at, lastAutoShownRecapId: shown && id ? id : view.lastAutoShownRecapId };
   }
 
   /**
@@ -521,9 +556,13 @@ export class RecapService {
       keep: KEEP.TAIL, // when the input busts the cap, the most recent state wins
     });
     if (!planned.fits) return { generated: false, reason: "budget" };
-    if (!this.budget.canAfford(AUX_PURPOSES.SESSION_SUMMARY, {
-      estimatedInput: planned.estimatedInputTokens,
-    }).ok) return { generated: false, reason: "budget" };
+    const estimate = { estimatedInput: planned.estimatedInputTokens };
+    const reservation = typeof this.budget.reserve === "function"
+      ? this.budget.reserve(AUX_PURPOSES.SESSION_SUMMARY, estimate)
+      : (this.budget.canAfford(AUX_PURPOSES.SESSION_SUMMARY, estimate).ok
+        ? { ok: true, settle: (u) => this.budget.record(AUX_PURPOSES.SESSION_SUMMARY, u), release: () => {} }
+        : { ok: false, reason: "budget" });
+    if (!reservation.ok) return { generated: false, reason: "budget" };
     // Keep-tail compression may have dropped the OLDEST new messages; the
     // record then honestly covers from the last seq still present.
     const coveredSeq = planned.compressed ? this._coveredSeqAfterCompression(messages, plannedInput.coveredSeq, planned.userContent)
@@ -541,10 +580,10 @@ export class RecapService {
         ...(signal ? { signal } : {}),
       });
     } catch (err) {
-      this.budget.record(AUX_PURPOSES.SESSION_SUMMARY, null);
+      reservation.settle(null);
       return { generated: false, reason: signal?.aborted ? "aborted" : `model_error:${String(err?.message || err)}` };
     }
-    this.budget.record(AUX_PURPOSES.SESSION_SUMMARY, result?.usage ?? null);
+    reservation.settle(result?.usage ?? null);
     if (signal?.aborted) return { generated: false, reason: "aborted" };
     if (!result?.ok) return { generated: false, reason: `model_error:${result?.error || "unknown"}` };
     if (result.stopReason && result.stopReason !== "stop") return { generated: false, reason: `incomplete:${result.stopReason}` };

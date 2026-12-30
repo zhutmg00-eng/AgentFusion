@@ -55,7 +55,7 @@ func PhaseHead(num int, name, meta string, tone Tone, current, head bool) ui.Ele
 		HRow, s.Gap(SpaceS), s.MinWidth(0), s.Shrink(0), s.MinHeight(ControlHeight-4),
 		s.MarginTop(top), s.PaddingBottom(SpaceXS),
 	).Children(func() {
-		title := ui.Text("阶段 " + strconv.Itoa(num) + " · " + name).Unselectable().Style(MetaText, s.NoWrap(true))
+		title := ui.Text("阶段 "+strconv.Itoa(num)+" · "+name).Unselectable().Style(MetaText, s.NoWrap(true))
 		if current {
 			title.Style(s.TextColor(Text2Color), s.FontWeight(s.Semibold))
 		}
@@ -141,9 +141,9 @@ func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 		parts := ui.CollapsibleBase(open)
 		parts.Trigger.Label(p.Label).Style(stepTrigger).Children(func() {
 			Icon(p.Icon, IconSm+2, MetaColor)
-			ui.Text(p.Label).Unselectable().Style(stepLabel, s.Shrink(0), s.MaxLines(1), s.MinWidth(0))
+			ui.Text(p.Label).Tooltip(p.Label).Unselectable().Style(stepLabel, s.Shrink(1), s.SingleLine(true), s.MinWidth(0))
 			if p.Target != "" {
-				t := ui.Text(p.Target).Unselectable()
+				t := ui.Text(p.Target).Tooltip(p.Target).Unselectable()
 				if p.Italic {
 					t.Style(stepLabel, s.TextColor(MetaColor), s.Italic(true))
 				} else {
@@ -154,7 +154,8 @@ func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 				ui.Spacer()
 			}
 			if p.Status != "" {
-				QuietStatus(p.Status, p.Tone)
+				QuietDot(p.Tone, DotSize)
+				ui.Text(p.Status).Unselectable().Style(MetaText, s.Shrink(0))
 			}
 			if p.Time != "" {
 				ui.Text(p.Time).Unselectable().Style(styleMonoSmall, s.TextColor(MetaColor))

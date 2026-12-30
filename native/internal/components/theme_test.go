@@ -215,12 +215,12 @@ func hexA(t *testing.T, h string) float64 {
 // 箭头色、顶部细高光。层次表只允许在这里集中改值。
 func TestLightHierarchyTokens(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		p        palette
-		accent   string
-		ambA     float64 // 环境光不透明度
-		nearA    float64 // 聚焦近光
-		farA     float64 // 聚焦远光
+		name   string
+		p      palette
+		accent string
+		ambA   float64 // 环境光不透明度
+		nearA  float64 // 聚焦近光
+		farA   float64 // 聚焦远光
 	}{{
 		name: "light", p: light, accent: accentLight,
 		ambA: 0.05, nearA: 0.10, farA: 0.05,
@@ -308,11 +308,15 @@ func abs64(v float64) float64 {
 // TestLightContrast：04-light-polish §03 的对比度验收——渐变上的图标按最弱位置复测
 // （≥ 3:1）；环境光叠在窗口底上后正文仍 ≥ 4.5:1（按区间上限复测更严格）。
 func TestLightContrast(t *testing.T) {
-	// 浅色：白箭头在渐变最弱端（最深一档 #2D6CA8）上 ≥ 3:1。
-	if r := contrast(t, "#FFFFFF", "#2D6CA8"); r < 3 {
-		t.Errorf("浅色白箭头在 #2D6CA8 上对比度 %.2f < 3", r)
+	for _, pair := range [][2]string{
+		{"#FFFFFF", "#387FBE"}, {"#FFFFFF", "#2D6CA8"},
+		{"#788DA9", light.Layer}, {"#588CBB", dark.Layer},
+		{accentLight, light.Layer}, {accentDark, dark.Layer},
+	} {
+		if r := contrast(t, pair[0], pair[1]); r < 3 {
+			t.Errorf("箭头或焦点边界 %s 在 %s 上对比度 %.2f < 3", pair[0], pair[1], r)
+		}
 	}
-	// 深色：#0E1A26 箭头在两端上 ≥ 3:1（浅端才是深字的最弱位置）。
 	for _, bg := range []string{"#84BFF1", "#5CA3E3"} {
 		if r := contrast(t, "#0E1A26", bg); r < 3 {
 			t.Errorf("深色箭头在 %s 上对比度 %.2f < 3", bg, r)
@@ -320,9 +324,9 @@ func TestLightContrast(t *testing.T) {
 	}
 	// 环境光按区间上限（浅 8% / 深 10%）叠加在窗口底后，正文与次要文字仍 ≥ 4.5:1。
 	for _, tc := range []struct {
-		name                  string
-		p                     palette
-		ambient, text, text3  string
+		name                 string
+		p                    palette
+		ambient, text, text3 string
 	}{{"light", light, "#82B8E8", "#1F1F22", "#68686D"}, {"dark", dark, "#568FCA", "#EDEDF0", "#9A9AA0"}} {
 		for _, a := range []float64{0.05, 0.08, 0.06, 0.10} {
 			if tc.name == "light" && a > 0.08 {

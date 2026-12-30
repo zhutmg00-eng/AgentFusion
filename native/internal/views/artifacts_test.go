@@ -213,6 +213,21 @@ func TestArtifactsProjectPageFilter(t *testing.T) {
 	if err := tt.Click("移除"); err != nil {
 		t.Fatal(err)
 	}
+	if removed != "" || !tt.HasText("会话文件和历史版本会保留") {
+		t.Fatal("缺少移除确认")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	if removed != "" {
+		t.Fatal("取消后仍移除")
+	}
+	if err := tt.Click("移除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if err := tt.Click("确认移除"); err != nil {
+		t.Fatal(err)
+	}
 	if removed == "" {
 		t.Error("移除应带回成果 ID")
 	}
@@ -309,7 +324,7 @@ func TestRecapCardRenders(t *testing.T) {
 	tt := openTester(t, m, a, 1320, 860)
 	defer tt.Close()
 	tt.Advance(100 * time.Millisecond)
-	for _, want := range []string{"上次整理", "截至上次整理", "已完成", "完成发布清单", "待确认", "两项需要复测", "你安排的下一步", "补充重连场景", "发布清单.md"} {
+	for _, want := range []string{"上次整理", "截至上次整理", "已完成", "完成发布清单", "待确认", "两项需要复测", "上次做到哪了", "下一步", "查看依据", "补充重连场景", "发布清单.md"} {
 		if !tt.HasText(want) {
 			t.Errorf("回顾卡缺 %q: %q", want, tt.Texts())
 		}

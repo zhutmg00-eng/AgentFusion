@@ -222,7 +222,7 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | --- | --- |
 | 时间轴网格（耗时列 \| 轨道列 \| 内容） | `RailTimeW 60` · `RailGutterW 28` · `RailLine 2` · `RailNode = GlyphSm` · `RailNodeTop 16` · `RailPhaseSquare 20` · `RailContentPad = SpaceS` · `RailRowGap = SpaceS+2` · `RailStepH = ControlHeight` · `RailBarW 3` |
 | 步进条 | `StepperHeight 40` · `StepperNode 22` · `StepperGlyph = GlyphLg` · `StepperConnectorMin = SpaceS` |
-| 并行车道 | `LaneForkH 28` · `LaneGap = SpaceS+2` · `LaneMax 3` · `LaneLineW 2` / `LaneLineThinW 1.4` · `LaneBundleStep 5` · `LaneDash 4` / `LaneDashGap 3` · `LaneCardMinW 200` · `LaneJoinDot 3.5` |
+| 并行车道 | `LaneForkH 28` · `LaneGap = SpaceS+2` · `LaneMax 3` · `LaneLineW 2` / `LaneLineThinW 1.4` · `LaneBundleStep 5` · `LaneDash 4` / `LaneDashGap 3` · `LaneCardMinW 172` · `LaneJoinDot 3.5` |
 | 动效 | `MotionApprovalPage`、`MotionHalo`、`MotionFill`、`MotionLaneAppear`（§6.2a） |
 
 ### 9.3 表单共享令牌（`components/formkit.go`，PR10 → PR11 上移）
@@ -250,13 +250,17 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | `WashColor` / `WashSurface` | 浅色 #F1F1F3、深色 #2C2C30；圆角 12，无描边无阴影 | 子代理卡、审批卡、检查器分组、我的要求、收件箱卡、执行回顾、验收卡 |
 | `NavSelectedColor` / `RowSelected`（= `ListRowSelected`） | 浅色 #E8E8EB、深色 #323237（实色） | 左栏入口与任务行、设置导航、图标栏 |
 | `MetaColor` / `MetaText` | = `Text3Color`；12 / 16 常规 | 一切元信息：时间、耗时、计数、状态说明、分组标题、状态栏 |
-| `InputSurface` | 卡片色 + 1 DIP `StrokeColor` + `RadiusInput 16`，聚焦加深描边 | 会话输入盒、新任务大输入盒 |
+| `InputSurface` / `InputEdgeColor` | `LayerColor`、1 DIP `StrokeColor`、圆角 16。聚焦描边浅 #788DA9、深 #588CBB，键盘另加 2 DIP 强调色实线环 | 首轮与追问共用 |
+| `TrFocusHalo` / `AmbientLight` | 近光模糊 8、外扩 1，浅 10% 深 13%。远光模糊 28、外扩 2，浅 5% 深 7%。环境光 900 × 400，浅 #82B8E8 5%、深 #568FCA 6% | 聚焦过渡 180 ms。只有新对话在盒顶后方叠环境光，高对比关闭装饰光 |
+| `QuietDot` | 与状态点使用相同形状和色值，省去光晕 | 导航、普通步骤 |
+| `LaneCardMinW` | 172 DIP，含两道 10 DIP 间距时三列共需 536 DIP | 由并行调用与运行标识确定成员，最多三列，空间不足时换行 |
 | `StatusDot` / `DynamicStatusDot` / `DrawDot` | `DotSize 8`：未开始灰虚环、运行中蓝环 + 圆心，需要我 / 待验收 / 完成 / 失败为各自低饱和点色实心点（见下表 `Dot*Color`） | 左栏任务行、车道、审批、阶段头、步骤状态 |
 | `QuietStatus` / `DynamicQuietStatus` | 小圆点 + `QuietGap 6` + 灰字 | 替代彩色 `StatusBadge`：顶栏状态、车道状态、连接状态、收件箱类别 |
 | `MetaCount` | 灰字数字，逐位滚动 | 替代彩色 `CountBadge`：分组计数、审阅队列、检查器计数 |
 | `SectionHeading` | 灰色小字 + 细分隔线 | 分段标题 |
-| `TextSegmented` | 无底色文字分段，选中强调蓝（AccentText）半粗 + 2 DIP 强调蓝下划线滑动 | 思考强度（会话输入、新任务） |
-| `RoundButton` | `SendButtonSize 32` 圆形，强调蓝实底；禁用 28% 不透明 | 发送 |
+| `TextSegmented` | 无底色文字分段，选中强调蓝（AccentText）半粗 + 2 DIP 强调蓝下划线滑动 | 思考强度（会话输入、新对话） |
+| `RoundButton` / `IconArrowUp` | 32 DIP 圆形。浅色 #387FBE → #2D6CA8 配白箭头，深色 #84BFF1 → #5CA3E3 配 #0E1A26。禁用 28% 不透明，去掉高光和投影 | 发送，运行时原位切换为停止 |
+| `newTaskMaxWidth` / `composerCompactWidth`（视图私有） | 首轮上限 760 DIP，工具行可用宽度不足 600 DIP 时将强度分段收成菜单 | 以实际容器为准，项目与模型单行缩略，权限和发送保留 |
 | `DotRunningColor` / `DotNeedsMeColor` / `DotReviewColor` / `DotDoneColor` / `DotFailedColor` | 浅色 #4587C8 / #A27F48 / #6B7F96 / #618F70 / #BC6B6B；深色 #6AAEEA / #C9A774 / #9DB0C6 / #8DB89A / #D68E8E | 状态小圆点：与 Alma 蓝同明度的低饱和一组；待验收用石板蓝（不与完成绿撞色）。浅色在 Layer 上 3.6–4.1、在选中行上 ≥ 3.0；深色 ≥ 4.9 |
 | 尺寸 | `RadiusRow 8` · `NavRowHeight 32` · `NavRowPadX 10` · `WashPadY 12 × WashPadX 14` · `StepperDot 14` | 左栏行、步骤行、浅底块、步进条 |
 | 图标 | `IconTrash`、`IconRename`、`IconWrench`（与现有线框同 20 网格、1.5 线宽） | 会话头图标按钮、折叠行 |

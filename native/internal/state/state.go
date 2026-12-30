@@ -20,20 +20,23 @@ import (
 
 // SessionSummary is the session list row.
 type SessionSummary struct {
-	SessionID    string   `json:"session_id"`
-	ID           string   `json:"id"`
-	Title        string   `json:"title"`
-	State        string   `json:"state"`
-	ActiveTurnID string   `json:"active"`
-	Busy         bool     `json:"busy"`
-	ProjectID    *string  `json:"project_id"`
-	UpdatedAt    string   `json:"updated_at"`
-	LastPreview  string   `json:"last_preview"`
-	MessageCount int      `json:"message_count"`
+	SessionID    string  `json:"session_id"`
+	ID           string  `json:"id"`
+	Title        string  `json:"title"`
+	State        string  `json:"state"`
+	ActiveTurnID string  `json:"active"`
+	Busy         bool    `json:"busy"`
+	ProjectID    *string `json:"project_id"`
+	UpdatedAt    string  `json:"updated_at"`
+	LastPreview  string  `json:"last_preview"`
+	MessageCount int     `json:"message_count"`
 }
 
 // TimelineItem is one block of a message or of a live turn.
 type TimelineItem struct {
+	// Display metadata from existing subagent events. Never persisted.
+	Mode, Activity, Result, Model, Status string `json:"-"`
+
 	Type        string `json:"type"` // text | tool | subagent
 	Text        string `json:"text"`
 	ToolCallID  string `json:"tool_call_id"`
@@ -436,6 +439,15 @@ func applySessionEvent(s Snapshot, sessionID, kind string, payload json.RawMessa
 
 // TurnEventPayload is the ephemeral session.<id>.turn_event payload.
 type TurnEventPayload struct {
+	Mode   string          `json:"mode"`
+	Status string          `json:"status"`
+	Model  string          `json:"model"`
+	Result json.RawMessage `json:"result"`
+	Event  struct {
+		Type string `json:"type"`
+		Tool string `json:"tool"`
+	} `json:"event"`
+
 	Type        string          `json:"type"`
 	Kind        string          `json:"kind"`
 	TurnID      string          `json:"turn_id"`
@@ -467,6 +479,10 @@ func (s Snapshot) MergeLive(sessionID string, payload json.RawMessage) ([]LiveTu
 	switch p.Type {
 	case "stream":
 		if p.Delta == "" {
+			return s.Live, -1
+		}
+	case "subagent_activity":
+		if p.RunID == "" || p.Event.Tool == "" || p.Event.Type != "tool_start" {
 			return s.Live, -1
 		}
 	case "text_segment", "tool_start", "tool_end", "subagent_started", "subagent_finished":
@@ -532,10 +548,24 @@ func (s Snapshot) MergeLive(sessionID string, payload json.RawMessage) ([]LiveTu
 			item.Done = true
 			break
 		}
+	case "subagent_activity":
+		for i := range live.Timeline {
+			item := &live.Timeline[i]
+			if item.Type == "subagent" && item.RunID == p.RunID && !item.Done {
+				item.Activity = p.Event.Tool
+				return next, idx
+			}
+		}
+		return s.Live, -1
 	case "subagent_started":
+		for _, item := range live.Timeline {
+			if p.RunID != "" && item.Type == "subagent" && item.RunID == p.RunID {
+				return s.Live, -1
+			}
+		}
 		live.Timeline = append(live.Timeline, TimelineItem{
 			Type: "subagent", ToolCallID: toolCallID, RunID: p.RunID,
-			Name: p.Agent, Text: p.Task, Done: false,
+			Name: p.Agent, Text: p.Task, Mode: p.Mode, Done: false,
 		})
 	case "subagent_finished":
 		for i := len(live.Timeline) - 1; i >= 0; i-- {
@@ -549,6 +579,11 @@ func (s Snapshot) MergeLive(sessionID string, payload json.RawMessage) ([]LiveTu
 			ok := isEmptyJSON(p.Error)
 			item.OK = &ok
 			item.Done = true
+			item.Status, item.Model = p.Status, p.Model
+			_ = json.Unmarshal(p.Result, &item.Result)
+			if msg, ok := p.Error.(string); ok && msg != "" {
+				item.Result = msg
+			}
 			item.MS = p.MS
 			break
 		}

@@ -18,6 +18,11 @@ func TestShotsRestraint(t *testing.T) {
 				if !tt.HasText("需要审批 · 写入项目文件") || !tt.HasText("已执行 6 个步骤") {
 					t.Errorf("会话缺内容: %q", tt.Texts())
 				}
+				for _, want := range []string{"子代理 worker", "子代理 explore", "子代理 reviewer", "请求写入 settings.go", "已返回", "进行中", "worker 等待审批"} {
+					if !tt.HasText(want) {
+						t.Errorf("缺少 %s", want)
+					}
+				}
 				if tt.HasText("主代理结论") {
 					t.Errorf("自然时间轴不应有「主代理结论」卡头: %q", tt.Texts())
 				}
@@ -39,6 +44,15 @@ func TestShotsRestraint(t *testing.T) {
 				writeShot(t, tt, "after-newtask"+mode.suffix+".png")
 				if !tt.HasText("等你处理") {
 					t.Errorf("新任务页缺内容: %q", tt.Texts())
+				}
+				if err := tt.Click("等你处理"); err != nil {
+					t.Fatal(err)
+				}
+				writeShot(t, tt, "after-inbox"+mode.suffix+".png")
+				for _, item := range []string{"去审批 迁移设置页到原生视图", "复核项目目录权限", "整理新版交付清单"} {
+					if !tt.HasText(item) {
+						t.Errorf("缺少待办 %s", item)
+					}
 				}
 				tt.Close()
 			}

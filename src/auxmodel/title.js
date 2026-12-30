@@ -44,8 +44,8 @@ import { AUX_PURPOSES } from "../kernel/model/gateway.js";
 import { AuxBudget } from "./budget.js";
 import { AuxScheduler } from "./scheduler.js";
 
-/** Where a session title came from. Manual/API are LOCKED — auto results never overwrite them. */
-export const TITLE_SOURCE = Object.freeze({ AUTO: "auto", MANUAL: "manual", API: "api" });
+/** Where a session title came from. Manual/API/Legacy are LOCKED — auto results never overwrite them. */
+export const TITLE_SOURCE = Object.freeze({ AUTO: "auto", MANUAL: "manual", API: "api", LEGACY: "legacy" });
 
 /** Lifecycle of the once-per-session title attempt. */
 export const TITLE_TASK_STATUS = Object.freeze({
@@ -280,6 +280,12 @@ export function canApplyAutoTitle(state, { baseRevision }) {
   return { ok: true };
 }
 
+const ATTACHMENT_PLACEHOLDER_PATTERN = /^\s*已添加\s+\d+\s+份资料\s*$/;
+
+function isAttachmentPlaceholder(title) {
+  return ATTACHMENT_PLACEHOLDER_PATTERN.test(String(title ?? ""));
+}
+
 /**
  * Trigger decision for a saved user turn — the pure core of the service.
  * @param {any} state          Current title state (null = session deleted).
@@ -290,15 +296,29 @@ export function canApplyAutoTitle(state, { baseRevision }) {
  */
 export function planTitleTrigger(state, turn) {
   if (!state || state.exists === false) return { action: "none", reason: "missing_session" };
-  if (state.titleSource === TITLE_SOURCE.MANUAL || state.titleSource === TITLE_SOURCE.API) {
+  if (state.titleSource !== TITLE_SOURCE.AUTO) {
     return { action: "none", reason: "locked" };
   }
   // Once per session, restart-safe: ANY task record blocks further attempts,
   // so a resend or a restart never triggers (or bills) a second naming.
   if (state.titleTask) return { action: "none", reason: "already_attempted" };
   const effective = effectiveTitleText(turn);
+  const localTitle = localTitleForTurn(turn);
+  // BUG-08 兜底保护：已错误迁移成 title_source='auto'、无 titleTask 的历史会话，若已有早于本轮的消息
+  // 且非空标题不是问候/纯附件占位也不是本轮首句占位，则视为来源不明的历史标题，禁止自动覆盖。
+  const existingTitle = String(state.title ?? "").trim();
+  const turnSeq = Number(turn?.seq) || 0;
+  const firstSeq = state.firstMessageSeq === null || state.firstMessageSeq === undefined ? null : Number(state.firstMessageSeq);
+  if (
+    existingTitle
+    && !isAttachmentPlaceholder(existingTitle)
+    && !isGreetingOnly(existingTitle)
+    && Number.isFinite(firstSeq) && firstSeq > 0 && turnSeq > firstSeq
+    && existingTitle !== localTitle
+  ) {
+    return { action: "none", reason: "legacy_title_protected" };
+  }
   if (!effective) {
-    const localTitle = localTitleForTurn(turn);
     if (!localTitle) return { action: "none", reason: "no_text" };
     // Attachment-only ("已添加 N 份资料") or greeting-only round: local
     // placeholder, ZERO model calls, the attempt is NOT consumed.
@@ -310,21 +330,34 @@ export function planTitleTrigger(state, turn) {
   }
   return {
     action: "generate",
-    localTitle: localTitleForTurn(turn) || effective.slice(0, TITLE_LIMITS.localChars),
-    triggerSeq: Number(turn?.seq) || 0,
+    localTitle: localTitle || effective.slice(0, TITLE_LIMITS.localChars),
+    triggerSeq: turnSeq,
     baseRevision: Number(state.titleRevision) || 0,
   };
 }
 
 /**
- * True when a persisted task may be re-enqueued after a restart: only QUEUED
- * tasks are known to have never started (never billed). A RUNNING task was
- * already in flight when the process died — re-running it would bill twice.
+ * True when a persisted task may be re-enqueued after a restart:
+ * - Only QUEUED tasks that were explicitly authorized when an aux model WAS
+ *   configured (`authorized === true`) may resume; legacy/unconfigured queued
+ *   records without `authorized === true` are refused (BUG-03).
+ * - When `currentAuth` is supplied, modelId / provider / gatewayUrl recorded on
+ *   the task must still match the active aux configuration.
+ * - A RUNNING task was already in flight when the process died — re-running it
+ *   would bill twice.
  * @param {any} task
+ * @param {{modelId?: string, provider?: string, gatewayUrl?: string}|null} [currentAuth]
  * @returns {boolean}
  */
-export function isTitleTaskResumable(task) {
-  return Boolean(task) && task.status === TITLE_TASK_STATUS.QUEUED;
+export function isTitleTaskResumable(task, currentAuth = null) {
+  if (!task || task.status !== TITLE_TASK_STATUS.QUEUED) return false;
+  if (task.authorized !== true) return false;
+  if (currentAuth && typeof currentAuth === "object") {
+    if (task.modelId && currentAuth.modelId !== undefined && task.modelId !== currentAuth.modelId) return false;
+    if (task.provider && currentAuth.provider !== undefined && task.provider !== currentAuth.provider) return false;
+    if (task.gatewayUrl && currentAuth.gatewayUrl !== undefined && task.gatewayUrl !== currentAuth.gatewayUrl) return false;
+  }
+  return true;
 }
 
 /* -------------------------------------------------------------- service */
@@ -345,7 +378,7 @@ export class TitleService {
    * @param {AuxBudget} [options.budget]           Defaults to a fresh trial budget.
    * @param {() => number} [options.now]
    */
-  constructor({ store, generate = null, scheduler = null, budget = null, now = () => Date.now() } = {}) {
+  constructor({ store, generate = null, scheduler = null, budget = null, now = () => Date.now(), getAuth = null } = {}) {
     if (!store || typeof store.getTitleState !== "function" || typeof store.compareAndSaveTitle !== "function") {
       throw new TypeError("TitleService 需要 getTitleState()/compareAndSaveTitle() 的 store 适配器");
     }
@@ -354,6 +387,17 @@ export class TitleService {
     this.scheduler = scheduler ?? new AuxScheduler();
     this.budget = budget ?? new AuxBudget();
     this.now = typeof now === "function" ? now : () => Date.now();
+    this.getAuth = typeof getAuth === "function" ? getAuth : null;
+  }
+
+  _currentAuth() {
+    if (!this.getAuth) return null;
+    try {
+      const a = this.getAuth();
+      return a && typeof a === "object" ? a : null;
+    } catch {
+      return null;
+    }
   }
 
   /** Scheduler task id of a session's title attempt. */
@@ -378,13 +422,31 @@ export class TitleService {
         : { action: "none", reason: "write_failed" };
     }
     // action === "generate": local placeholder first (shown immediately), then
-    // the attempt record, then the queued model call.
+    // the attempt record, then (ONLY when aux model is configured) the queued model call.
     const revised = this._writeLocalTitle(sessionId, state, plan.localTitle);
     const baseRevision = revised ? revised.titleRevision : Number(state.titleRevision) || 0;
+    if (!this.generate) {
+      // BUG-03：未配置辅助模型时绝不落库 status=queued，改为 skipped 防止后续配置/重启批量补跑历史会话。
+      const skippedTask = {
+        status: TITLE_TASK_STATUS.SKIPPED,
+        triggerSeq: plan.triggerSeq,
+        baseRevision,
+        reason: "aux_model_not_configured",
+        updatedAt: this.now(),
+      };
+      const saved = this._compareAndSave(sessionId, baseRevision, { titleTask: skippedTask });
+      if (!saved.ok) return { action: "none", reason: saved.reason };
+      return { action: "local_only", localTitle: plan.localTitle, reason: "aux_model_not_configured" };
+    }
     const request = buildTitleRequest(turn);
     const planned = this.budget.planRequest(AUX_PURPOSES.TITLE, { system: request.system, userContent: request.userContent });
+    const auth = this._currentAuth();
     const task = {
       status: planned.fits ? TITLE_TASK_STATUS.QUEUED : TITLE_TASK_STATUS.FAILED,
+      authorized: planned.fits ? true : false,
+      ...(auth?.modelId ? { modelId: String(auth.modelId) } : {}),
+      ...(auth?.provider ? { provider: String(auth.provider) } : {}),
+      ...(auth?.gatewayUrl ? { gatewayUrl: String(auth.gatewayUrl) } : {}),
       triggerSeq: plan.triggerSeq,
       baseRevision,
       excerpt: planned.userContent,
@@ -393,7 +455,7 @@ export class TitleService {
     };
     const saved = this._compareAndSave(sessionId, baseRevision, { titleTask: task });
     if (!saved.ok) return { action: "none", reason: saved.reason };
-    if (!planned.fits || !this.generate) return { action: "local_only", localTitle: plan.localTitle, reason: planned.fits ? "aux_model_not_configured" : planned.reason };
+    if (!planned.fits) return { action: "local_only", localTitle: plan.localTitle, reason: planned.reason };
     const taskId = this.taskIdOf(sessionId);
     this.scheduler.enqueue({
       taskId,
@@ -471,8 +533,24 @@ export class TitleService {
     const state = this.store.getTitleState(sessionId);
     if (!state || state.exists === false) return { resumed: false, reason: "missing_session" };
     if (!state.titleTask) return { resumed: false, reason: "no_task" };
-    if (!isTitleTaskResumable(state.titleTask)) return { resumed: false, reason: state.titleTask.status };
+    if (state.titleSource !== TITLE_SOURCE.AUTO) return { resumed: false, reason: "locked" };
     if (!this.generate) return { resumed: false, reason: "aux_model_not_configured" };
+    const auth = this._currentAuth();
+    if (!isTitleTaskResumable(state.titleTask, auth)) {
+      if (state.titleTask.status === TITLE_TASK_STATUS.QUEUED) {
+        // 旧库未授权积压队列或模型/服务商已变更：标记为 skipped，绝不静默补跑。
+        this._compareAndSave(sessionId, Number(state.titleRevision) || 0, {
+          titleTask: {
+            ...state.titleTask,
+            status: TITLE_TASK_STATUS.SKIPPED,
+            reason: state.titleTask.authorized === true ? "aux_config_changed" : "legacy_unconfigured_backlog",
+            updatedAt: this.now(),
+          },
+        });
+        return { resumed: false, reason: state.titleTask.authorized === true ? "aux_config_changed" : "unauthorized" };
+      }
+      return { resumed: false, reason: state.titleTask.status };
+    }
     this.scheduler.enqueue({
       taskId: this.taskIdOf(sessionId),
       sessionId,
@@ -480,6 +558,24 @@ export class TitleService {
       run: ({ signal }) => this._runGeneration({ sessionId, signal }),
     });
     return { resumed: true };
+  }
+
+  /**
+   * 禁用辅助模型、切换辅助模型或切换服务商时，取消所有待执行/在途标题任务，
+   * 并将持久化表中不再匹配当前配置的 queued 任务结算为 skipped。
+   */
+  invalidatePending({ reason = "aux_config_changed", sessionIds = [] } = {}) {
+    this.scheduler.cancelByPurpose?.(AUX_PURPOSES.TITLE, { abortRunning: true });
+    const auth = this._currentAuth();
+    for (const sid of sessionIds || []) {
+      const state = this.store.getTitleState(sid);
+      const task = state?.titleTask;
+      if (!state?.exists || !task || task.status !== TITLE_TASK_STATUS.QUEUED) continue;
+      if (this.generate && isTitleTaskResumable(task, auth)) continue;
+      this._compareAndSave(sid, Number(state.titleRevision) || 0, {
+        titleTask: { ...task, status: TITLE_TASK_STATUS.SKIPPED, reason, updatedAt: this.now() },
+      });
+    }
   }
 
   /**
@@ -508,17 +604,25 @@ export class TitleService {
   async _runGeneration({ sessionId, signal }) {
     const state0 = this.store.getTitleState(sessionId);
     if (!state0 || state0.exists === false) return { applied: false, reason: "missing_session" };
+    if (state0.titleSource !== TITLE_SOURCE.AUTO) return { applied: false, reason: "locked" };
     const task = state0.titleTask;
     if (!task || task.status !== TITLE_TASK_STATUS.QUEUED) return { applied: false, reason: "not_queued" };
+    const auth = this._currentAuth();
+    if (!this.generate || !isTitleTaskResumable(task, auth)) {
+      const reason = !this.generate ? "aux_model_not_configured" : "aux_config_changed";
+      this._compareAndSave(sessionId, Number(state0.titleRevision) || 0, {
+        titleTask: { ...task, status: TITLE_TASK_STATUS.SKIPPED, reason, updatedAt: this.now() },
+      });
+      return { applied: false, reason };
+    }
     // Consume the attempt: queued → running is the billing commitment point.
     const running = this._compareAndSave(sessionId, Number(state0.titleRevision) || 0, {
       titleTask: { ...task, status: TITLE_TASK_STATUS.RUNNING, updatedAt: this.now() },
     });
     if (!running.ok) return { applied: false, reason: running.reason };
 
-    /** Mark the attempt failed (never over a SKIPPED lock record); settle usage. */
-    const fail = (reason, usage) => {
-      if (usage) this.budget.record(AUX_PURPOSES.TITLE, usage);
+    /** Mark the attempt failed (never over a SKIPPED lock record). */
+    const fail = (reason) => {
       const latest = this.store.getTitleState(sessionId);
       const currentTask = latest?.titleTask;
       if (latest && currentTask && currentTask.status === TITLE_TASK_STATUS.RUNNING) {
@@ -530,7 +634,12 @@ export class TitleService {
     };
 
     if (!this.generate) return fail("aux_model_not_configured");
-    if (!this.budget.canAfford(AUX_PURPOSES.TITLE).ok) return fail("budget");
+    const reservation = typeof this.budget.reserve === "function"
+      ? this.budget.reserve(AUX_PURPOSES.TITLE)
+      : (this.budget.canAfford(AUX_PURPOSES.TITLE).ok
+        ? { ok: true, settle: (u) => this.budget.record(AUX_PURPOSES.TITLE, u), release: () => {} }
+        : { ok: false, reason: "budget" });
+    if (!reservation.ok) return fail("budget");
 
     /** @type {{ok: boolean, text?: string, stopReason?: string|null, usage?: any}} */
     let result;
@@ -543,8 +652,10 @@ export class TitleService {
         ...(signal ? { signal } : {}),
       });
     } catch (err) {
+      reservation.settle(null);
       return fail(signal?.aborted ? "aborted" : `model_error:${String(err?.message || err)}`);
     }
+    reservation.settle(result?.usage ?? null);
 
     // Late-result protection FIRST (§02 防止迟到的结果覆盖用户操作): a manual
     // rename / API title / revision move that landed while the call was in
@@ -552,11 +663,10 @@ export class TitleService {
     // that was only triggered BY that rename.
     const current = this.store.getTitleState(sessionId);
     const guard = canApplyAutoTitle(current, { baseRevision: task.baseRevision });
-    if (!guard.ok) return fail(guard.reason, result?.usage);
-    if (signal?.aborted) return fail("aborted", result?.usage);
-    if (!result?.ok) return fail(`model_error:${result?.error || "unknown"}`, result?.usage);
-    if (result.stopReason && result.stopReason !== "stop") return fail(`incomplete:${result.stopReason}`, result?.usage);
-    this.budget.record(AUX_PURPOSES.TITLE, result.usage);
+    if (!guard.ok) return fail(guard.reason);
+    if (signal?.aborted) return fail("aborted");
+    if (!result?.ok) return fail(`model_error:${result?.error || "unknown"}`);
+    if (result.stopReason && result.stopReason !== "stop") return fail(`incomplete:${result.stopReason}`);
     const clean = sanitizeGeneratedTitle(result.text);
     if (!clean.ok) return fail(`title_${clean.reason}`);
 

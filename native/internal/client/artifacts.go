@@ -121,7 +121,9 @@ type ArtifactVersion struct {
 	Version     int    `json:"version"`
 	TurnID      string `json:"turn_id"`
 	Seq         int    `json:"seq"`
+	MessageSeq  int    `json:"message_seq"`
 	Storage     string `json:"storage"`
+	StoragePath string `json:"storage_path"`
 	Path        string `json:"path"`
 	ContentHash string `json:"content_hash"`
 	Size        int64  `json:"size"`

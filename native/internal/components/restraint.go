@@ -126,9 +126,13 @@ func (e *Effects) FarShadowOn() bool {
 }
 
 // MotionPoseOn 报告位移动画（悬停微抬、新产物上移）是否开：第 3 档前。
-// 系统「减少动效」不必在这里判断：MyGo 对 Pose/Position/Size 的过渡已直接压成立即到位。
+// 减少动态效果时连最终的偏移和缩放也不应用。
 func (e *Effects) MotionPoseOn() bool {
-	return e.level.Get().MotionPose()
+	c := e.ctx
+	if c == nil {
+		c = ui.Current()
+	}
+	return e.level.Get().MotionPose() && !c.Preferences().ReduceMotion
 }
 
 // LightEffects 是包级默认配置：组件层小件（InputSurface、RoundButton、ArtifactCard、
@@ -182,15 +186,17 @@ var (
 
 	// WashSurface 是浅底分组块：WashColor + 圆角 12，没有描边与阴影。
 	WashSurface = s.Of(s.Background(WashColor), s.BorderWidth(0), s.Radius(RadiusCard))
-	// InputSurface 是输入盒（04-light-polish §02）：卡片色 + 1 DIP 控件线 + 圆角 16。
+	// InputEdgeColor 避免鼠标聚焦时细边抢过键盘环。
+	InputEdgeColor = s.LightDark(s.Hex("#788DA9"), s.Hex("#588CBB"))
+	// InputSurface 是输入盒（04-light-polish §02）：内容层色 + 1 DIP 控件线 + 圆角 16。
 	// 聚焦时描边加深一档，并同步叠上柔光（近层 8 DIP 模糊 1 DIP 外扩；远层 28 DIP 模糊
 	// 2 DIP 外扩随降级第 2 档关闭）；光挂在 FocusWithin 上，鼠标离开但焦点仍在时保持。
 	// 键盘焦点环由 InputFocusRing(ta) 接线；失焦同样 180 ms 过渡回中性，不来回闪动。
 	// 高对比下柔光全关，只留加深的描边（系统可辨认边界）。
 	InputSurface = s.Of(
-		s.Background(CardColor), s.BorderWidth(1), s.BorderColor(StrokeColor), s.Radius(RadiusInput),
+		s.Background(LayerColor), s.BorderWidth(1), s.BorderColor(StrokeColor), s.Radius(RadiusInput),
 		ui.Animate(TrFocusHalo),
-		s.FocusWithin(s.BorderColor(StrokeStrongColor)),
+		s.FocusWithin(s.BorderColor(InputEdgeColor)), s.When(LightEffects.HighContrastOn, s.FocusWithin(s.BorderColor(AccentColor))),
 		s.When(LightEffects.DecorLightOn, s.FocusWithin(inputGlowNear)),
 		s.When(LightEffects.FarShadowOn, s.FocusWithin(inputGlowBoth)),
 	)
@@ -278,7 +284,12 @@ func DrawDot(p *ui.Painter, r ui.Rect, t Tone) {
 	drawDotShape(p, r, t)
 }
 
-// StatusDot 是 size DIP 的状态小圆点（固定状态）。它总和灰色状态文字或分组标题一起出现。
+// QuietDot 用于侧栏和工具记录，不画外发光。
+func QuietDot(t Tone, size float32) ui.Element {
+	return ui.Box().Style(s.Width(size), s.Height(size), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) { drawDotShape(p, r, t) })
+}
+
+// StatusDot 是 size DIP 的状态小圆点（固定状态）。
 func StatusDot(t Tone, size float32) ui.Element {
 	return ui.Box().Style(s.Width(size), s.Height(size), s.Shrink(0)).Draw(func(p *ui.Painter, r ui.Rect) {
 		DrawDot(p, r, t)
@@ -352,7 +363,7 @@ func RoundButton(label string, icon IconName, accent bool, onClick func()) ui.El
 		s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.BorderWidth(0), s.Cursor(s.CursorPointer),
 		ui.Animate(TrPress),
 		s.Disabled(s.Opacity(0.28), s.Cursor(s.CursorNotAllowed)),
-		s.Pressed(s.Scale(PressScale)),
+		s.When(LightEffects.MotionPoseOn, s.Pressed(s.Scale(PressScale))),
 	)
 	tint := Text2Color
 	if accent {
@@ -399,7 +410,7 @@ var ambientGlow = ui.RadialGradient{
 	Center: ui.Point{X: 0.5 + LightBiasX, Y: 0.5},
 	Stops: []ui.GradientStop{
 		{Color: AmbientLightColor, At: 0},
-		{Color: AmbientLightColor.Alpha(0.5), At: 0.45},
+		{Color: AmbientLightColor.Alpha(0.75), At: 0.45},
 		{Color: s.Transparent, At: 1},
 	},
 }
@@ -407,10 +418,10 @@ var ambientGlow = ui.RadialGradient{
 // ambientFadeH / ambientFadeV 是椭圆的水平 / 垂直淡出遮罩（两端透明）。
 var (
 	ambientFadeH = ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-		{Color: s.Transparent, At: 0}, {Color: maskBlack, At: 0.5}, {Color: s.Transparent, At: 1},
+		{Color: s.Transparent, At: 0}, {Color: maskBlack, At: 0.35}, {Color: maskBlack, At: 0.65}, {Color: s.Transparent, At: 1},
 	}}
 	ambientFadeV = ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: s.Transparent, At: 0}, {Color: maskBlack, At: 0.5}, {Color: s.Transparent, At: 1},
+		{Color: s.Transparent, At: 0}, {Color: maskBlack, At: 0.35}, {Color: maskBlack, At: 0.65}, {Color: s.Transparent, At: 1},
 	}}
 )
 
@@ -489,7 +500,7 @@ var (
 		ArtifactSurface,
 		ui.Animate(TrInteractive),
 		s.Hover(s.Background(CardHoverColor)),
-		s.Pressed(s.Background(CardPressedColor), s.Scale(PressScaleRow)),
+		s.Pressed(s.Background(CardPressedColor)), s.When(LightEffects.MotionPoseOn, s.Pressed(s.Scale(PressScaleRow))),
 		s.When(LightEffects.DecorLightOn, s.Hover(s.Shadow(cardLiftNear))),
 		s.When(LightEffects.FarShadowOn, s.Hover(s.Shadow(cardLiftNear, cardLiftFar))),
 		s.When(LightEffects.MotionPoseOn, s.Hover(s.Y(-CardHoverLift))),
@@ -514,7 +525,7 @@ func TextSegmented(sel *ui.Signal[int], label string, options ...string) ui.Elem
 				s.Background(s.Transparent), s.BorderWidth(0),
 				ui.Animate(TrInteractive),
 				s.Hover(s.Background(SubtleColor)),
-				s.Pressed(s.Scale(PressScale)),
+				s.When(LightEffects.MotionPoseOn, s.Pressed(s.Scale(PressScale))),
 			).Children(func() {
 				ui.Text(opt).Style(styleBody, s.NoWrap(true), MotionStatus,
 					s.TextColor(func() s.Color {

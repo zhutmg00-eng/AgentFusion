@@ -113,6 +113,13 @@ func TestTimelineView(t *testing.T) {
 	defer tt.Close()
 	tt.Advance(time.Second)
 
+	if _, ok := tt.AccessNamed("任务阶段"); ok {
+		t.Fatal("不应强制展开阶段")
+	}
+	if err := tt.Click("任务进度"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
 	if _, ok := tt.AccessNamed("任务阶段"); !ok {
 		t.Error("缺少步进条")
 	}
@@ -150,15 +157,14 @@ func TestTimelineView(t *testing.T) {
 		t.Error("收起后步骤仍在")
 	}
 
-	// 子代理是步骤行：已完成的收在合并行里，展开后可见（不再有 +N 卡与车道）。
-	if err := clickInTimeline(tt, "本回合步骤"); err != nil {
-		t.Fatalf("再展开合并步骤: %v", err)
+	// 已返回的成员与同组正在执行的成员只能显示一次。
+	if err := clickInTimeline(tt, "更多子代理"); err != nil {
+		t.Fatal(err)
 	}
-	tt.Advance(400 * time.Millisecond)
-	if !tt.HasText("委派 researcher") {
-		t.Errorf("展开后应看到子代理步骤行: %q", tt.Texts())
+	tt.Advance(time.Second)
+	if !tt.HasText("researcher") || !tt.HasText("已返回") || tt.HasText("委派 researcher") {
+		t.Errorf("展开后应看到并行子代理: %q", tt.Texts())
 	}
-
 	// 子代理状态变化：只重建变化的行，不大范围重建。
 	n := len(tt.Remakes())
 	d := *m.Current()

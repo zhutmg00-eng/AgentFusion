@@ -2,6 +2,7 @@ package views
 
 import (
 	"slices"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -62,7 +63,7 @@ func approvalBar(m *Model, a Actions) {
 		).Children(func() {
 			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
 				components.Icon(components.IconWarn, components.IconMd, components.AmberColor)
-				ui.Text(title).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
+				ui.Text(title).Tooltip(title).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
 					s.TextColor(components.TextColor), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 				ui.Spacer()
 				ui.Show(func() bool { return len(pending.Get()) > 1 }, func() {
@@ -108,10 +109,21 @@ func approvalPage(m *Model, ap Approval, a Actions) {
 	ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0), components.MotionApprovalPage).Children(func() {
 		ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
 			if ap.Target != "" {
-				components.Mono(ap.Target).Style(s.TextColor(components.Text2Color), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+				components.Mono(ap.Target).Tooltip(ap.Target).Style(s.TextColor(components.Text2Color), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 			}
 			if ap.Source != "" {
-				ui.Text("来源 "+ap.Source).Style(components.MetaText, s.NoWrap(true), s.Shrink(0))
+				source := func() string {
+					id := strings.TrimPrefix(ap.Source, "子代理 ")
+					if d := m.Detail.Get(); d != nil && id != "" && id != ap.Source {
+						for _, b := range d.Blocks {
+							if b.Kind == KindSubagent && b.RunID == id && b.Title != "" {
+								return "来源 子代理 " + b.Title
+							}
+						}
+					}
+					return "来源 " + ap.Source
+				}
+				ui.Text(source).Tooltip(ap.Source).Style(components.MetaText, s.SingleLine(true), s.MaxWidth(projectNameWidth), s.Shrink(0))
 			}
 		})
 		if ap.Reason != "" {

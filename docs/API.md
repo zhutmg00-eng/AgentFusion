@@ -10,11 +10,11 @@
 | `GET /api/presets` | 任务方式列表（`collaborate` / `document` / `review` / `research` / `operate`）与 `default_preset` |
 | `GET /api/agents` | 可用的子代理档案（`name`、`description`、`tools`、`read_only`、`model`、`thinking_level`、`source`） |
 | `GET /api/sessions`（可加 `?project_id=`） | 会话摘要列表（按最近活动排序）与 `active_project_id` |
-| `POST /api/sessions` | 创建并执行任务：`prompt`（1–16000 字符；`allow_empty:true` 可建空任务）、`preset`、`title`、可选 `project_id`、`thinking_level`、`request_id`（32 位小写十六进制）、`session_id`、`inputs`（最多 3 份 `{name, content}`，100 KB 内的 txt/md/csv/json/yaml/yml/log）。同一 `request_id` 重试返回已有会话（200）；成功为 201 并返回会话快照 |
+| `POST /api/sessions` | 创建并执行任务：`prompt`（1–16000 字符；`allow_empty:true` 或带 `inputs` 纯附件可省略 `prompt`）、`preset`（新客户端省略则走自然对话 promptless）、`title`、可选 `project_id`、`thinking_level`、`read_only`（省略保持默认 / `"turn"` 本轮只读 / `"session"` 会话只读 / `false` 或 `"off"` 关闭可关闭只读；未知值 400）、`task_file_write`（可选布尔值，`false` 表示同时禁止代理写任务文件）、`request_id`（32 位小写十六进制）、`session_id`、`inputs`（最多 3 份 `{name, content}`，100 KB 内的 txt/md/csv/json/yaml/yml/log）。同一 `request_id` 重试返回已有会话（200）；成功为 201 并返回会话快照 |
 | `GET /api/sessions/:id` | 会话快照：摘要、`settings`、`messages`（含时间线元数据）、`subruns`、`files`、`subagents {enabled, allowed}` |
-| `PATCH` / `PUT /api/sessions/:id` | 修改 `title`、`project_id`、`settings`（`allow_browser`、`allow_computer`、`thinking_level`、`subagents_enabled`、`task_file_write`、`disabled_toolsets`） |
+| `PATCH` / `PUT /api/sessions/:id` | 修改 `title`、`project_id`、`read_only`（`"session"` / `false` / `"off"`；不支持 `"turn"`，预设只读不可关闭，未知值 400）、`task_file_write`、`settings`（`allow_browser`、`allow_computer`、`thinking_level`、`subagents_enabled`、`task_file_write`、`read_only`、`disabled_toolsets`） |
 | `DELETE /api/sessions/:id` | 删除会话及其消息、任务文件记录与子代理运行记录，并广播 `session.<id>.deleted` |
-| `POST /api/sessions/:id/messages` | 发送后续消息 `{"content":"…","thinking_level":"low"}`；接受返回 202，执行中返回 409 |
+| `POST /api/sessions/:id/messages` | 发送后续消息 `{"content":"…","thinking_level":"low","read_only":"turn"|"session"|false|"off","task_file_write":true|false}`（省略 `read_only` 保持既有策略；`false`/`"off"` 关闭可关闭的会话只读，预设只读始终优先；未知值 400）；接受返回 202，执行中返回 409 |
 | `POST /api/sessions/:id/abort` | 停止当前回合；可传 `turn_id` 以避免停止随后开始的回合，`aborted` 表示请求是否生效 |
 | `POST /api/sessions/:id/accept` | 把 `ready` / `accepted` 的任务标记为已验收；未完成返回 409 |
 | `GET /api/sessions/:id/context` | 该会话实测请求、缓存命中、主代理与子代理上下文、压缩次数与工具诊断；尚无数据时 `source` 为 `unavailable` |

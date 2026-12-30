@@ -56,7 +56,10 @@ test("store: artifacts 表随库自动建表（老库升级同路径）", () => 
     assert.ok(tables.includes(name), `缺表 ${name}`);
   }
   const indexes = store.db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map((r) => r.name);
-  assert.ok(indexes.includes("idx_artifacts_session_file"), "(session_id, file_id) 唯一索引");
+  // BUG-06 修正后的唯一索引：按 (session_id, file_id, COALESCE(project_id, '')) 隔离跨项目交付，
+  // 取代原先会导致同一会话切项目后跨项目篡改产物的 (session_id, file_id) 唯一索引。
+  assert.ok(indexes.includes("idx_artifacts_session_file_project"), "(session_id, file_id, project_id) 唯一索引");
+  assert.ok(indexes.includes("idx_artifacts_session_file_lookup"), "(session_id, file_id) 查寻索引");
   assert.ok(indexes.includes("idx_artifacts_project"), "项目 + 交付时间索引");
 });
 
@@ -199,9 +202,12 @@ test("store: claimArtifact 归入项目 / removeArtifact 只标记不移除行",
 
 test("store: updateArtifactMirror 重命名只改镜像，不动版本", () => {
   const store = openStore("mirror");
+  store.upsertHarnessSession({session_id:"sess_1",project_id:"proj_1",title:"项目内重命名"});
+  store.commitArtifactDelivery({artifact:artifactRow({artifact_id:"other-project",project_id:"other"}), version:versionRow({artifact_id:"other-project"})});
   store.commitArtifactDelivery({ artifact: artifactRow(), version: versionRow() });
   const mirrored = store.updateArtifactMirror("sess_1", "ab12cd34", { path: "改名报告.md", title: "改名报告.md" });
   assert.equal(mirrored.path, "改名报告.md");
+  assert.equal(store.getArtifact("other-project").path,"报告.md","不改其他项目的同源历史成果");
   assert.equal(mirrored.current_version, 1, "重命名不加版");
   assert.equal(store.getArtifactVersion("art_001", 1).path, "报告.md", "版本快照引用不变");
   assert.equal(store.updateArtifactMirror("sess_1", "ab12cd34", {}), null, "无可更新字段");

@@ -63,6 +63,113 @@ func previewBody(p Preview, source *ui.Signal[int]) {
 	}
 }
 
+// ArtifactVersionItem 描述产物预览对话框里的一个可选历史版本。
+type ArtifactVersionItem struct {
+	Version   int
+	Note      string
+	CreatedAt string
+	Size      int64
+}
+
+// ArtifactPreviewState 是产物预览弹窗的纯数据模型（BUG-04）：
+// 支持按版本切换历史内容、回退提示、以及跳回来源会话，零模型调用。
+type ArtifactPreviewState struct {
+	ArtifactID      string
+	Title           string
+	Type            string
+	SessionID       string
+	SessionTitle    string
+	SelectedVersion int
+	CurrentVersion  int
+	Versions        []ArtifactVersionItem
+	Text            string
+	Notice          string
+	Binary          bool
+	Truncated       bool
+	Fallback        bool
+	Loading         bool
+	Error           string
+}
+
+// artifactPreviewDialog 是产物页与回顾引用的成果预览对话框（支持指定历史版本与来源会话跳转）。
+func artifactPreviewDialog(m *Model, a Actions) {
+	ui.Dialog(m.ArtifactPreviewOpen, func(panel ui.Element) {
+		panel.Label("产物预览").Style(dialogPanel, s.Width(760), s.Height(560))
+		source := ui.NewSignal(0)
+		ui.Dynamic(func() {
+			p := m.ArtifactPreview.Get()
+			if p == nil {
+				components.Muted("未选择成果")
+				return
+			}
+			ui.Row().Style(components.HRow).Children(func() {
+				components.Icon(components.FileIcon(p.Title), components.IconLg, components.Text2Color)
+				components.BodyStrong(p.Title).Tooltip(p.Title).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+				if p.SelectedVersion > 0 {
+					verText := "版本 v" + itoa(p.SelectedVersion)
+					if p.Fallback {
+						verText += "（上一版）"
+					}
+					components.Caption(verText).Style(s.TextColor(components.Text2Color), s.Shrink(0), s.NoWrap(true))
+				}
+				components.SelectorBar(source, "预览方式", "渲染", "源文")
+				if a.OnSelectSession != nil && p.SessionID != "" {
+					sid := p.SessionID
+					components.SubtleButton("来源会话", func() {
+						m.CloseArtifactPreview()
+						m.CloseArtifacts()
+						m.SelectSession(sid)
+						a.OnSelectSession(sid)
+					})
+				}
+				components.IconButton("关闭产物预览", components.IconDismiss, func() { m.CloseArtifactPreview() })
+			})
+			if len(p.Versions) > 1 && a.OnSelectArtifactVersion != nil {
+				ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.MinWidth(0)).Children(func() {
+					components.Caption("版本：")
+					if len(p.Versions) > 8 {
+						ui.PopoverMenuButton("v"+itoa(p.SelectedVersion), func(menu *ui.Menu) {
+							for _, v := range p.Versions {
+								menu.Item("v" + itoa(v.Version)).Radio(v.Version == p.SelectedVersion).OnClick(func() {
+									if v.Version != p.SelectedVersion {
+										a.OnSelectArtifactVersion(p.ArtifactID, v.Version)
+									}
+								})
+							}
+						}).Label("选择产物版本")
+						return
+					}
+					for _, v := range p.Versions {
+						ver := v.Version
+						artID := p.ArtifactID
+						label := "v" + itoa(ver)
+						if ver == p.SelectedVersion {
+							components.Badge(label, components.ToneRunning)
+						} else {
+							components.SubtleButton(label, func() {
+								a.OnSelectArtifactVersion(artID, ver)
+							})
+						}
+					}
+				})
+			}
+			components.Rule()
+			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.MinWidth(0), s.Gap(components.SpaceS)).Children(func() {
+					switch {
+					case p.Loading:
+						components.Muted("正在读取产物…")
+					case p.Error != "":
+						components.Muted(p.Error)
+					default:
+						previewBody(Preview{Text: p.Text, Notice: p.Notice}, source)
+					}
+				})
+			})
+		})
+	})
+}
+
 // previewDialog shares the review card's renderer with both inspector groups.
 func previewDialog(m *Model, a Actions) func(string) {
 	open := ui.NewSignal(false)
@@ -84,7 +191,7 @@ func previewDialog(m *Model, a Actions) func(string) {
 			if result != nil {
 				ui.Dynamic(func() {
 					if v := result.Get().Version; v != "" {
-						components.Caption("版本 " + v).Style(
+						components.Caption("版本 "+v).Style(
 							s.TextColor(components.Text2Color), s.Shrink(0), s.NoWrap(true),
 						)
 					}

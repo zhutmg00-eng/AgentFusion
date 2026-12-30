@@ -115,26 +115,31 @@ type File struct {
 }
 
 // Session is a session summary, also embedded in the full snapshot.
+type ReviewBinding struct {
+	ArtifactID string `json:"artifact_id"`
+	Version    int    `json:"version"`
+}
 type Session struct {
-	SessionID     string  `json:"session_id"`
-	ID            string  `json:"id"`
-	Title         string  `json:"title"`
-	Preset        string  `json:"preset"`
-	PresetLabel   string  `json:"preset_label"`
-	ProjectID     *string `json:"project_id"`
-	State         string  `json:"state"`
-	Error         *string `json:"error"`
-	Busy          bool    `json:"busy"`
-	ActiveTurnID  *string `json:"active"`
-	Model         *string `json:"model"`
-	CreatedAt     string  `json:"created_at"`
-	UpdatedAt     string  `json:"updated_at"`
-	LastMessageAt string  `json:"last_message_at"`
-	MessageCount  int     `json:"message_count"`
-	FileCount     int     `json:"file_count"`
-	SubrunCount   int     `json:"subrun_count"`
-	LastPreview   string  `json:"last_preview"`
-	LastSpeaker   *string `json:"last_speaker"`
+	PendingReview *ReviewBinding `json:"pending_review"`
+	SessionID     string         `json:"session_id"`
+	ID            string         `json:"id"`
+	Title         string         `json:"title"`
+	Preset        string         `json:"preset"`
+	PresetLabel   string         `json:"preset_label"`
+	ProjectID     *string        `json:"project_id"`
+	State         string         `json:"state"`
+	Error         *string        `json:"error"`
+	Busy          bool           `json:"busy"`
+	ActiveTurnID  *string        `json:"active"`
+	Model         *string        `json:"model"`
+	CreatedAt     string         `json:"created_at"`
+	UpdatedAt     string         `json:"updated_at"`
+	LastMessageAt string         `json:"last_message_at"`
+	MessageCount  int            `json:"message_count"`
+	FileCount     int            `json:"file_count"`
+	SubrunCount   int            `json:"subrun_count"`
+	LastPreview   string         `json:"last_preview"`
+	LastSpeaker   *string        `json:"last_speaker"`
 	// ReadOnly 是随 summary 广播的当前只读范围：wire 形态是 false / null 或
 	// "turn" / "session" / "preset"（src/harness/session.js summary()），布尔与
 	// 字符串混用，所以用 RawMessage 接收，由 app/mapping.go 归一成范围字符串。

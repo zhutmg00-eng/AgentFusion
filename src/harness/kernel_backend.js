@@ -62,7 +62,7 @@ import { TaskManager } from "../kernel/task/manager.js";
 import { TaskStore } from "../kernel/task/store.js";
 import { MissionStore } from "../kernel/mission/store.js";
 import { agentSystemPrompt, SUBAGENT_PREAMBLE } from "./agents.js";
-import { COMMON_GUIDE } from "./presets.js";
+import { COMMON_GUIDE, TASK_FILE_TOOLS, isReadOnlyDeniedTool } from "./presets.js";
 import { createKernelSubagentTool } from "./kernel_subagent_tool.js";
 import { SUBAGENT_TOOL_NAME } from "./subagent.js";
 
@@ -753,8 +753,9 @@ class KernelBackend {
       try {
         for (const name of this.runner.invokedSkillToolNames?.() || []) {
           // A read-only runner is a hard constraint (preset: write/edit/bash/
-          // powershell stay blocked) — a skill's declaration cannot lift it.
-          if (this.runner.readOnly && MUTATING_TOOLS.includes(name)) continue;
+          // powershell/desktop stay blocked) — a skill's declaration cannot lift it.
+          if (this.runner.readOnly && (MUTATING_TOOLS.includes(name) || isReadOnlyDeniedTool(name))) continue;
+          if (!this.runner.allowTaskFileWrite && TASK_FILE_TOOLS.write.includes(name)) continue;
           names.add(String(name));
         }
       } catch (err) {
@@ -841,7 +842,8 @@ class KernelBackend {
     }
     for (const name of names) {
       const clean = String(name);
-      if (this.runner.readOnly && MUTATING_TOOLS.includes(clean)) continue;
+      if (this.runner.readOnly && (MUTATING_TOOLS.includes(clean) || isReadOnlyDeniedTool(clean))) continue;
+      if (!this.runner.allowTaskFileWrite && TASK_FILE_TOOLS.write.includes(clean)) continue;
       this._namedToolNames.add(clean);
     }
   }
@@ -867,6 +869,7 @@ class KernelBackend {
       cwd: String(cwd ?? ""),
       disabledToolsets: Array.isArray(runner.disabledToolsets) ? [...runner.disabledToolsets] : [],
       readOnly: runner.readOnly === true,
+      allowTaskFileWrite: runner.allowTaskFileWrite === true,
       allowSubagents: runner.allowSubagents === true,
       toolAllow: this._toolAllow ? [...this._toolAllow].sort().join(",") : "",
       toolAllowlist: Array.isArray(runner.toolAllowlist) ? [...runner.toolAllowlist].sort().join(",") : "",
@@ -1192,7 +1195,11 @@ class KernelBackend {
     const seen = new Set(lanes.map((lane) => String(lane.name || "").toLowerCase()));
     for (const lane of HARNESS_LANE_PROFILES) {
       if (seen.has(lane.name)) continue;
-      lanes.push({ ...lane, systemPrompt: buildSystemPrompt([lane.systemPrompt]) });
+      lanes.push({
+        ...lane,
+        readOnly: this.runner.readOnly ? true : lane.readOnly,
+        systemPrompt: buildSystemPrompt([lane.systemPrompt]),
+      });
       seen.add(lane.name);
     }
     return lanes;
@@ -1304,6 +1311,8 @@ class KernelBackend {
       }
     }
     return createToolCallGate(runner.hooks, {
+      readOnly: runner.readOnly ? (runner.readOnlyScope || "session") : false,
+      allowTaskFileWrite: runner.allowTaskFileWrite !== false,
       approval: runner.approval,
       approvalContext: taskId ? { ...runner.approvalContext, botId: taskId } : runner.approvalContext,
       approvalTimeoutMs: runner.approvalTimeoutMs,

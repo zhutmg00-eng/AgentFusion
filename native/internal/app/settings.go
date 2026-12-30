@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -28,6 +30,8 @@ func (c *Controller) actionOpenSettingsSection(sec views.SettingsSection) {
 		cur.Loading = true
 		cur.ModelError = ""
 		cur.ModelNotice = ""
+		cur.AuxError = ""
+		cur.AuxNotice = ""
 		cur.ApprovalError = ""
 		cur.ApprovalNotice = ""
 		c.model.SetSettings(cur, false)
@@ -492,6 +496,136 @@ func applyServerSettings(st *views.SettingsState, s *client.Settings) {
 	if s.WorkspaceRoot != "" {
 		st.WorkspaceRoot = s.WorkspaceRoot
 	}
+	if s.Aux != nil {
+		st.AuxModel = strings.TrimSpace(s.Aux.ModelID)
+		st.AuxRecapEnabled = s.Aux.RecapEnabled
+		st.AuxReflectionEnabled = s.Aux.ReflectionEnabled
+		if s.Aux.Recap != nil {
+			if s.Aux.Recap.IdleDelayMs > 0 {
+				mins := int(math.Round(float64(s.Aux.Recap.IdleDelayMs) / 60000.0))
+				if mins < 1 {
+					mins = 1
+				}
+				st.AuxIdleMinutes = mins
+			}
+			if s.Aux.Recap.DisplayIntervalHours > 0 {
+				hrs := int(math.Round(s.Aux.Recap.DisplayIntervalHours))
+				if hrs < 1 {
+					hrs = 1
+				}
+				st.AuxDisplayHours = hrs
+			}
+		}
+		st.AuxPriceInput, st.AuxPriceOutput = "", ""
+		if s.Aux.Prices != nil {
+			st.AuxPriceInput = strconv.FormatFloat(s.Aux.Prices.Input, 'f', -1, 64)
+			st.AuxPriceOutput = strconv.FormatFloat(s.Aux.Prices.Output, 'f', -1, 64)
+		}
+		if s.Aux.MoneyLimit != nil {
+			st.AuxMoneyLimit = strconv.FormatFloat(*s.Aux.MoneyLimit, 'f', -1, 64)
+		} else {
+			st.AuxMoneyLimit = ""
+		}
+		if s.Aux.Usage != nil {
+			st.AuxSpentInput = s.Aux.Usage.Spent.Input
+			st.AuxSpentOutput = s.Aux.Usage.Spent.Output
+			st.AuxSpentCalls = s.Aux.Usage.Spent.Calls
+			st.AuxCostKnown = s.Aux.Usage.CostKnown
+			if s.Aux.Usage.Spent.Cost != nil {
+				st.AuxSpentCost = *s.Aux.Usage.Spent.Cost
+			} else {
+				st.AuxSpentCost = 0
+			}
+		}
+	}
+}
+
+// actionSaveAuxSettings 保存辅助模型设置（PUT /api/settings {aux:...}，BUG-05），
+// 服务端确认后立即同步权威快照与当日预算。
+func (c *Controller) actionSaveAuxSettings(req views.AuxSettingsSubmit) {
+	c.mu.Lock()
+	api := c.api
+	c.mu.Unlock()
+	if api == nil {
+		c.updateSettingsState(func(st *views.SettingsState) {
+			st.AuxError = "服务未连接，无法保存辅助模型设置。"
+			st.AuxNotice = ""
+		}, false)
+		return
+	}
+
+	var moneyLimit *float64
+	if rawLimit := strings.TrimSpace(req.MoneyLimitText); rawLimit != "" {
+		v, err := strconv.ParseFloat(rawLimit, 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			c.updateSettingsState(func(st *views.SettingsState) {
+				st.AuxError = "日金额上限必须是大于等于 0 的数字。"
+				st.AuxNotice = ""
+			}, false)
+			return
+		}
+		moneyLimit = &v
+	}
+
+	var prices *client.AuxPricePair
+	if moneyLimit != nil || req.PriceInput != "" || req.PriceOutput != "" {
+		i, ei := strconv.ParseFloat(strings.TrimSpace(req.PriceInput), 64)
+		o, eo := strconv.ParseFloat(strings.TrimSpace(req.PriceOutput), 64)
+		if ei != nil || eo != nil || math.IsNaN(i) || math.IsInf(i, 0) || math.IsNaN(o) || math.IsInf(o, 0) || i < 0 || o < 0 {
+			c.updateSettingsState(func(st *views.SettingsState) {
+				st.AuxError = "请填写该辅助模型每百万 tokens 的输入和输出单价；免费请填 0。"
+				st.AuxNotice = ""
+			}, false)
+			return
+		}
+		prices = &client.AuxPricePair{Input: i, Output: o}
+	}
+	auxPayload := &client.AuxSettings{
+		Prices:            prices,
+		ModelID:           strings.TrimSpace(req.ModelID),
+		RecapEnabled:      req.RecapEnabled,
+		ReflectionEnabled: req.ReflectionEnabled,
+		MoneyLimit:        moneyLimit,
+	}
+	if req.IdleDelayMinutes > 0 || req.DisplayIntervalHours > 0 {
+		recapCfg := &client.AuxRecapConfig{}
+		if req.IdleDelayMinutes > 0 {
+			recapCfg.IdleDelayMs = req.IdleDelayMinutes * 60 * 1000
+		}
+		if req.DisplayIntervalHours > 0 {
+			recapCfg.DisplayIntervalHours = float64(req.DisplayIntervalHours)
+		}
+		auxPayload.Recap = recapCfg
+	}
+
+	c.updateSettingsState(func(st *views.SettingsState) {
+		st.SavingAux = true
+		st.AuxError = ""
+		st.AuxNotice = ""
+	}, false)
+
+	go func() {
+		ctx, cancel := c.reqCtx()
+		defer cancel()
+		updated, err := api.UpdateSettings(ctx, client.UpdateSettingsRequest{Aux: auxPayload})
+		if err != nil {
+			c.updateSettingsState(func(st *views.SettingsState) {
+				st.SavingAux = false
+				st.AuxError = friendlyError(err)
+			}, false)
+			return
+		}
+		c.updateSettingsState(func(st *views.SettingsState) {
+			st.SavingAux = false
+			st.AuxError = ""
+			if auxPayload.ModelID == "" {
+				st.AuxNotice = "已停用辅助模型，标题与回顾将回退本地处理。"
+			} else {
+				st.AuxNotice = "辅助模型设置已保存。"
+			}
+			applyServerSettings(st, updated)
+		}, true)
+	}()
 }
 
 func applyServerModels(st *views.SettingsState, m *client.ModelsResponse) {

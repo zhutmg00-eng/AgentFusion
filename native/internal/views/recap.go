@@ -113,16 +113,24 @@ type ReflectionCandidate struct {
 // sessionRecapCard 是回顾卡片：一行灰字「上次整理 · 截至 <时间>」+ 最多三条区块卡 + 「填入下一步」。
 // 审批与失败提示优先于回顾（approvalBar 在输入区上方，由 center 里的顺序保证）。
 func sessionRecapCard(m *Model, a Actions) {
-	// 用 Get 订阅 Recap；换了一份回顾（ID 不同）时用 DynamicOn 按 ID 重建整棵子树，
-	// 否则闭包会继续捕获上一份回顾的 r（区块、NextStepDraft、fallback 全是旧值）。
-	ui.Show(func() bool { return m.Recap.Get().Visible() }, func() {
+	// 用 Get 订阅 Recap；换了一份回顾（ID / Stale / Fallback 变化）时用 DynamicOn 重建整棵子树，
+	// 回调内用 Peek() 读当前值（满足 mygo vet 静态检查且避免闭包捕获旧值）。
+	ui.Show(func() bool {
+		d := m.Detail.Get()
+		return d != nil && !d.Running() && len(d.Approvals) == 0 && m.Recap.Get().Visible()
+	}, func() {
 		ui.DynamicOn(func() string {
-			if r := m.Recap.Get(); r != nil {
-				return r.ID
-			}
-			return ""
-		}, func(string) {
 			r := m.Recap.Get()
+			if r == nil {
+				return ""
+			}
+			stale := "0"
+			if r.Stale {
+				stale = "1"
+			}
+			return r.ID + "|" + stale + "|" + r.Fallback + "|" + r.NextStepDraft
+		}, func(string) {
+			r := m.Recap.Peek()
 			if r == nil {
 				return
 			}
@@ -145,81 +153,84 @@ func recapCardBody(m *Model, a Actions, r *Recap) {
 		})
 		return
 	}
-	ui.Column().Style(
-		components.WashSurface, s.Padding(components.SpaceM, components.SpaceL), s.Gap(components.SpaceS),
-		s.Shrink(0), s.MinWidth(0), components.MotionAppear,
-	).Label("会话回顾").Children(func() {
-		ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
-			components.QuietStatus("上次整理", components.TonePending)
+	collapsed := ui.NewSignal(false)
+	ui.Column().Style(components.WashSurface, s.Padding(components.SpaceM, components.SpaceXL), s.Gap(components.SpaceS), s.Shrink(0), s.MinWidth(0), components.MotionAppear).Label("会话回顾").Children(func() {
+		ui.Row().Style(components.HRow).Children(func() {
+			ui.Text("上次做到哪了").Style(s.FontSize(components.FontSizeBodyLarge), s.FontWeight(s.Bold), s.TextColor(components.TextColor))
 			if r.Stale {
 				components.Muted("截至上次整理")
 			}
 			ui.Spacer()
-			components.SubtleButton("收起", func() { m.DismissRecap() })
-		})
-		for _, sec := range []RecapSection{RecapDone, RecapPending, RecapNext} {
-			for i, item := range r.Sections[sec] {
-				if i >= 3 {
-					break
-				}
-				recapItemRow(m, a, sec, item)
+			if r.GeneratedAt != "" {
+				ui.Text(r.GeneratedAt).Style(components.MetaText)
 			}
-		}
-		if r.NextStepDraft != "" {
-			// 渲染期不能有副作用：按草稿是否为空切换按钮，真正的写入只在点击时发生
-			//（01-natural-dialog §03「填入下一步只写入输入框」）。两个分支都是独立
-			// 的 Row，让 ui.Show 直接订阅 Draft，用户输入后按钮组才会随之切换。
-			ui.Show(func() bool { return m.TrimmedDraft() == "" }, func() {
-				ui.Row().Style(components.HRow, s.Gap(components.SpaceS)).Children(func() {
-					components.SubtleButton("填入下一步", func() { m.FillDraft(m.Recap.Peek().NextStepDraft) })
-				})
+			ui.Show(collapsed, func() {
+				components.IconButton("展开回顾", components.IconChevD, func() { collapsed.Set(false) }).Tooltip("展开回顾")
 			}, func() {
-				// 已有草稿：提供追加或取消，不覆盖用户已写的内容。
-				ui.Row().Style(components.HRow, s.Gap(components.SpaceS)).Children(func() {
+				components.IconButton("收起", components.IconChevU, func() { collapsed.Set(true); m.recapDismissed[r.ID] = true }).Tooltip("收起回顾")
+			})
+		})
+		ui.Show(func() bool { return !collapsed.Get() }, func() {
+			ui.ScrollView().Style(s.MaxHeight(156), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0)).Children(func() {
+					for sec, items := range r.Sections {
+						for _, item := range items {
+							if item.Text != "" {
+								recapItemRow(a, RecapSection(sec), item)
+							}
+						}
+					}
+				})
+			})
+			if r.NextStepDraft == "" {
+				return
+			}
+			ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
+				ui.Show(func() bool { return m.TrimmedDraft() == "" && m.Markdown.Get() == "" }, func() {
+					components.Caption("仅供回顾，发送消息后继续工作")
+					ui.Spacer()
+					components.SubtleButton("填入下一步", func() { m.FillDraft(r.NextStepDraft) }).Tooltip("填入输入框，不发送")
+				}, func() {
 					components.Muted("输入框已有内容")
-					components.SubtleButton("追加", func() { m.AppendDraft(m.Recap.Peek().NextStepDraft) })
+					ui.Spacer()
+					components.SubtleButton("追加", func() { m.AppendDraft(r.NextStepDraft) })
 					components.SubtleButton("取消", func() { m.DismissRecap() })
 				})
 			})
-			return
-		}
+		})
 	})
 }
 
-// recapItemRow 是一个区块条目：区块标签（灰字）+ 正文；有依据时可点击定位原消息或产物。
-func recapItemRow(m *Model, a Actions, sec RecapSection, item RecapItem) {
-	label := sec.String()
-	if sec == RecapNext && item.User {
-		label = "你安排的下一步"
-	}
-	onClick := func() {
-		switch {
-		case item.ArtifactID != "" && a.OnRecapJumpArtifact != nil:
-			a.OnRecapJumpArtifact(item.ArtifactID)
-		case item.Ref > 0 && a.OnRecapJump != nil:
-			a.OnRecapJump(item.Ref)
+func recapItemRow(a Actions, sec RecapSection, item RecapItem) {
+	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(components.SpaceM), s.MinWidth(0), s.PaddingY(components.SpaceXS)).Children(func() {
+		ui.Text(sec.String()).Style(s.FontSize(components.FontSizeBody), s.FontWeight(s.Bold), s.Width(52), s.Shrink(0), s.TextColor(components.TextColor), s.LineHeight(components.LineHeightReading))
+		text := item.Text
+		if sec == RecapNext && !item.User {
+			text = "建议：" + text
 		}
-	}
-	clickable := (item.ArtifactID != "" && a.OnRecapJumpArtifact != nil) || (item.Ref > 0 && a.OnRecapJump != nil)
-	text := components.BodyText(item.Text)
-	if !clickable {
-		ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
-			ui.Text(label).Style(components.MetaText, s.Shrink(0))
-			text.Style(s.MinWidth(0))
-		})
-		return
-	}
-	ui.Button("").Label(item.Text).OnClick(onClick).Style(
-		components.ListRow, s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(components.SpaceS),
-		s.Padding(0, components.SpaceS), s.Width(s.Fill), s.MinWidth(0), s.Radius(components.RadiusRow),
-	).Children(func() {
-		ui.Text(label).Style(components.MetaText, s.Shrink(0))
-		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(item.Text).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody), s.TextColor(components.TextColor), s.MinWidth(0))
-			if item.ArtifactName != "" {
-				ui.Text(item.ArtifactName).Style(components.MetaText, s.SingleLine(true))
+		jump := func() {
+			if item.ArtifactID != "" && a.OnRecapJumpArtifact != nil {
+				a.OnRecapJumpArtifact(item.ArtifactID)
+			} else if item.Ref > 0 && a.OnRecapJump != nil {
+				a.OnRecapJump(item.Ref)
 			}
-		})
+		}
+		linked := (item.ArtifactID != "" && a.OnRecapJumpArtifact != nil) || (item.Ref > 0 && a.OnRecapJump != nil)
+		body := func() {
+			ui.Text(text).Style(s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightReading), s.TextColor(components.TextColor), s.MinWidth(0), s.Grow(1), s.Basis(0))
+			if item.ArtifactName != "" {
+				ui.Text(item.ArtifactName).Tooltip(item.ArtifactName).Style(components.MetaText, s.SingleLine(true), s.MaxWidth(160))
+			}
+			if linked {
+				ui.Text("查看依据").Style(components.MetaText, s.TextColor(components.AccentTextColor), s.Shrink(0))
+			}
+		}
+		style := s.Of(components.HRow, s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(0), s.Gap(components.SpaceS))
+		if linked {
+			ui.Button("").Label(item.Text).Tooltip("查看依据 · "+item.Text).OnClick(jump).Style(components.ListRow, style).Children(body)
+		} else {
+			ui.Row().Style(style).Children(body)
+		}
 	})
 }
 

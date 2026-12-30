@@ -30,7 +30,7 @@ import {
 import { scopeTaskEffort, formatUnsupportedEffortError } from "../engine/task_effort.js";
 import { createBrowserTools } from "../automation/browser.js";
 import { createComputerTools } from "../automation/computer.js";
-import { COMMON_GUIDE, DEFAULT_PRESET_KEY, getPreset, isReadOnlyDeniedTool, presetPrompt, presetSkillPointer, skillsIndexBlock } from "./presets.js";
+import { COMMON_GUIDE, DEFAULT_PRESET_KEY, TASK_FILE_TOOLS, getPreset, isDynamicExtensionToolName, isReadOnlyDeniedTool, presetPrompt, presetSkillPointer, skillsIndexBlock } from "./presets.js";
 import { agentSystemPrompt, listAgents, SUBAGENT_PREAMBLE } from "./agents.js";
 import { SUBAGENT_TOOL_NAME } from "./subagent.js";
 import { memoryTools, skillTools, taskFileTools } from "./tools.js";
@@ -208,10 +208,11 @@ export class HarnessRunner {
    * @param {boolean|"turn"|"session"} value
    */
   setReadOnly(value) {
-    const scope = value === "turn" || value === "session" ? value : null;
+    const scope = value === "turn" || value === "session" || value === "preset" ? value : null;
     const next = Boolean(value);
     if (!next && this.preset?.readOnly) {
       // 预设自带只读（review / research）：用户关闭开关不能恢复写权限。
+      this.readOnly = true;
       this.readOnlyScope = "preset";
       return false;
     }
@@ -219,7 +220,26 @@ export class HarnessRunner {
     this.readOnly = next;
     this.readOnlyScope = scope || (next ? "session" : null);
     if (changed) {
-      // 只读改变工具面（去掉写入 / 终端 / 桌面工具）；系统提示每次 prompt 重建，无需失效。
+      // 只读改变工具面（去掉写入 / 终端 / 桌面 / 副作用扩展工具）；系统提示每次 prompt 重建。
+      try {
+        this.session?.invalidateRegistryCache?.();
+      } catch {
+        /* best effort */
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * 同步任务文件写入开关（区分「任何文件都不要改」与「源码只读，另存报告」）。
+   * 上层 preset 禁止写入任务文件时不可被放开。
+   * @param {boolean} allow
+   */
+  setTaskFileWrite(allow) {
+    const next = this.preset?.allowTaskFileWrite === false ? false : Boolean(allow);
+    const changed = this.allowTaskFileWrite !== next;
+    this.allowTaskFileWrite = next;
+    if (changed) {
       try {
         this.session?.invalidateRegistryCache?.();
       } catch {
@@ -242,11 +262,14 @@ export class HarnessRunner {
     const skill = presetSkillPointer(preset.key);
     if (skill) lines.push(`- 对应技能：${skill}（需要完整步骤时用 skill_invoke 按名字加载）`);
     if (this.readOnly) {
+      const label = this.readOnlyScope === "turn" ? "本轮只读" : this.readOnlyScope === "preset" ? "预设只读" : "会话只读";
       lines.push(
-        this.readOnlyScope === "turn"
-          ? "- 本轮只读：禁止 write / edit / bash / powershell 等写入与终端工具，也禁止 browser_* / computer_* 桌面操作；任务文件（交付物）保存不受影响。"
-          : "- 会话只读：禁止 write / edit / bash / powershell 等写入与终端工具，也禁止 browser_* / computer_* 桌面操作；任务文件（交付物）保存不受影响。",
+        this.allowTaskFileWrite
+          ? `- ${label}（源码只读，可另存报告）：禁止 write / edit / bash / powershell 等写入与终端工具，也禁止 browser_* / computer_* 桌面操作及有副作用的扩展工具；任务文件（交付物）保存不受影响。`
+          : `- ${label}（任何文件都不要改）：禁止 write / edit / bash / powershell 等写入与终端工具，禁止 browser_* / computer_* 与有副作用的扩展工具，且同时禁止 task_file_save / task_file_move 写入任务文件。`,
       );
+    } else if (!this.allowTaskFileWrite) {
+      lines.push("- 已禁止写入任务文件（task_file_write=false）：不得调用 task_file_save / task_file_move。");
     }
     if (this.projectUnavailable) {
       lines.push(`- 项目目录不可用（${this.projectUnavailable}）：本轮在隔离工作区执行，未经用户重新选择项目前不要声称已读取或修改项目文件。`);
@@ -400,7 +423,20 @@ export class HarnessRunner {
         merged.push(tool);
       }
     };
-    pushTools(this.extraCustomTools);
+    const extraStatic = [];
+    const extraDynamic = [];
+    for (const tool of this.extraCustomTools) {
+      const name = String(tool?.name || tool?.function?.name || "").trim();
+      if (isDynamicExtensionToolName(name) || tool?.metadata?.source === "mcp" || tool?.metadata?.source === "plugin") {
+        extraDynamic.push(tool);
+      } else {
+        extraStatic.push(tool);
+      }
+    }
+    pushTools(extraStatic);
+    if (extraDynamic.length) {
+      pushTools(filterDynamicTools(extraDynamic, { disabledToolsets: this.disabledToolsets, readOnly: this.readOnly }));
+    }
 
     if (this.fileSpace) {
       // Task files live in the session's own file space, not the project tree: read-only
@@ -412,6 +448,7 @@ export class HarnessRunner {
         actor: this.runnerKey,
         allowWrite: this.allowTaskFileWrite,
         workspaceRoot,
+        getTurnContext: () => this._activeTurnContext,
       }));
     }
     if (this.skills) {
@@ -497,6 +534,9 @@ export class HarnessRunner {
     if (this.readOnly) {
       names = names.filter((name) => !MUTATING_TOOLS.includes(name) && !isReadOnlyDeniedTool(name));
     }
+    if (!this.allowTaskFileWrite) {
+      names = names.filter((name) => !TASK_FILE_TOOLS.write.includes(name));
+    }
     if (!delegate) names = names.filter((name) => name !== SUBAGENT_TOOL_NAME);
     if (this.toolAllowlist) {
       const allow = new Set(this.toolAllowlist);
@@ -516,11 +556,28 @@ export class HarnessRunner {
   policyDeniedToolNames(extra = []) {
     const universe = [...new Set([...CORE_TOOLS, ...extra.map((name) => String(name || ""))].filter(Boolean))];
     const denied = new Set();
-    // 1) 只读硬名单。
+    // 1) 只读硬名单（含未获准的动态扩展工具）及任务文件写入禁令。
     if (this.readOnly) {
+      let allowedDynamic = null;
       for (const name of universe) {
-        if (MUTATING_TOOLS.includes(name) || isReadOnlyDeniedTool(name)) denied.add(name);
+        if (MUTATING_TOOLS.includes(name) || isReadOnlyDeniedTool(name)) {
+          denied.add(name);
+          continue;
+        }
+        if (isDynamicExtensionToolName(name)) {
+          if (!allowedDynamic) {
+            allowedDynamic = new Set(
+              this.resolveCustomTools()
+                .map((t) => String(t?.name || t?.function?.name || "").trim())
+                .filter(Boolean),
+            );
+          }
+          if (!allowedDynamic.has(name)) denied.add(name);
+        }
       }
+    }
+    if (!this.allowTaskFileWrite) {
+      for (const name of TASK_FILE_TOOLS.write) denied.add(name);
     }
     // 2) disabledToolsets：resolveToolsets 在同一输入上减掉的名字。
     try {
@@ -662,7 +719,7 @@ export class HarnessRunner {
     }
   }
 
-  async _runTurn({ prompt, signal, onEvent, reminders = [], thinkingLevel, strictThinkingLevel = false } = {}) {
+  async _runTurn({ prompt, signal, onEvent, reminders = [], thinkingLevel, strictThinkingLevel = false, turnId = null, messageSeq = null, onArtifactDelivered = null } = {}) {
     const startedAt = Date.now();
     const deferred = [...this._pendingReminders.splice(0), ...(Array.isArray(reminders) ? reminders : [])];
     const facts = this._contextFacts();
@@ -687,9 +744,16 @@ export class HarnessRunner {
       }
     };
     this._activeEmit = emit;
+    this._activeTurnContext = {
+      turnId: turnId || `rturn-${this.turnCount + 1}-${Date.now().toString(36)}`,
+      stepIndex: 0,
+      messageSeq: messageSeq ?? null,
+      onDelivered: typeof onArtifactDelivered === "function" ? onArtifactDelivered : null,
+    };
 
     if (signal?.aborted) {
       this._activeEmit = null;
+      this._activeTurnContext = null;
       const abortReason = signal.reason ? (signal.reason instanceof Error ? signal.reason.message : String(signal.reason)) : "turn aborted";
       return { text: "", usage, usageRaw: null, ms: 0, toolsUsed: [], toolCalls: [], segments: [], aborted: true, error: abortReason };
     }
@@ -717,6 +781,9 @@ export class HarnessRunner {
       // outcome, including partial output on errors and cancellation.
       const unsubscribe = session.subscribe((event) => {
         if (firstTokenAt === null && ["text_delta", "tool_start"].includes(event.type)) firstTokenAt = Date.now();
+        if (this._activeTurnContext && (event.type === "usage_sample" || event.type === "step_start")) {
+          this._activeTurnContext.stepIndex += 1;
+        }
         this._forwardTurnEvent(event, session.model, emit);
       });
       try {
@@ -741,6 +808,7 @@ export class HarnessRunner {
       log.error(`${this.runnerKey} turn failed: ${error}`);
     } finally {
       this._activeEmit = null;
+      this._activeTurnContext = null;
       try {
         effort?.restore();
       } catch (err) {

@@ -219,6 +219,12 @@ func reviewBody(m *Model, a Actions, rs *reviewState, c *ui.Context) {
 			ui.Column().Label("确认交付结果").Style(components.WashSurface, s.Padding(components.WashPadY, components.WashPadX, components.SpaceS+2, components.WashPadX),
 				s.Gap(components.SpaceXS), components.MotionAppear).Children(func() {
 				components.BodyText("确认交付结果")
+				ui.Show(func() bool {
+					d := detail()
+					return d != nil && d.PendingArtifactID != "" && d.PendingArtifactVersion > 0
+				}, func() {
+					ui.Text(func() string { return "待验收版本 · v" + itoa(detail().PendingArtifactVersion) }).Style(components.MetaText)
+				})
 				ui.Text("验收后交付物保留；退回修改会回到会话，在输入框写下意见后发送。").Style(components.MetaText)
 				ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.MarginTop(components.SpaceXS)).Children(func() {
 					ui.Spacer()

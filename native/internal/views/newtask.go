@@ -112,17 +112,12 @@ func ValidateAttachment(name string, data []byte) (Attachment, error) {
 //
 // 自然对话化（docs/product-update/01-natural-dialog.md §01）：第一屏只留一次必要操作——
 // 光标直接落在输入框，可输入、粘贴长文、添加资料；没有方式卡片、可选标题与验收标准引导。
-// 空白页不创建任何会话（提交只上抛，由入口发请求）；宽窗右侧是跨项目的「等你处理」。
+// 空白页不创建任何会话（提交只上抛，由入口发请求）；输入区下方可展开跨项目的「等你处理」。
 // Enter 发送、Shift+Enter 换行（与会话输入区同一套快捷键）；输入法组合期间不发送。
-func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
-	c := ui.Current()
-	// 右栏「等你处理」只在中栏放得下「主列 + 右栏」时出现（新对话页不显示检查器，中栏 = 窗口 − 左栏）；
-	// 更窄时收进主列底部，按卡片网格排布。
-	wide := ui.NewMemo(func() bool { return inboxBeside(c.Size().Get().Width, compact.Get()) })
-
+func newTaskPanel(m *Model, a Actions) {
 	draft := m.messageDraft()
 	canCreate := ui.NewMemo(func() bool {
-		if !draft.Get().valid() || m.NewTaskSubmitting.Get() {
+		if (!draft.Get().valid() && len(m.NewTaskInputs.Get()) == 0) || m.NewTaskSubmitting.Get() {
 			return false
 		}
 		if m.Conn.Get().Offline() {
@@ -131,7 +126,6 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 		return true
 	})
 
-	cs := composerFor(m)
 	var ta *ui.TextAreaElement
 	submit := func() {
 		if !canCreate.Peek() {
@@ -148,7 +142,7 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 			ProjectID: NewTaskProjectChoice(m),
 			Effort:    m.Effort.Peek(),
 			Inputs:    slices.Clone(m.NewTaskInputs.Peek()),
-			ReadOnly:  cs.readOnlyWire(),
+			ReadOnly:  m.ReadOnly.Peek(),
 		}
 		if a.OnCreateTask != nil {
 			a.OnCreateTask(req)
@@ -159,52 +153,33 @@ func newTaskPanel(m *Model, a Actions, compact *ui.Signal[bool]) {
 		}
 	}
 
-	ui.Row().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Align(s.Stretch), s.Gap(components.Space2XL)).Children(func() {
-		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
-			ui.Column().Style(
-				s.Gap(components.SpaceM), s.Width(s.Fill), s.MaxWidth(newTaskMaxWidth), s.AlignSelf(s.Center), s.MinWidth(0),
-				s.Padding(components.SpaceXL, components.SpaceXS, components.Space3XL, components.SpaceXS),
-			).Children(func() {
-				// 问候：一句话说明这是对话，不是任务表单。
-				ui.Column().Style(s.Gap(components.SpaceXS), s.PaddingBottom(components.SpaceXS)).Children(func() {
-					components.Title("新对话")
-					ui.Text("直接说你的问题或目标。可以粘贴长文、添加资料；需要时再让代理查资料、写报告或修改项目。").
-						Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody), s.TextColor(components.Text2Color))
-				})
-
-				ui.Show(func() bool { return m.NewTaskError.Get() != "" }, func() {
-					inlineMessage(func() string { return m.NewTaskError.Get() }, components.ToneFailed)
-				})
-
-				ta = newTaskInputCard(m, a, submit, draft, canCreate)
-
-				ui.Show(func() bool { return !wide.Get() }, func() {
-					newTaskInbox(m, a, true)
-				})
+	// 两段弹性留白让整组略高于中心。附件、长草稿与展开的待办优先占用留白。
+	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MaxWidth(newTaskMaxWidth), s.AlignSelf(s.Center), s.MinWidth(0)).Children(func() {
+		ui.Box().Style(s.Grow(39), s.Basis(0))
+		ui.Column().Style(s.Position(s.Relative), s.Shrink(0), s.Gap(components.SpaceXL)).Children(func() {
+			const headingHeight, ambientHeight = 40, 400
+			ui.Column().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(headingHeight+components.SpaceXL-ambientHeight/2), s.Align(s.Center), components.MotionFade).IgnoreInput(true).Children(func() {
+				components.AmbientLight(components.AmbientLightOptions{Width: 900, Height: ambientHeight})
 			})
+			ui.Text("今天想做点什么？").Style(s.FontSize(components.FontSizeTitle), s.FontWeight(s.Bold), s.Height(headingHeight), s.LineHeight(1.4), s.AlignSelf(s.Center), s.TextColor(components.TextColor))
+			ta = newTaskInputCard(m, a, submit, draft, canCreate)
 		})
-
-		ui.Show(wide, func() {
-			newTaskInbox(m, a, false)
-		})
+		ui.Show(func() bool { return m.NewTaskError.Get() != "" }, func() { inlineMessage(func() string { return m.NewTaskError.Get() }, components.ToneFailed) })
+		newTaskInbox(m, a)
+		ui.Box().Style(s.Grow(61), s.Basis(0))
 	})
 }
 
-// NewTaskProjectChoice 是新对话实际绑定的项目（纯函数 + 一次性沿用）：
-// 显式选择（含「不绑定项目」）优先；从未选择且当前在项目范围内时，一次性沿用当前项目
-// （「项目内新建对话沿用当前项目」）；都不满足即不绑定（独立会话空间）。
-// 沿用只发生一次：用户切到「不绑定项目」后不再被覆盖。
+// A fresh conversation follows the current project, without writing signals
+// during render. An explicit empty selection is an actual unbound scope.
+const inheritProject = "\x00current"
+
 func NewTaskProjectChoice(m *Model) string {
-	cs := composerFor(m)
-	if !cs.newTaskProjectSynced.Peek() {
-		cs.newTaskProjectSynced.Set(true)
-		if m.NewTaskProjectID.Peek() == "" {
-			if cur := strings.TrimSpace(m.ProjectID.Peek()); cur != "" {
-				m.NewTaskProjectID.Set(cur)
-			}
-		}
+	id := m.NewTaskProjectID.Peek()
+	if id == inheritProject {
+		id = m.ProjectID.Peek()
 	}
-	return strings.TrimSpace(m.NewTaskProjectID.Peek())
+	return strings.TrimSpace(id)
 }
 
 // newTaskInputCard 是新对话的大输入卡：输入框（自动聚焦）、资料胶囊、工具条
@@ -212,18 +187,16 @@ func NewTaskProjectChoice(m *Model) string {
 // 有效输入异步生成，界面不引导用户先起名。返回输入框，供提交时判断输入法组合。
 func newTaskInputCard(m *Model, a Actions, submit func(), draft *ui.Memo[messageDraft], canCreate *ui.Memo[bool]) *ui.TextAreaElement {
 	var ta *ui.TextAreaElement
-	ui.Column().Style(
-		components.InputSurface, s.Gap(0), s.MinWidth(0), s.Shrink(0),
-	).Children(func() {
+	composerSurface(&ta, func() {
 		ta = ui.TextArea(m.Draft).
-			Lines(4, 10).
-			Placeholder("说点什么，或描述要完成的工作…（Enter 发送，Shift+Enter 换行）").
+			Lines(2, 7).
+			Placeholder("说说你的问题或想做的事…").
 			OnPaste(m.pasteMarkdown).OnSubmit(submit)
 		ta.Label("新对话输入")
 		chatEnterToSubmit(ta, submit) // Enter 发送 / Shift+Enter 换行 / 组合输入期间不发送
 		ta.Style(
-			s.MinHeight(promptMinHeight), s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
-			s.Padding(components.SpaceS, components.PadCardX),
+			s.MinHeight(promptMinHeight), s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightBody),
+			s.MarginY(components.SpaceL), s.Padding(0, components.SpaceXL),
 			s.Background(s.Transparent), s.TextColor(components.TextColor), s.BorderWidth(0),
 			s.Width(s.Fill),
 		).AutoFocus() // 光标直接落在输入框
@@ -238,39 +211,38 @@ func newTaskInputCard(m *Model, a Actions, submit func(), draft *ui.Memo[message
 			})
 		})
 
-		// 工具条
-		ui.Row().Style(components.HRow, s.Wrap(true), s.Padding(components.SpaceM), s.MinWidth(0)).Children(func() {
-			addBtn := components.IconButton("添加资料", components.IconAttach, func() {
-				if a.OnPickAttachments != nil {
-					a.OnPickAttachments()
-				}
-			})
-			addBtn.Tooltip("添加参考资料（最多 3 份）")
-			addBtn.Disabled(func() bool {
-				return len(m.NewTaskInputs.Get()) >= MaxAttachments || m.NewTaskSubmitting.Get()
-			})
-			components.VRule().Style(s.Height(components.IconLg))
-			components.Caption("项目").Style(s.NoWrap(true), s.Shrink(0), s.MarginLeft(components.SpaceXS))
-			newTaskProjectSelect(m)
-			components.Caption("只读").Style(s.NoWrap(true), s.Shrink(0), s.MarginLeft(components.SpaceXS))
-			readOnlySelect(m)
-			components.Caption("思考强度").Style(s.NoWrap(true), s.Shrink(0), s.MarginLeft(components.SpaceXS))
-			effortSegmented(m, a, "思考强度").Tooltip(func() string { return m.Effort.Get().Hint() })
-			ui.Spacer()
-			ui.Show(func() bool { return m.NewTaskSubmitting.Get() }, func() {
-				components.Status("正在发送…", components.ToneRunning).Style(components.MotionAppear)
-			})
-			createBtn := components.ButtonOf(components.ButtonAccent, "发送", components.IconSend, submit)
-			createBtn.Tooltip("Enter 发送 · Shift+Enter 换行")
-			createBtn.Disabled(func() bool { return !canCreate.Get() })
-		})
+		composerToolbar(m, a, true, canCreate, submit, nil)
 	})
 	return ta
+}
+
+// Limit popup width while preserving distinguishing suffixes. The trigger
+// tooltip always uses the full name, and selection is by project ID.
+func projectMenuName(name string) string {
+	r := []rune(name)
+	if len(r) > 32 {
+		return string(r[:21]) + "…" + string(r[len(r)-10:])
+	}
+	return name
 }
 
 // newTaskProjectSelect 是新对话的项目选择：选项含「不绑定项目」；显示的是
 // 实际会话将绑定的项目（含「沿用当前项目」的回退），切到「不绑定」后不再回退。
 func newTaskProjectSelect(m *Model) {
+	name := func(id string) string {
+		if id == inheritProject {
+			id = m.ProjectID.Get()
+		}
+		if id == "" {
+			return "不绑定项目"
+		}
+		for _, p := range m.Projects.Get() {
+			if p.ID == id {
+				return p.Name
+			}
+		}
+		return id
+	}
 	ui.SelectNamed(m.NewTaskProjectID, func() []string {
 		ps := m.Projects.Get()
 		out := make([]string, 0, len(ps)+1)
@@ -279,17 +251,7 @@ func newTaskProjectSelect(m *Model) {
 			out = append(out, p.ID)
 		}
 		return out
-	}, func(id string) string {
-		if id == "" {
-			return "不绑定项目"
-		}
-		for _, p := range m.Projects.Peek() {
-			if p.ID == id {
-				return p.Name
-			}
-		}
-		return id
-	}).Label("新对话项目").Style(s.Width(formFieldMinWidth))
+	}, func(id string) string { return projectMenuName(name(id)) }).Label("新对话项目").Tooltip(func() string { return name(m.NewTaskProjectID.Get()) }).Style(composerMenu, s.MaxWidth(projectNameWidth))
 }
 
 // attachmentChip 是一份参考资料的胶囊：出现时淡入上移，移除时原地淡出（MotionAppear）。
@@ -299,10 +261,10 @@ func attachmentChip(m *Model, att Attachment) {
 	ui.Row().Style(
 		components.HRow, s.Height(chipHeight), s.Padding(0, components.PadRowY, 0, components.PadRowX), s.Gap(components.SpaceS),
 		s.Radius(components.RadiusControl), s.Background(components.LayerColor), s.BorderWidth(1), s.BorderColor(components.StrokeColor),
-		s.MinWidth(0), components.MotionAppear,
+		s.MinWidth(0), s.MaxWidth(attachmentMaxWidth), components.MotionAppear,
 	).Children(func() {
 		components.Icon(components.FileIcon(name), components.IconMd, components.Text2Color)
-		ui.Text(name).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.SingleLine(true), s.MinWidth(0))
+		ui.Text(name).Tooltip(name).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.SingleLine(true), s.MinWidth(0))
 		components.MonoSmall(attachmentSizeLabel(size))
 		rm := components.IconButton("移除 "+name, components.IconDismiss, func() {
 			cur := m.NewTaskInputs.Peek()
@@ -313,24 +275,8 @@ func attachmentChip(m *Model, att Attachment) {
 				}
 			}
 		})
-		rm.Style(s.Width(components.ControlHeight-components.SpaceS), s.Height(components.ControlHeight-components.SpaceS))
+		rm.Tooltip("移除 "+name).Style(s.Width(components.ControlHeight-components.SpaceS), s.Height(components.ControlHeight-components.SpaceS))
 	})
-}
-
-// ---------- 右栏：等你处理 ----------
-
-// inboxBeside 判断窗口宽 w 时「等你处理」能否独立成右栏：中栏（窗口减去展开左栏或图标栏）
-// 扣掉两侧内边距、栏间距与右栏后，主列仍不窄于 newTaskMainMinWidth。
-func inboxBeside(w float32, compact bool) bool {
-	if w <= 0 {
-		return false
-	}
-	nav := float32(components.NavPaneWidth)
-	if compact {
-		nav = components.NavCompactWidth
-	}
-	main := w - nav - components.SpaceS - 2*components.Space2XL - components.Space2XL - inboxWidth
-	return main >= newTaskMainMinWidth
 }
 
 // inboxEntry 是「等你处理」的一条卡片。成员与顺序来自 groups.go 的 InboxSessions（审批 > 失败 > 待验收），
@@ -370,75 +316,54 @@ func newTaskInboxEntries(list []SessionSummary) []inboxEntry {
 	return out
 }
 
-// newTaskInbox 画「等你处理」：inline 为假时是右侧独立一栏（可滚动），为真时收在主列底部、卡片自动换行。
-func newTaskInbox(m *Model, a Actions, inline bool) {
+// 不占用独立侧栏。审批入口直达第一项，其余跨项目操作在原位展开。
+func newTaskInbox(m *Model, a Actions) {
 	entries := ui.NewMemoFunc(func() []inboxEntry { return newTaskInboxEntries(m.Sessions.Get()) }, slices.Equal[[]inboxEntry])
-	header := func() {
-		ui.Row().Style(components.HRow, s.PaddingBottom(components.SpaceXS)).Children(func() {
-			components.BodyStrong("等你处理")
-			components.MetaCount(func() int { return len(entries.Get()) })
-			ui.Spacer()
-			ui.Text("跨全部项目").Style(components.MetaText)
-		})
-	}
-	empty := func() {
-		ui.Show(func() bool { return len(entries.Get()) == 0 }, func() {
-			ui.Column().Style(components.WashSurface, s.Padding(components.WashPadY, components.WashPadX), s.Gap(components.SpaceXS), s.Grow(1), components.MotionAppear).Children(func() {
-				components.QuietStatus("都处理完了", components.ToneDone)
-				components.Caption("需要审批、处理失败或验收的任务会出现在这里。")
-			})
-		})
-	}
-	if inline {
-		ui.Column().Style(s.Gap(components.SpaceS), s.PaddingTop(components.SpaceL), s.MinWidth(0)).Children(func() {
-			header()
-			ui.Row().Style(s.Direction(s.Horizontal), s.Wrap(true), s.Gap(components.SpaceS), s.Align(s.Stretch), s.MinWidth(0)).Children(func() {
-				empty()
-				ui.For(entries, func(e inboxEntry) string { return e.ID }, func(e inboxEntry) {
-					inboxCard(m, a, e, s.Grow(1), s.Basis(0), s.MinWidth(inboxCardMinWidth))
-				})
-			})
-		})
-		return
-	}
-	ui.Column().Style(
-		s.Width(inboxWidth), s.Shrink(0), s.MinHeight(0), s.Gap(components.SpaceS),
-		s.PaddingTop(components.SpaceXL), components.MotionFade,
-	).Children(func() {
-		header()
-		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
-			ui.Column().Style(s.Gap(components.SpaceS), s.Padding(components.SpaceXS, components.SpaceXS, components.SpaceL, 0), s.MinWidth(0)).Children(func() {
-				empty()
-				ui.For(entries, func(e inboxEntry) string { return e.ID }, func(e inboxEntry) {
-					inboxCard(m, a, e)
-				})
-			})
-		})
-	})
-}
-
-func inboxCard(m *Model, a Actions, e inboxEntry, extra ...s.Attr) {
-	ui.Column().Style(
-		components.WashSurface, s.Position(s.Relative), s.Overflow(s.Clip), s.MinWidth(0),
-		s.Padding(components.WashPadY, components.WashPadX), s.Gap(components.SpaceXS),
-		components.MotionAppear,
-	).Style(extra...).Children(func() {
-		components.QuietStatus(e.Kind, e.Tone)
-		components.BodyStrong(e.Title).Style(s.MaxLines(2))
-		if e.Detail != "" {
-			ui.Text(e.Detail).Style(components.MetaText)
+	open := ui.NewSignal(false)
+	visit := func(id string) {
+		if m.SelectSession(id) && a.OnSelectSession != nil {
+			a.OnSelectSession(id)
 		}
-		ui.Row().Style(components.HRow, s.PaddingTop(components.SpaceXS)).Children(func() {
-			ui.Spacer()
-			// ui-restraint：收件箱里不放实底按钮，页面唯一的主按钮是「开始任务」。
-			kind := components.ButtonStandard
-			id := e.ID
-			btn := components.ButtonOf(kind, e.Action, "", func() {
-				if m.SelectSession(id) && a.OnSelectSession != nil {
-					a.OnSelectSession(id)
-				}
+	}
+	ui.Show(func() bool { return len(entries.Get()) > 0 }, func() {
+		ui.Column().Style(s.PaddingTop(components.SpaceM), s.Gap(components.SpaceXS), s.MinHeight(0)).Children(func() {
+			ui.Row().Style(components.HRow, s.AlignSelf(s.Center), s.Shrink(0)).Children(func() {
+				ui.Button("").Label("等你处理").Tooltip("展开或收起全部项目的待办").OnClick(func() { open.Set(!open.Peek()) }).Style(components.ListRow, components.HRow, s.PaddingX(components.SpaceS), s.Height(components.ControlHeight)).Children(func() {
+					ui.Text("等你处理").Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text2Color))
+					components.MetaCount(func() int { return len(entries.Get()) })
+					ui.Show(open, func() { components.Icon(components.IconChevU, components.IconMd, components.MetaColor) }, func() { components.Icon(components.IconChevD, components.IconMd, components.MetaColor) })
+				})
+				ui.Show(func() bool {
+					es := entries.Get()
+					return !open.Get() && len(es) > 0 && es[0].Tone == components.ToneNeedsMe
+				}, func() {
+					components.ButtonOf(components.ButtonSubtle, "去审批", components.IconWarn, func() {
+						if es := entries.Peek(); len(es) > 0 {
+							visit(es[0].ID)
+						}
+					}).Tooltip(func() string {
+						if es := entries.Get(); len(es) > 0 {
+							return es[0].Title
+						}
+						return ""
+					})
+				})
 			})
-			btn.Label(e.Action + " " + e.Title)
+			ui.Show(open, func() {
+				ui.ScrollView().Style(s.MaxHeight(inboxMaxHeight), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+					ui.Column().Style(s.Padding(components.SpaceXS, components.SpaceL), s.Gap(components.SpaceXS)).Children(func() {
+						components.Caption("跨全部项目")
+						ui.For(entries, func(e inboxEntry) string { return e.ID }, func(e inboxEntry) {
+							ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
+								components.QuietStatus(e.Kind, e.Tone)
+								components.BodyText(e.Title).Tooltip(e.Title).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+								ui.Text(e.Detail).Style(components.MetaText, s.SingleLine(true), s.MaxWidth(projectNameWidth))
+								components.SubtleButton(e.Action, func() { visit(e.ID) }).Label(e.Action + " " + e.Title)
+							})
+						})
+					})
+				})
+			})
 		})
 	})
 }
@@ -450,7 +375,3 @@ func attachmentSizeLabel(size int) string {
 	}
 	return fmt.Sprintf("%.1f KB", float64(size)/1024.0)
 }
-
-// newTaskAmbientTop 是环境光中心相对页面顶部的位置（DIP）：与问候 + 输入卡的上沿对齐
-// （Space3XL 上内边距 + 标题两行），使光源落在输入框上沿附近。
-const newTaskAmbientTop = 150

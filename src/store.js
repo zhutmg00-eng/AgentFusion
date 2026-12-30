@@ -241,12 +241,18 @@ CREATE TABLE IF NOT EXISTS artifacts(
   description TEXT NOT NULL DEFAULT '',
   current_version INTEGER NOT NULL DEFAULT 0,
   version_count INTEGER NOT NULL DEFAULT 0,
+  availability_state TEXT NOT NULL DEFAULT 'unknown',
+  available_version INTEGER,
+  available_storage TEXT,
+  availability_checked_at TEXT,
   created_at TEXT,
   updated_at TEXT,
   last_delivered_at TEXT
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_session_file ON artifacts(session_id, file_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_session_file_project ON artifacts(session_id, file_id, COALESCE(project_id, ''));
+CREATE INDEX IF NOT EXISTS idx_artifacts_session_file_lookup ON artifacts(session_id, file_id);
 CREATE INDEX IF NOT EXISTS idx_artifacts_project ON artifacts(project_id, last_delivered_at);
+-- Availability columns and their dependent index are installed, in order, by _migrate().
 CREATE TABLE IF NOT EXISTS artifact_versions(
   artifact_id TEXT NOT NULL,
   version INTEGER NOT NULL,
@@ -341,7 +347,11 @@ export class Store {
   _migrate() {
     const addColumn = (table, column, ddl) => {
       const cols = this.db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
-      if (!cols.includes(column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+      if (!cols.includes(column)) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+        return true;
+      }
+      return false;
     };
     // 房间级设置（disabled_toolsets / context budget …），JSON。
     addColumn("rooms", "settings_json", "settings_json TEXT");
@@ -357,13 +367,29 @@ export class Store {
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage(ts)");
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_dm_messages_bot ON dm_messages(bot_id, id)");
     // 03-aux-model 辅助服务状态（老库幂等补列；新库由 CREATE TABLE 直接带上）。
-    addColumn("harness_sessions", "title_source", "title_source TEXT DEFAULT 'auto'");
+    const addedTitleSource = addColumn("harness_sessions", "title_source", "title_source TEXT DEFAULT 'auto'");
     addColumn("harness_sessions", "title_revision", "title_revision INTEGER NOT NULL DEFAULT 0");
     addColumn("harness_sessions", "title_task_json", "title_task_json TEXT");
     addColumn("harness_sessions", "recap_json", "recap_json TEXT");
     addColumn("harness_sessions", "last_opened_at", "last_opened_at INTEGER");
     addColumn("harness_sessions", "last_auto_shown_recap_id", "last_auto_shown_recap_id TEXT");
+    if (addedTitleSource) {
+      // BUG-08：pre-aux 老库已有非空标题来源未知（可能为用户手动重命名），
+      // 升级时必须标记为 legacy 锁定，绝不能标成可被自动覆盖的 auto。
+      this.db.exec("UPDATE harness_sessions SET title_source = 'legacy' WHERE TRIM(COALESCE(title, '')) != ''");
+    }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_reflection_candidates_session ON harness_reflection_candidates(session_id, created_at)");
+    // BUG-06：安全无损迁移旧 (session_id, file_id) 唯一索引为按项目隔离的唯一索引，
+    // 同一会话切换项目 A→B 后交付同文件可独立存为项目 B 的产物而不篡改项目 A。
+    this.db.exec("DROP INDEX IF EXISTS idx_artifacts_session_file");
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_session_file_project ON artifacts(session_id, file_id, COALESCE(project_id, ''))");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_artifacts_session_file_lookup ON artifacts(session_id, file_id)");
+    // BUG-13：缓存产物可用性摘要与复合索引，避免首页/项目列表同步扫描全历史版本与全量读盘。
+    addColumn("artifacts", "availability_state", "availability_state TEXT NOT NULL DEFAULT 'unknown'");
+    addColumn("artifacts", "available_version", "available_version INTEGER");
+    addColumn("artifacts", "available_storage", "available_storage TEXT");
+    addColumn("artifacts", "availability_checked_at", "availability_checked_at TEXT");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_artifacts_home ON artifacts(status, availability_state, project_id, last_delivered_at DESC, created_at DESC)");
   }
 
   close() {
@@ -1259,16 +1285,22 @@ export class Store {
    * 不改任何排序字段。
    */
   getTitleState(sessionId) {
+    const id = String(sessionId);
     const row = this.prepare(
       "SELECT session_id, title, title_source, title_revision, title_task_json FROM harness_sessions WHERE session_id = ?",
-    ).get(String(sessionId));
+    ).get(id);
     if (!row) return { exists: false };
+    const msgMeta = this.prepare(
+      "SELECT MIN(seq) AS first_seq, COUNT(*) AS total FROM harness_messages WHERE session_id = ?",
+    ).get(id);
     return {
       exists: true,
       title: row.title || "",
       titleSource: row.title_source || "auto",
       titleRevision: Number(row.title_revision || 0),
       titleTask: parseJson(row.title_task_json, null),
+      firstMessageSeq: msgMeta?.first_seq == null ? null : Number(msgMeta.first_seq),
+      messageCount: Number(msgMeta?.total || 0),
     };
   }
 
@@ -1461,8 +1493,13 @@ export class Store {
   }
 
   nextHarnessSeq(sessionId) {
+    return this.lastHarnessMessageSeq(sessionId) + 1;
+  }
+
+  /** 会话真实最大消息序号 MAX(seq)（BUG-05：长会话截断或未驻留内存时绝不用 messages.length 代替）。 */
+  lastHarnessMessageSeq(sessionId) {
     const row = this.prepare("SELECT COALESCE(MAX(seq),0) AS m FROM harness_messages WHERE session_id = ?").get(String(sessionId));
-    return Number(row?.m || 0) + 1;
+    return Number(row?.m || 0);
   }
 
   appendHarnessMessage(sessionId, { speaker, content, kind = "message", meta = null, ts } = {}) {
@@ -1691,11 +1728,122 @@ export class Store {
       description: row.description || "",
       current_version: Number(row.current_version || 0),
       version_count: Number(row.version_count || 0),
+      availability_state: row.availability_state || "unknown",
+      available_version: row.available_version === null || row.available_version === undefined ? null : Number(row.available_version),
+      available_storage: row.available_storage || null,
+      availability_checked_at: row.availability_checked_at || null,
       created_at: row.created_at || null,
       updated_at: row.updated_at || null,
       last_delivered_at: row.last_delivered_at || null,
       project_name: row.project_name ?? undefined,
+      session_title: row.session_title ?? undefined,
     };
+  }
+
+  /** 持久化单份成果的可用性校验结果（由交付、预览或有界后台巡检写入，BUG-13）。 */
+  updateArtifactAvailability(artifactId, { state = "unknown", version = null, storage = null } = {}) {
+    const id = String(artifactId);
+    const cleanState = ["available", "fallback", "missing", "unknown"].includes(state) ? state : "unknown";
+    this.prepare(
+      `UPDATE artifacts
+          SET availability_state = ?, available_version = ?, available_storage = ?, availability_checked_at = ?
+        WHERE artifact_id = ?`,
+    ).run(
+      cleanState,
+      version === null || version === undefined ? null : Number(version),
+      storage ? String(storage) : null,
+      nowIso(),
+      id,
+    );
+  }
+
+  /**
+   * 产物首页 SQL 聚合查询（BUG-13）：
+   * 仅 2 条常数级索引查询（按项目 COUNT + 窗口函数取每组最近 N 份并 JOIN projects / harness_sessions），
+   * 不再全表拉取所有产物与全部历史版本，也不在首页同步读盘。
+   */
+  queryArtifactsHome({ latestPerProject = 3 } = {}) {
+    const limitN = Math.max(1, Math.min(20, Math.trunc(Number(latestPerProject) || 3)));
+    const groupRows = this.prepare(`
+      SELECT a.project_id,
+             p.name AS project_name,
+             COUNT(*) AS total,
+             SUM(CASE WHEN a.availability_state != 'missing' THEN 1 ELSE 0 END) AS available_total,
+             MAX(COALESCE(a.last_delivered_at, a.created_at)) AS latest_at
+        FROM artifacts a
+        LEFT JOIN projects p ON p.id = a.project_id
+       WHERE a.status = 'active'
+       GROUP BY a.project_id
+       ORDER BY latest_at DESC
+    `).all();
+    const topRows = this.prepare(`
+      WITH ranked AS (
+        SELECT a.*, p.name AS project_name, s.title AS session_title,
+               ROW_NUMBER() OVER (
+                 PARTITION BY a.project_id
+                 ORDER BY a.last_delivered_at DESC, a.created_at DESC
+               ) AS rn
+          FROM artifacts a
+          LEFT JOIN projects p ON p.id = a.project_id
+          LEFT JOIN harness_sessions s ON s.session_id = a.session_id
+         WHERE a.status = 'active'
+           AND a.project_id IS NOT NULL
+           AND a.availability_state != 'missing'
+      )
+      SELECT * FROM ranked
+       WHERE rn <= ?
+       ORDER BY last_delivered_at DESC, created_at DESC
+    `).all(limitN).map((row) => this._artifactFromRow(row));
+    return { groupRows, topRows };
+  }
+
+  /**
+   * 项目产物页 SQL 侧筛选与分页查询（BUG-13）：2 条索引查询（COUNT + LIMIT/OFFSET），
+   * 附带 JOIN projects / harness_sessions，避免全量加载版本历史与同步读盘。
+   */
+  queryProjectArtifacts({ projectId, offset = 0, limit = 50, q = "", type = "" } = {}) {
+    const where = ["a.status = 'active'", "a.project_id = ?", "a.availability_state != 'missing'"];
+    const params = [String(projectId)];
+    if (type) {
+      where.push("a.type = ?");
+      params.push(String(type));
+    }
+    const needle = String(q || "").trim().toLowerCase();
+    if (needle) {
+      const escaped = needle.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+      where.push("(LOWER(a.title) LIKE ? ESCAPE '\\' OR LOWER(a.path) LIKE ? ESCAPE '\\')");
+      params.push(`%${escaped}%`, `%${escaped}%`);
+    }
+    const whereSql = where.join(" AND ");
+    const totalRow = this.prepare(`SELECT COUNT(*) AS n FROM artifacts a WHERE ${whereSql}`).get(...params);
+    const total = Number(totalRow?.n || 0);
+    const start = Math.max(0, Math.trunc(Number(offset) || 0));
+    const size = Math.min(200, Math.max(1, Math.trunc(Number(limit) || 50)));
+    const rows = this.prepare(`
+      SELECT a.*, p.name AS project_name, s.title AS session_title
+        FROM artifacts a
+        LEFT JOIN projects p ON p.id = a.project_id
+        LEFT JOIN harness_sessions s ON s.session_id = a.session_id
+       WHERE ${whereSql}
+       ORDER BY a.last_delivered_at DESC, a.created_at DESC
+       LIMIT ? OFFSET ?
+    `).all(...params, size, start).map((row) => this._artifactFromRow(row));
+    return { total, offset: start, limit: size, rows };
+  }
+
+  /** 待后台有界巡检的活跃成果（优先检查尚未校验或最久未检查的记录）。 */
+  listArtifactsForAvailabilitySweep({ limit = 20 } = {}) {
+    const max = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 20)));
+    return this.prepare(`
+      SELECT a.*, p.name AS project_name
+        FROM artifacts a
+        LEFT JOIN projects p ON p.id = a.project_id
+       WHERE a.status = 'active'
+       ORDER BY CASE WHEN a.availability_state = 'unknown' THEN 0 ELSE 1 END ASC,
+                COALESCE(a.availability_checked_at, '') ASC,
+                a.last_delivered_at DESC
+       LIMIT ?
+    `).all(max).map((row) => this._artifactFromRow(row));
   }
 
   getArtifact(artifactId) {
@@ -1703,10 +1851,20 @@ export class Store {
     return this._artifactFromRow(this.prepare("SELECT * FROM artifacts WHERE artifact_id = ?").get(String(artifactId)));
   }
 
-  /** 会话 ID 与文件 ID 组合查找：同名文件、不同会话互不混淆。 */
+  /** 按 (会话, 文件, 项目) 精确查找产物：同一会话切换项目后交付同文件互不串写（BUG-06）。 */
+  getArtifactBySessionFileProject(sessionId, fileId, projectId = null) {
+    const pid = projectId ? String(projectId) : "";
+    const row = this.prepare(
+      "SELECT * FROM artifacts WHERE session_id = ? AND file_id = ? AND COALESCE(project_id, '') = ?",
+    ).get(String(sessionId), String(fileId), pid);
+    return this._artifactFromRow(row);
+  }
+
+  /** 会话 ID 与文件 ID 组合查找（兼容旧调用方，返回最近交付的一条）。 */
   getArtifactBySessionFile(sessionId, fileId) {
-    const row = this.prepare("SELECT * FROM artifacts WHERE session_id = ? AND file_id = ?")
-      .get(String(sessionId), String(fileId));
+    const row = this.prepare(
+      "SELECT * FROM artifacts WHERE session_id = ? AND file_id = ? ORDER BY last_delivered_at DESC, updated_at DESC LIMIT 1",
+    ).get(String(sessionId), String(fileId));
     return this._artifactFromRow(row);
   }
 
@@ -1811,12 +1969,15 @@ export class Store {
     if (!sets.length) return null;
     sets.push("updated_at = ?");
     params.push(nowIso());
-    params.push(String(sessionId), String(fileId));
-    this.prepare(`UPDATE artifacts SET ${sets.join(", ")} WHERE session_id = ? AND file_id = ?`).run(...params);
-    return this.getArtifactBySessionFile(sessionId, fileId);
+    const session = this.getHarnessSession(sessionId);
+    if (!session) return null;
+    const project = session.project_id ?? null;
+    params.push(String(sessionId), String(fileId), project);
+    this.prepare("UPDATE artifacts SET " + sets.join(", ") + " WHERE session_id = ? AND file_id = ? AND COALESCE(project_id,'')=COALESCE(?,'')").run(...params);
+    return this.getArtifactBySessionFileProject(sessionId, fileId, project);
   }
 
-  /** 归入项目：绑定稳定项目 ID。调用方先验证项目存在。 */
+  /** 归入项目：绑定稳定项目 ID。调用方先验证项目存在且目标项目无同名同文件冲突。 */
   claimArtifact(artifactId, projectId) {
     const id = String(artifactId);
     this.prepare("UPDATE artifacts SET project_id = ?, updated_at = ? WHERE artifact_id = ?")
@@ -1831,15 +1992,54 @@ export class Store {
     return this.getArtifact(id);
   }
 
+  /** 级联彻底删除某会话名下的全部产物元数据、版本记录与幂等事件（BUG-10 delete 模式）。 */
+  _deleteArtifactRows(sessionId) {
+    const sid = String(sessionId);
+    const ids = this.prepare("SELECT artifact_id FROM artifacts WHERE session_id = ?").all(sid).map((r) => String(r.artifact_id)).filter(Boolean);
+    for (const aid of ids) {
+      this.prepare("DELETE FROM artifact_versions WHERE artifact_id = ?").run(aid);
+      this.prepare("DELETE FROM artifact_events WHERE artifact_id = ?").run(aid);
+    }
+    this.prepare("DELETE FROM artifacts WHERE session_id = ?").run(sid);
+    return ids;
+  }
+
+  deleteArtifactsForSession(sessionId) {
+    return this.tx(() => this._deleteArtifactRows(sessionId));
+  }
+
+  // Commit authoritative rows together. Files and resident state remain
+  // available if SQLite rolls back, so the same deletion can be retried.
+  deleteSessionMetadata(sessionId, deleteArtifacts) {
+    return this.tx(() => {
+      const ids = deleteArtifacts ? this._deleteArtifactRows(sessionId) : [];
+      this.deleteHarnessSession(sessionId);
+      return ids;
+    });
+  }
+
+  /** 永久删除单个产物记录及其版本与事件（区分于 removeArtifact 的仅从项目视图移除）。 */
+  deleteArtifactPermanently(artifactId) {
+    const aid = String(artifactId);
+    return this.tx(() => {
+      const existing = this.getArtifact(aid);
+      if (!existing) return null;
+      this.prepare("DELETE FROM artifact_versions WHERE artifact_id = ?").run(aid);
+      this.prepare("DELETE FROM artifact_events WHERE artifact_id = ?").run(aid);
+      this.prepare("DELETE FROM artifacts WHERE artifact_id = ?").run(aid);
+      return existing;
+    });
+  }
+
   /**
    * 一次事务写入版本 + 切换当前版 + 更新计数（02/04「写入顺序」）。
    *
    * 事务内先核对事件幂等键：重复事件直接返回 { duplicate: true }，不写任何行。
-   * 新交付会把 status 拉回 active（用户移除后又有新的明确交付动作）；
-   * project_id 只在新成果或原本无归属时写入，已归入的项目不被会话当前项目覆盖。
+   * 支持 expectedVersion 乐观并发校验：并发交付/恢复竞争同一产物时返回 { conflict: true }，
+   * 整体回滚并由调用方清理孤儿快照。
    * 任何一步失败整体回滚：旧版本与当前版保持可用。
    */
-  commitArtifactDelivery({ artifact, version, eventKey = null, eventKind = "deliver" } = {}) {
+  commitArtifactDelivery({ artifact, version, eventKey = null, eventKind = "deliver", expectedVersion = undefined } = {}) {
     if (!artifact?.artifact_id) throw new Error("artifact.artifact_id is required");
     if (!Number.isInteger(Number(version?.version)) || Number(version?.version) < 1) {
       throw new Error("version.version must be a positive integer");
@@ -1851,11 +2051,18 @@ export class Store {
       }
       const ts = nowIso();
       const existing = this.getArtifact(artifactId);
+      if (expectedVersion !== undefined && expectedVersion !== null) {
+        const curVer = existing ? Number(existing.current_version) : 0;
+        if (curVer !== Number(expectedVersion)) {
+          return { conflict: true, current_version: curVer, artifact: existing };
+        }
+      }
       if (!existing) {
         this.prepare(
           `INSERT INTO artifacts(artifact_id, project_id, session_id, file_id, path, title, type, status, source, description,
-            current_version, version_count, created_at, updated_at, last_delivered_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            current_version, version_count, availability_state, available_version, available_storage, availability_checked_at,
+            created_at, updated_at, last_delivered_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         ).run(
           artifactId,
           artifact.project_id ? String(artifact.project_id) : null,
@@ -1869,6 +2076,10 @@ export class Store {
           String(artifact.description ?? ""),
           Number(version.version),
           1,
+          "available",
+          Number(version.version),
+          "snapshot",
+          ts,
           ts,
           ts,
           ts,
@@ -1878,7 +2089,8 @@ export class Store {
           `UPDATE artifacts SET
              project_id = COALESCE(project_id, ?), path = ?, title = ?, type = ?, description = ?,
              status = 'active', current_version = ?, version_count = version_count + 1,
-             updated_at = ?, last_delivered_at = ?
+             availability_state = 'available', available_version = ?, available_storage = 'snapshot',
+             availability_checked_at = ?, updated_at = ?, last_delivered_at = ?
            WHERE artifact_id = ?`,
         ).run(
           artifact.project_id ? String(artifact.project_id) : null,
@@ -1887,6 +2099,8 @@ export class Store {
           String(artifact.type ?? existing.type),
           String(artifact.description ?? existing.description),
           Number(version.version),
+          Number(version.version),
+          ts,
           ts,
           ts,
           artifactId,

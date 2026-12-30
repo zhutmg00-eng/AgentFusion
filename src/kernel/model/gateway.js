@@ -223,8 +223,10 @@ export class ModelGateway {
     let failure = null;
     /** Last usage seen on the wire (usage events or the finish message). */
     let lastUsage = null;
+    let usageReported = false;
     const recordUsage = () => {
-      if (!this.onUsage) return;
+      if (usageReported || !this.onUsage) return;
+      usageReported = true;
       try {
         this.onUsage({ purpose, model: resolvedModel, usage: lastUsage, request });
       } catch {
@@ -263,6 +265,9 @@ export class ModelGateway {
               message.usage = tagUsage(lastUsage, purpose);
             }
             recordUsage();
+          } else if (lastUsage && typeof lastUsage === "object") {
+            // 错误事件前若已收到真实用量，必须上报一次防止逃账。
+            recordUsage();
           }
           yield event;
           // Anything the adapter emits afterwards is deliberately ignored.
@@ -283,6 +288,9 @@ export class ModelGateway {
     }
 
     if (terminated) return;
+    if (lastUsage && typeof lastUsage === "object") {
+      recordUsage();
+    }
     if (failure) {
       yield errorEventFrom(failure, signal);
       return;

@@ -350,7 +350,7 @@ func TestWorkbenchEmptyAndOffline(t *testing.T) {
 	if !tt.HasText("新对话") || !tt.HasText("新对话输入") {
 		t.Errorf("没有选中会话时应进入新对话面板: %q", tt.Texts())
 	}
-	if !tt.HasText("还没有最近任务") {
+	if !tt.HasText("还没有最近会话") {
 		t.Errorf("没有会话时左栏应有空态: %q", tt.Texts())
 	}
 	if !tt.HasText("尚未配置模型") {
