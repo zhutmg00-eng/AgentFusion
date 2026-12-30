@@ -31,12 +31,6 @@ var (
 	// TrOption 是可选卡片：悬停/按压与选中时的颜色、阴影、缩放（SpringBase，比按压略慢，读作「选中」而非「按下」）。
 	TrOption = &ui.Transition{Animation: SpringBase, Colors: true, Shadow: true, Pose: true}
 
-	// FocusHalo 是输入卡聚焦时的强调光环：强调色描边 + 外扩 3 DIP 的半透明强调色阴影，叠在卡片柔和阴影之上。
-	FocusHalo = s.Of(
-		s.BorderColor(AccentColor),
-		s.Shadow(
-			s.BoxShadow{Spread: FocusHaloSpread, Color: AccentColor.Alpha(0.18)},
-			s.BoxShadow{Y: 2, Blur: 8, Color: AccentColor.Alpha(0.10)},
-		),
-	)
+	// FocusHalo 是输入盒聚焦时的外观。ui-restraint：不再画强调色光环，只把描边加深一档。
+	FocusHalo = s.Of(s.BorderColor(StrokeStrongColor))
 )

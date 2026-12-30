@@ -289,18 +289,15 @@ var (
 	)
 	// ListRow 是列表行 / 导航项：透明底，悬停 Subtle，按下缩到 0.98。
 	ListRow = s.Of(
-		s.Padding(SpaceS, SpaceM), s.Radius(RadiusSm), s.Background(s.Transparent), s.BorderWidth(0),
+		s.Padding(SpaceS, SpaceM), s.Radius(RadiusRow), s.Background(s.Transparent), s.BorderWidth(0),
 		s.Cursor(s.CursorPointer),
 		ui.Animate(TrInteractive),
 		s.Hover(s.Background(SubtleColor)),
 		s.Pressed(s.Background(SubtlePressedColor), s.Scale(PressScaleRow)),
 	)
 	// ListRowSelected 叠在 ListRow 上表示选中（配合 s.When）。同时覆盖 .Selected(...) 自带的
-	// 强调色选择外观（s.Checked），Fluent 列表的选中是 Subtle 底 + 指示条，不是强调色实底。
-	ListRowSelected = s.Of(
-		s.Background(SubtleColor), s.Hover(s.Background(SubtleColor)),
-		s.Checked(s.Background(SubtleColor), s.TextColor(TextColor)),
-	)
+	// 强调色选择外观（s.Checked）。ui-restraint：选中是灰色圆角底（NavSelectedColor），不再配竖条。
+	ListRowSelected = RowSelected
 	// SelectedAccent 是可选卡片（任务方式、审批模式）的选中外观：强调色描边 + 强调色浅底。
 	SelectedAccent = s.Of(
 		s.BorderColor(AccentColor), s.Background(AccentSoftColor), s.Hover(s.Background(AccentSoftColor)),

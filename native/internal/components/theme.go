@@ -89,15 +89,15 @@ const (
 	LineHeightBodyLarge = 24.0 / 18
 	LineHeightSubtitle  = 28.0 / 20
 	LineHeightTitle     = 36.0 / 28
-	LineHeightReading   = 1.6
+	LineHeightReading   = 1.7
 )
 
 // ---------- 颜色 ----------
 
-// 主色使用低饱和蓝灰，明暗两套分别保证按钮与文字的对比度。
+// 主色是中性近黑 / 近白（ui-restraint：去掉灰蓝蒙版感），明暗两套分别保证按钮与文字的对比度。
 const (
-	accentLight = "#5C6D8A"
-	accentDark  = "#B5C6DF"
+	accentLight = "#262626"
+	accentDark  = "#E8E8E8"
 )
 
 // palette 是 Fluent 一套外观的色值：Fluent 2 / WinUI 3 Common Theme Resources 在 Mica 底上的
@@ -116,36 +116,39 @@ type palette struct {
 	Red, RedSoft, RedStroke                             string
 	Neutral, NeutralSoft                                string
 	Shadow1, Shadow2                                    string // 柔和阴影两层（近、远）
+	Wash, NavSelected                                   string // 克制版：极浅分组底、左栏选中底（restraint.go）
 }
 
 var light = palette{
-	Mica: "#F1F3F6", Layer: "#F8F9FB", LayerAlt: "#FFFFFF", Card: "#FFFFFF", CardHover: "#FAFBFD", CardPressed: "#F3F5F8",
-	ControlStroke: "#E0E4EB", ControlStrokeStrong: "#C7CED9", CardStroke: "#33446812",
-	Divider: "#E7EBF0", Subtle: "#4055770E", SubtlePressed: "#40557709", ControlFill: "#FFFFFFB3", Smoke: "#0000004D",
-	CodeBg: "#F1F4F7", CodeText: "#354053", InlineCodeBg: "#33446812",
-	Text: "#303846", Text2: "#566171", Text3: "#5E6979",
-	AccentHover: "#566681", AccentPressed: "#4B5971", AccentOn: "#FFFFFF", AccentText: "#485C7B",
+	Mica: "#F7F7F7", Layer: "#FFFFFF", LayerAlt: "#FFFFFF", Card: "#FFFFFF", CardHover: "#F7F7F7", CardPressed: "#F0F0F0",
+	ControlStroke: "#E3E3E3", ControlStrokeStrong: "#CCCCCC", CardStroke: "#00000012",
+	Divider: "#EDEDED", Subtle: "#00000008", SubtlePressed: "#0000000D", ControlFill: "#FFFFFF", Smoke: "#0000004D",
+	CodeBg: "#F5F5F5", CodeText: "#2B2B2B", InlineCodeBg: "#0000000A",
+	Text: "#1F1F1F", Text2: "#5C5C5C", Text3: "#6B6B6B",
+	AccentHover: "#3A3A3A", AccentPressed: "#141414", AccentOn: "#FFFFFF", AccentText: "#262626",
 	Amber: "#856344", AmberSoft: "#FAF5EC", AmberStroke: "#E8DCC6",
 	Teal: "#496E75", TealSoft: "#EDF5F6", TealStroke: "#D1E2E5",
 	Green: "#52715C", GreenSoft: "#EEF5EF", GreenStroke: "#D4E3D7",
 	Red: "#985963", RedSoft: "#FBF0F1", RedStroke: "#EAD4D8",
-	Neutral: "#848E9D", NeutralSoft: "#EEF1F5",
-	Shadow1: "#30406209", Shadow2: "#3040620C",
+	Neutral: "#8C8C8C", NeutralSoft: "#F0F0F0",
+	Shadow1: "#0000000A", Shadow2: "#0000000D",
+	Wash: "#F5F5F5", NavSelected: "#0000000D",
 }
 
 var dark = palette{
-	Mica: "#20242C", Layer: "#262B33", LayerAlt: "#2B3039", Card: "#30353E", CardHover: "#353B46", CardPressed: "#2B303A",
-	ControlStroke: "#414854", ControlStrokeStrong: "#505865", CardStroke: "#FFFFFF12",
-	Divider: "#3B414C", Subtle: "#FFFFFF0F", SubtlePressed: "#FFFFFF0A", ControlFill: "#FFFFFF0F", Smoke: "#0000004D",
-	CodeBg: "#22262E", CodeText: "#DCE1EB", InlineCodeBg: "#FFFFFF14",
-	Text: "#E8ECF4", Text2: "#C4CBD7", Text3: "#A6B0C0",
-	AccentHover: "#C2D1E6", AccentPressed: "#A4B6D1", AccentOn: "#222A37", AccentText: "#C1CFE6",
+	Mica: "#1E1E1E", Layer: "#242424", LayerAlt: "#242424", Card: "#2B2B2B", CardHover: "#303030", CardPressed: "#282828",
+	ControlStroke: "#3A3A3A", ControlStrokeStrong: "#4A4A4A", CardStroke: "#FFFFFF14",
+	Divider: "#333333", Subtle: "#FFFFFF0D", SubtlePressed: "#FFFFFF08", ControlFill: "#FFFFFF0F", Smoke: "#0000004D",
+	CodeBg: "#1C1C1C", CodeText: "#DDDDDD", InlineCodeBg: "#FFFFFF14",
+	Text: "#EDEDED", Text2: "#B4B4B4", Text3: "#9A9A9A",
+	AccentHover: "#F5F5F5", AccentPressed: "#D6D6D6", AccentOn: "#1A1A1A", AccentText: "#E0E0E0",
 	Amber: "#D9BE98", AmberSoft: "#3B3733", AmberStroke: "#5B5145",
 	Teal: "#A5C9CF", TealSoft: "#2C393F", TealStroke: "#44595F",
 	Green: "#AFCBB7", GreenSoft: "#303A37", GreenStroke: "#495D51",
 	Red: "#E4ADB6", RedSoft: "#403238", RedStroke: "#654B54",
-	Neutral: "#A0AAB9", NeutralSoft: "#373D47",
+	Neutral: "#8F8F8F", NeutralSoft: "#333333",
 	Shadow1: "#00000033", Shadow2: "#00000052",
+	Wash: "#2B2B2B", NavSelected: "#FFFFFF14",
 }
 
 // theme 把一套明色或暗色的色值装成 ui.Theme，供 ui.Context.SetThemes 整包覆盖。
@@ -171,7 +174,7 @@ func (p palette) theme(isDark bool) *ui.Theme {
 		Danger:            s.Hex(p.Red),
 		Warning:           s.Hex(p.Amber),
 		Success:           s.Hex(p.Green),
-		Selection:         s.Hex(accent).Alpha(0.20),
+		Selection:         s.Hex(selectionTint).Alpha(0.22),
 		Focus:             s.Hex(p.Text),
 		FocusRingWidth:    2,
 		FocusRingOffset:   1,
@@ -335,11 +338,9 @@ var (
 
 // 阴影令牌：两层（近处清晰 + 远处柔和），颜色随明暗自适应。
 var (
-	// ShadowCard 是静止卡片：几乎不可见，只把卡片从 Layer 上轻轻托起。
-	ShadowCard = s.Shadow(
-		s.BoxShadow{Y: 1, Blur: 2, Color: shadowNearColor},
-		s.BoxShadow{Y: 2, Blur: 8, Color: shadowFarColor},
-	)
+	// ShadowCard 是静止卡片。ui-restraint：静止卡片不再投影（分组靠留白与浅底），
+	// 保留令牌名，只剩一层 0 模糊的透明阴影，免得各处改调用。
+	ShadowCard = s.Shadow(s.BoxShadow{Color: s.Transparent})
 	// ShadowCardHover 是可点卡片悬停：阴影加深一点，配合颜色过渡表达「可按」。
 	ShadowCardHover = s.Shadow(
 		s.BoxShadow{Y: 2, Blur: 4, Color: shadowNearColor},
@@ -366,7 +367,7 @@ var (
 var (
 	// HRow 是横向居中、间距 8 的一行。
 	HRow = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(SpaceS))
-	// CardSurface 是卡片的面：Card 填充 + 发丝描边 + 圆角 12 + 柔和阴影。
+	// CardSurface 是对象卡片的面：Card 填充 + 发丝描边 + 圆角 12，静止不投影（ui-restraint）。
 	CardSurface = s.Of(
 		s.Background(CardColor),
 		s.BorderWidth(1),
