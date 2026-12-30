@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -71,11 +72,17 @@ func openShell(t *testing.T, m *Model, dark bool, w, h float32) *ui.Tester {
 func openShellActions(t *testing.T, m *Model, dark bool, w, h float32, a Actions) *ui.Tester {
 	t.Helper()
 	registerShotFonts(t)
-	return ui.NewTesterWith(func() {
+	tt := ui.NewTesterWith(func() {
 		th := components.ApplyFluent(ui.Current(), false)
 		th.SetDark(dark)
 		Workbench(m, a)()
 	}, w, h, ui.TesterOptions{Now: time.Unix(1767000000, 0)})
+	// AF_SHOTS_SCALE=1.25 / 1.5 按分数 DPI 出图（设备像素 = DIP × 缩放），用来检查 MyGo 升级后
+	// 整像素对齐有没有带来布局回归；不设时是 1.0，现有截图与断言不变。
+	if v, err := strconv.ParseFloat(os.Getenv("AF_SHOTS_SCALE"), 32); err == nil && v > 0 {
+		tt.SetScale(float32(v))
+	}
+	return tt
 }
 
 func writeShot(t *testing.T, tt *ui.Tester, name string) {
