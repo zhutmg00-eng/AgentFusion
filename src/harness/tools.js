@@ -9,8 +9,12 @@
  *   - task_file_*  — bounded, file_id-addressed task file space (inputs + deliverables)
  *   - skill_*      — list / load SKILL.md packages with usage telemetry
  *   - memory       — audited cross-turn memory (session / global scope)
+ *
+ * task_file_save 的 `deliver` 参数是产物收录的明确交付动作（02/02「收录规则」）：
+ * 主代理保存时明确标注为最终交付才进入收录判断；自称完成、粘贴路径都不触发。
  */
 import path from "node:path";
+import { ArtifactManager, DELIVER_ACTION_AGENT } from "../artifacts/index.js";
 
 const ok = (text, details = {}) => ({
   content: [{ type: "text", text: String(text) }],
@@ -33,10 +37,43 @@ const obj = (properties, required = []) => ({
 const str = (description) => ({ type: "string", description });
 const bool = (description) => ({ type: "boolean", description });
 
+/**
+ * 把一次 task_file_save(deliver=true) 交付成项目产物。收录被拒不算工具失败：
+ * 文件已经保存，拒绝原因作为会话内提示返回（02/02「校验不通过时保留会话内错误提示」）。
+ */
+async function deliverArtifact({ artifacts, fileSpace, rec, actor, toolCallId, note }) {
+  const result = await artifacts.deliver({
+    fileSpace,
+    fileId: rec.file_id,
+    actor,
+    action: DELIVER_ACTION_AGENT,
+    eventKey: toolCallId ? `task_file_save:${toolCallId}` : null,
+    note,
+  });
+  if (!result.ok) {
+    return { text: `文件已保存，但未收录为项目产物：${result.reason}`, delivered: null };
+  }
+  if (result.duplicate) {
+    return { text: "该交付事件已收录过，未新增版本。", delivered: result.artifact || null };
+  }
+  if (result.unchanged) {
+    return { text: "内容与当前正式版一致，未新增版本。", delivered: result.artifact || null };
+  }
+  const version = result.version?.version ?? result.artifact?.current_version ?? 1;
+  const where = result.artifact?.project_id ? "" : "（尚未归属项目，可在会话里「归入项目」）";
+  return {
+    text: `已收录为项目产物 v${version}${where}。`,
+    delivered: result.artifact || null,
+  };
+}
+
 /* ------------------------------------------------------------------ files */
 
-export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = true, workspaceRoot = null } = {}) {
+export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = true, workspaceRoot = null, artifacts = null } = {}) {
   if (!fileSpace) return [];
+  // 产物管理器：调用方注入或按 fileSpace 的库懒建（快照根默认 <DATA>/harness/artifacts）。
+  const artifactManager = artifacts
+    || (fileSpace.store ? new ArtifactManager({ store: fileSpace.store }) : null);
   const tools = [
     {
       name: "task_file_list",
@@ -99,7 +136,7 @@ export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = tru
       {
         name: "task_file_save",
         label: "保存任务文件",
-        description: "把内容保存到任务文件空间（输入附件与交付物都在这里）。文本用 content；pdf、docx、pptx、xlsx 等二进制成品先用其他工具生成到工作区，再用 source_path 复制进来。保存后返回 file_id 与文件名；放进回复让用户可预览、下载和验收。",
+        description: "把内容保存到任务文件空间（输入附件与交付物都在这里）。文本用 content；pdf、docx、pptx、xlsx 等二进制成品先用其他工具生成到工作区，再用 source_path 复制进来。保存后返回 file_id 与文件名；放进回复让用户可预览、下载和验收。deliver=true 表示这份文件是明确标注的最终交付（收录为项目产物并记版本）；草稿、中间稿不要标注。",
         parameters: obj(
           {
             name: str("文件名或相对路径，例如 report.md 或 reports/2026-11.md"),
@@ -107,6 +144,7 @@ export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = tru
             source_path: str("可选：从工作区复制一个已有文件（如 report.pdf / slides.pptx），相对工作区路径或工作区内的绝对路径；填写后可省略 content"),
             description: str("一句话描述这个文件是什么"),
             tags: { type: "array", items: { type: "string" }, description: "标签" },
+            deliver: bool("明确标注为最终交付的项目产物（true 时收录版本；默认不收录）"),
           },
           ["name"],
         ),
@@ -121,9 +159,35 @@ export function taskFileTools({ fileSpace, actor = "assistant", allowWrite = tru
               tags: params.tags || [],
               actor,
             });
+            let deliverNote = "";
+            let delivered = null;
+            if (params.deliver === true && artifactManager) {
+              const outcome = await deliverArtifact({
+                artifacts: artifactManager,
+                fileSpace,
+                rec,
+                actor,
+                toolCallId: _id,
+                note: "task_file_save 标注交付",
+              });
+              deliverNote = " " + outcome.text;
+              delivered = outcome.delivered;
+              if (delivered) {
+                await fileSpace.events?.publish?.({
+                  topic: "harness.artifacts.updated",
+                  sender: actor,
+                  payload: {
+                    artifact_id: delivered.artifact_id,
+                    project_id: delivered.project_id || null,
+                    session_id: fileSpace.sessionId,
+                    current_version: delivered.current_version,
+                  },
+                });
+              }
+            }
             return ok(
-              `已保存：file_id=${rec.file_id}，文件名 ${path.posix.basename(rec.path)}。请在回复中给出 file_id 与文件名。`,
-              rec,
+              `已保存：file_id=${rec.file_id}，文件名 ${path.posix.basename(rec.path)}。请在回复中给出 file_id 与文件名。${deliverNote}`,
+              { ...rec, artifact: delivered },
             );
           } catch (err) {
             fail(err?.message || String(err));

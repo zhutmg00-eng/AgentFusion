@@ -46,7 +46,8 @@ import { HarnessManager } from "../harness/manager.js";
 import { HarnessSession } from "../harness/session.js";
 import { listPresets, getPreset, DEFAULT_PRESET_KEY } from "../harness/presets.js";
 import { listAgents, agentSummary } from "../harness/agents.js";
-import { MAX_PAGED_READ_BYTES, resolveSessionFilePath } from "../harness/files.js";
+import { MAX_PAGED_READ_BYTES, resolveSessionFilePath, FileSpace } from "../harness/files.js";
+import { ArtifactManager, DELIVER_ACTION_USER } from "../artifacts/index.js";
 import { CONTEXT_EVENT_LIMIT, roomContextReport } from "../harness/context_monitor.js";
 import { bearerToken, isValidToken, tokensMatch } from "../desktop/protocol.js";
 
@@ -1623,6 +1624,23 @@ async function resolveArtifactRequest(app, sessionId, fileId) {
   return stat ? { file, stat } : null;
 }
 
+/* A·Artifacts 产物系统（docs/product-update/02-artifacts.md）：产物管理器懒建一个，
+ * 与会话无关（快照根固定 <DATA>/harness/artifacts），端点只做查询与明确动作。 */
+function getArtifactsManager(app) {
+  if (!app.store) return null;
+  if (!app._artifactManager) app._artifactManager = new ArtifactManager({ store: app.store });
+  return app._artifactManager;
+}
+
+/** 事务成功后刷新界面：SSE 广播一条产物更新（尽力而为）。 */
+async function publishArtifactsUpdated(app, payload) {
+  try {
+    await app.events?.publish?.({ topic: "harness.artifacts.updated", sender: "server", payload });
+  } catch {
+    /* SSE 刷新失败不影响产物事务 */
+  }
+}
+
 async function sessionFilePreview(app, sessionId, fileId) {
   const session = getSessionObject(app, sessionId);
   const entry = session?.fileSpace.list().find((f) => f.file_id === fileId);
@@ -1830,6 +1848,15 @@ const ROUTES = {
   sessionFile: /^\/api\/sessions\/([^/]+)\/files\/([^/]+)$/,
   sessionArtifact: /^\/api\/sessions\/([^/]+)\/artifacts\/([^/]+)\/download$/,
   sessionArtifactRaw: /^\/api\/sessions\/([^/]+)\/artifacts\/([^/]+)\/raw$/,
+  sessionArtifacts: /^\/api\/sessions\/([^/]+)\/artifacts$/,
+  artifactsHome: /^\/api\/artifacts$/,
+  artifactsProject: /^\/api\/artifacts\/project\/([^/]+)$/,
+  artifactsVersions: /^\/api\/artifacts\/([^/]+)\/versions$/,
+  artifactsPreview: /^\/api\/artifacts\/([^/]+)\/preview$/,
+  artifactsRaw: /^\/api\/artifacts\/([^/]+)\/raw$/,
+  artifactsRestore: /^\/api\/artifacts\/([^/]+)\/restore$/,
+  artifactsClaim: /^\/api\/artifacts\/([^/]+)\/claim$/,
+  artifact: /^\/api\/artifacts\/([^/]+)$/,
   threadEvents: /^\/api\/thread\/([^/]+)\/events$/,
   approvalResolve: /^\/api\/approvals\/([^/]+)$/,
   skillProposalReview: /^\/api\/skills\/proposals\/([^/]+)\/review$/,
@@ -2029,6 +2056,203 @@ async function handleApi(app, req, res, url) {
     const artifact = await resolveArtifactRequest(app, sessionId, fileId);
     if (!artifact) return notFound(res, "交付物不存在");
     return sendFile(res, artifact.file, artifact.stat, null, { inline: true });
+  }
+
+  /* A·Artifacts 产物系统（docs/product-update/02-artifacts.md）。
+   * 浏览、切换、刷新、搜索全部只读 SQLite 与本地快照，零模型调用；
+   * 收录三道判断与版本事务在 src/artifacts/{rules,manager}.js。 */
+  const sessionArtifactsMatch = pathname.match(ROUTES.sessionArtifacts);
+  if (sessionArtifactsMatch && (method === "GET" || method === "POST")) {
+    const sessionId = safeDecode(sessionArtifactsMatch[1]);
+    if (badPathId(sessionId)) return notFound(res, "session not found");
+    const artManager = getArtifactsManager(app);
+    if (!artManager) return sendJson(res, 503, { error: "产物索引暂时不可用" });
+    if (method === "GET") {
+      // 会话内产物列表（含已移除）：「归入项目」与文件丢失后的重新关联入口。
+      return sendJson(res, 200, artManager.sessionView({ sessionId }));
+    }
+    const body = await readJson(req);
+    const artFileId = String(body?.file_id || "");
+    if (!artFileId) return sendJson(res, 400, { error: "file_id 不能为空" });
+    if (body.project_id !== undefined && body.project_id !== null && typeof body.project_id !== "string") {
+      return sendJson(res, 400, { error: "project_id 须为字符串" });
+    }
+    // 用户明确「加入项目产物」：三道判断里的交付动作 ①（user_added）。
+    const fileSpace = new FileSpace({ sessionId, store: app.store });
+    const result = await artManager.deliver({
+      fileSpace,
+      fileId: artFileId,
+      actor: "user",
+      action: DELIVER_ACTION_USER,
+      projectId: body.project_id === undefined ? undefined : (body.project_id ? String(body.project_id) : null),
+      eventKey: body.event_key ? String(body.event_key)
+        : (body.request_id ? `session_artifact_add:${body.request_id}` : null),
+      note: "用户在会话中加入项目产物",
+    });
+    if (result.ok) {
+      await publishArtifactsUpdated(app, {
+        artifact_id: result.artifact?.artifact_id || null,
+        session_id: sessionId,
+        current_version: result.artifact?.current_version ?? null,
+      });
+    }
+    return sendJson(res, 200, result);
+  }
+
+  if (method === "GET" && pathname === "/api/artifacts") {
+    const artManager = getArtifactsManager(app);
+    if (!artManager) return sendJson(res, 503, { error: "产物索引暂时不可用" });
+    // 首页只查有效成果元数据：每组项目名 + 有效成果总数 + 最近三份（02/04 验收）。
+    return sendJson(res, 200, artManager.homeView({ latestPerProject: clamp(qInt(url, "latest", 3), 1, 10) }));
+  }
+
+  const artifactsProjectMatch = pathname.match(ROUTES.artifactsProject);
+  if (artifactsProjectMatch && method === "GET") {
+    const pid = safeDecode(artifactsProjectMatch[1]);
+    const artManager = getArtifactsManager(app);
+    if (!artManager) return sendJson(res, 503, { error: "产物索引暂时不可用" });
+    const view = artManager.projectView({
+      projectId: pid,
+      offset: Math.max(0, qInt(url, "offset", 0)),
+      limit: clamp(qInt(url, "limit", 50), 1, 200),
+      q: url.searchParams.get("q") || "",
+      type: url.searchParams.get("type") || "",
+    });
+    if (!view.ok) return notFound(res, view.reason);
+    return sendJson(res, 200, view);
+  }
+
+  const artifactsVersionsMatch = pathname.match(ROUTES.artifactsVersions);
+  if (artifactsVersionsMatch && method === "GET") {
+    const artifactId = safeDecode(artifactsVersionsMatch[1]);
+    const artManager = getArtifactsManager(app);
+    const artifact = artManager ? app.store?.getArtifact?.(artifactId) : null;
+    if (badPathId(artifactId) || !artifact) return notFound(res, "artifact not found");
+    return sendJson(res, 200, {
+      artifact: artManager.describeArtifact(artifact),
+      versions: app.store.listArtifactVersions(artifactId),
+    });
+  }
+
+  const artifactsPreviewMatch = pathname.match(ROUTES.artifactsPreview);
+  if (artifactsPreviewMatch && method === "GET") {
+    const artifactId = safeDecode(artifactsPreviewMatch[1]);
+    const artManager = getArtifactsManager(app);
+    if (!artManager) return sendJson(res, 503, { error: "产物索引暂时不可用" });
+    const result = await artManager.previewArtifact({ artifactId, version: url.searchParams.get("version") });
+    if (!result.ok) return sendJson(res, result.code, { error: result.reason, artifact: result.artifact || null });
+    const ext = path.extname(result.version.path || result.artifact.path || "").toLowerCase();
+    const isBinary = !TEXT_FILE_EXTS.has(ext);
+    let content = "";
+    let truncated = false;
+    if (!isBinary) {
+      content = result.bytes.subarray(0, MAX_FILE_PREVIEW_BYTES).toString("utf8");
+      truncated = result.bytes.length > MAX_FILE_PREVIEW_BYTES;
+      if (truncated) content += `\n\n…（已截断，完整文件 ${result.bytes.length} 字节）`;
+    }
+    const { artifact } = result;
+    return sendJson(res, 200, {
+      artifact_id: artifact.artifact_id,
+      title: artifact.title,
+      type: artifact.type,
+      session_id: artifact.session_id,
+      session_title: artifact.session_title,
+      project_id: artifact.project_id,
+      version: {
+        version: result.version.version,
+        size: result.bytes.length,
+        content_hash: result.version.content_hash,
+        note: result.version.note || "",
+        created_at: result.version.created_at || null,
+      },
+      available_version: artifact.available_version,
+      fallback: result.fallback,
+      notice: result.notice,
+      storage: result.storage,
+      binary: isBinary,
+      truncated,
+      content,
+      artifact,
+    });
+  }
+
+  const artifactsRawMatch = pathname.match(ROUTES.artifactsRaw);
+  if (artifactsRawMatch && method === "GET") {
+    const artifactId = safeDecode(artifactsRawMatch[1]);
+    const artManager = getArtifactsManager(app);
+    if (!artManager) return sendJson(res, 503, { error: "产物索引暂时不可用" });
+    const result = await artManager.artifactFileSource({ artifactId, version: url.searchParams.get("version") });
+    if (!result.ok) return sendJson(res, result.code, { error: result.reason });
+    if (!result.abs) return notFound(res, "成果文件不存在");
+    let stat;
+    try {
+      stat = await statFile(result.abs);
+    } catch {
+      stat = null;
+    }
+    if (!stat || !stat.isFile()) return notFound(res, "成果文件不存在");
+    return sendFile(res, result.abs, stat, null, { inline: true });
+  }
+
+  const artifactsRestoreMatch = pathname.match(ROUTES.artifactsRestore);
+  if (artifactsRestoreMatch && method === "POST") {
+    const artifactId = safeDecode(artifactsRestoreMatch[1]);
+    const artManager = getArtifactsManager(app);
+    if (!artManager) return sendJson(res, 503, { error: "产物索引暂时不可用" });
+    const body = await readJson(req);
+    const version = Number(body?.version);
+    if (!Number.isSafeInteger(version) || version < 1) {
+      return sendJson(res, 400, { error: "version 必须是正整数" });
+    }
+    // 恢复 v1 创建 v4：新版本号 = 当前版 + 1，旧版本完整保留。
+    const result = await artManager.restore({
+      artifactId,
+      version,
+      eventKey: body.event_key ? String(body.event_key) : null,
+      note: body.note ? String(body.note) : "",
+    });
+    if (!result.ok) return sendJson(res, 400, { error: result.reason });
+    await publishArtifactsUpdated(app, {
+      artifact_id: artifactId,
+      restored_from: version,
+      current_version: result.artifact?.current_version ?? null,
+    });
+    return sendJson(res, 200, result);
+  }
+
+  const artifactsClaimMatch = pathname.match(ROUTES.artifactsClaim);
+  if (artifactsClaimMatch && method === "POST") {
+    const artifactId = safeDecode(artifactsClaimMatch[1]);
+    const artManager = getArtifactsManager(app);
+    if (!artManager) return sendJson(res, 503, { error: "产物索引暂时不可用" });
+    const body = await readJson(req);
+    // 归入项目：绑定稳定项目 ID；项目必须已存在（不自动创建「未分类」）。
+    const result = await artManager.claim({ artifactId, projectId: body?.project_id === undefined ? null : String(body.project_id || "") || null });
+    if (!result.ok) return sendJson(res, 400, { error: result.reason });
+    await publishArtifactsUpdated(app, { artifact_id: artifactId, project_id: result.artifact?.project_id || null });
+    return sendJson(res, 200, result);
+  }
+
+  const artifactEntryMatch = pathname.match(ROUTES.artifact);
+  if (artifactEntryMatch) {
+    const artifactId = safeDecode(artifactEntryMatch[1]);
+    if (badPathId(artifactId)) return notFound(res, "artifact not found");
+    const artManager = getArtifactsManager(app);
+    const artifact = artManager ? app.store?.getArtifact?.(artifactId) : null;
+    if (!artifact) return notFound(res, "artifact not found");
+    if (method === "GET") {
+      return sendJson(res, 200, {
+        artifact: artManager.describeArtifact(artifact),
+        versions: app.store.listArtifactVersions(artifactId),
+      });
+    }
+    if (method === "DELETE") {
+      // 从项目产物移除：保留会话文件与全部历史版本；被移除版本的事件重放不再自动展示。
+      const result = artManager.remove({ artifactId });
+      await publishArtifactsUpdated(app, { artifact_id: artifactId, removed: true });
+      return sendJson(res, 200, { ok: true, artifact: result.artifact });
+    }
+    return sendJson(res, 405, { error: "method not allowed" });
   }
 
   /* E01 health */

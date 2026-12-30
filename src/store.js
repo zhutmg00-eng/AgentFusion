@@ -193,6 +193,45 @@ CREATE TABLE IF NOT EXISTS harness_subruns(
   PRIMARY KEY(session_id, run_id)
 );
 CREATE INDEX IF NOT EXISTS idx_harness_subruns_session ON harness_subruns(session_id, created_at);
+CREATE TABLE IF NOT EXISTS artifacts(
+  artifact_id TEXT PRIMARY KEY,
+  project_id TEXT,
+  session_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  path TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL DEFAULT 'file',
+  status TEXT NOT NULL DEFAULT 'active',
+  source TEXT NOT NULL DEFAULT 'agent',
+  description TEXT NOT NULL DEFAULT '',
+  current_version INTEGER NOT NULL DEFAULT 0,
+  version_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT,
+  updated_at TEXT,
+  last_delivered_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_session_file ON artifacts(session_id, file_id);
+CREATE INDEX IF NOT EXISTS idx_artifacts_project ON artifacts(project_id, last_delivered_at);
+CREATE TABLE IF NOT EXISTS artifact_versions(
+  artifact_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  turn_id TEXT,
+  message_seq INTEGER,
+  storage_path TEXT NOT NULL DEFAULT '',
+  file_id TEXT,
+  path TEXT NOT NULL DEFAULT '',
+  content_hash TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
+  created_at TEXT,
+  PRIMARY KEY(artifact_id, version)
+);
+CREATE TABLE IF NOT EXISTS artifact_events(
+  event_key TEXT PRIMARY KEY,
+  artifact_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'deliver',
+  created_at TEXT
+);
 `;
 
 function nowIso() {
@@ -1377,6 +1416,263 @@ export class Store {
       created_at: row.created_at || null,
       updated_at: row.updated_at || null,
     };
+  }
+
+  /* -------------------------------------------------------------- artifacts */
+  /*
+   * Artifacts 产物系统（docs/product-update/02-artifacts.md §04）。
+   *
+   * artifacts        一份成果 = 会话文件空间里的一个 file_id（(session_id, file_id)
+   *                  唯一）。project_id 为空表示尚未归属：留在对话内，等待「归入项目」。
+   * artifact_versions 不可变版本副本：内容哈希 + 快照存储引用；只插入、不更新。
+   * artifact_events  交付事件幂等键：同一事件重复到达不加版本；被移除后事件重放
+   *                  也不会再次自动展示。
+   */
+
+  _artifactFromRow(row) {
+    if (!row) return null;
+    return {
+      artifact_id: row.artifact_id,
+      project_id: row.project_id || null,
+      session_id: row.session_id,
+      file_id: row.file_id,
+      path: row.path || "",
+      title: row.title || "",
+      type: row.type || "file",
+      status: row.status || "active",
+      source: row.source || "agent",
+      description: row.description || "",
+      current_version: Number(row.current_version || 0),
+      version_count: Number(row.version_count || 0),
+      created_at: row.created_at || null,
+      updated_at: row.updated_at || null,
+      last_delivered_at: row.last_delivered_at || null,
+      project_name: row.project_name ?? undefined,
+    };
+  }
+
+  getArtifact(artifactId) {
+    if (!artifactId) return null;
+    return this._artifactFromRow(this.prepare("SELECT * FROM artifacts WHERE artifact_id = ?").get(String(artifactId)));
+  }
+
+  /** 会话 ID 与文件 ID 组合查找：同名文件、不同会话互不混淆。 */
+  getArtifactBySessionFile(sessionId, fileId) {
+    const row = this.prepare("SELECT * FROM artifacts WHERE session_id = ? AND file_id = ?")
+      .get(String(sessionId), String(fileId));
+    return this._artifactFromRow(row);
+  }
+
+  /**
+   * 活跃成果列表（首页/项目页只看 active）。JOIN projects 拿项目名：项目改名
+   * 不影响归属，显示名永远取当前 projects 行。
+   */
+  listActiveArtifacts({ projectId = undefined, sessionId = undefined } = {}) {
+    const where = [];
+    const params = [];
+    if (projectId === null) where.push("a.project_id IS NULL");
+    else if (projectId !== undefined) {
+      where.push("a.project_id = ?");
+      params.push(String(projectId));
+    }
+    if (sessionId !== undefined) {
+      where.push("a.session_id = ?");
+      params.push(String(sessionId));
+    }
+    const sql = `SELECT a.*, p.name AS project_name FROM artifacts a
+      LEFT JOIN projects p ON p.id = a.project_id
+      WHERE a.status = 'active' ${where.length ? "AND " + where.join(" AND ") : ""}
+      ORDER BY a.last_delivered_at DESC, a.created_at DESC`;
+    return this.prepare(sql).all(...params).map((row) => this._artifactFromRow(row));
+  }
+
+  /** 含已移除成果（会话内「归入项目」入口与历史追溯用）。 */
+  listArtifacts({ projectId = undefined, sessionId = undefined, includeRemoved = false } = {}) {
+    const where = [];
+    const params = [];
+    if (!includeRemoved) where.push("a.status = 'active'");
+    if (projectId === null) where.push("a.project_id IS NULL");
+    else if (projectId !== undefined) {
+      where.push("a.project_id = ?");
+      params.push(String(projectId));
+    }
+    if (sessionId !== undefined) {
+      where.push("a.session_id = ?");
+      params.push(String(sessionId));
+    }
+    const sql = `SELECT a.*, p.name AS project_name FROM artifacts a
+      LEFT JOIN projects p ON p.id = a.project_id
+      ${where.length ? "WHERE " + where.join(" AND ") : ""}
+      ORDER BY a.last_delivered_at DESC, a.created_at DESC`;
+    return this.prepare(sql).all(...params).map((row) => this._artifactFromRow(row));
+  }
+
+  listArtifactVersions(artifactId) {
+    return this.prepare("SELECT * FROM artifact_versions WHERE artifact_id = ? ORDER BY version ASC")
+      .all(String(artifactId))
+      .map((row) => this._artifactVersionFromRow(row));
+  }
+
+  getArtifactVersion(artifactId, version) {
+    const row = this.prepare("SELECT * FROM artifact_versions WHERE artifact_id = ? AND version = ?")
+      .get(String(artifactId), Number(version));
+    return row ? this._artifactVersionFromRow(row) : null;
+  }
+
+  _artifactVersionFromRow(row) {
+    return {
+      artifact_id: row.artifact_id,
+      version: Number(row.version),
+      turn_id: row.turn_id || null,
+      message_seq: row.message_seq === null || row.message_seq === undefined ? null : Number(row.message_seq),
+      storage_path: row.storage_path || "",
+      file_id: row.file_id || null,
+      path: row.path || "",
+      content_hash: row.content_hash || "",
+      size: Number(row.size || 0),
+      note: row.note || "",
+      created_at: row.created_at || null,
+    };
+  }
+
+  hasArtifactEvent(eventKey) {
+    if (!eventKey) return false;
+    return Boolean(this.prepare("SELECT 1 AS hit FROM artifact_events WHERE event_key = ?").get(String(eventKey)));
+  }
+
+  /** 记录交付事件键（幂等）：重复键返回 { recorded: false }，不重复记录。 */
+  recordArtifactEvent(eventKey, artifactId, kind = "deliver") {
+    if (!eventKey) return { recorded: false };
+    const info = this.prepare(
+      "INSERT OR IGNORE INTO artifact_events(event_key, artifact_id, kind, created_at) VALUES(?,?,?,?)",
+    ).run(String(eventKey), artifactId ? String(artifactId) : null, String(kind), nowIso());
+    return { recorded: Number(info?.changes || 0) > 0 };
+  }
+
+  /** 文件移动/重命名时同步成果的路径镜像：不产生版本，版本快照不变。 */
+  updateArtifactMirror(sessionId, fileId, { path, title } = {}) {
+    const sets = [];
+    const params = [];
+    if (path !== undefined) {
+      sets.push("path = ?");
+      params.push(String(path));
+    }
+    if (title !== undefined) {
+      sets.push("title = ?");
+      params.push(String(title));
+    }
+    if (!sets.length) return null;
+    sets.push("updated_at = ?");
+    params.push(nowIso());
+    params.push(String(sessionId), String(fileId));
+    this.prepare(`UPDATE artifacts SET ${sets.join(", ")} WHERE session_id = ? AND file_id = ?`).run(...params);
+    return this.getArtifactBySessionFile(sessionId, fileId);
+  }
+
+  /** 归入项目：绑定稳定项目 ID。调用方先验证项目存在。 */
+  claimArtifact(artifactId, projectId) {
+    const id = String(artifactId);
+    this.prepare("UPDATE artifacts SET project_id = ?, updated_at = ? WHERE artifact_id = ?")
+      .run(projectId ? String(projectId) : null, nowIso(), id);
+    return this.getArtifact(id);
+  }
+
+  /** 从项目产物移除：保留会话文件与全部历史版本（status 只做标记）。 */
+  removeArtifact(artifactId) {
+    const id = String(artifactId);
+    this.prepare("UPDATE artifacts SET status = 'removed', updated_at = ? WHERE artifact_id = ?").run(nowIso(), id);
+    return this.getArtifact(id);
+  }
+
+  /**
+   * 一次事务写入版本 + 切换当前版 + 更新计数（02/04「写入顺序」）。
+   *
+   * 事务内先核对事件幂等键：重复事件直接返回 { duplicate: true }，不写任何行。
+   * 新交付会把 status 拉回 active（用户移除后又有新的明确交付动作）；
+   * project_id 只在新成果或原本无归属时写入，已归入的项目不被会话当前项目覆盖。
+   * 任何一步失败整体回滚：旧版本与当前版保持可用。
+   */
+  commitArtifactDelivery({ artifact, version, eventKey = null, eventKind = "deliver" } = {}) {
+    if (!artifact?.artifact_id) throw new Error("artifact.artifact_id is required");
+    if (!Number.isInteger(Number(version?.version)) || Number(version?.version) < 1) {
+      throw new Error("version.version must be a positive integer");
+    }
+    const artifactId = String(artifact.artifact_id);
+    return this.tx(() => {
+      if (eventKey && this.hasArtifactEvent(eventKey)) {
+        return { duplicate: true, artifact: this.getArtifact(artifactId), version: null };
+      }
+      const ts = nowIso();
+      const existing = this.getArtifact(artifactId);
+      if (!existing) {
+        this.prepare(
+          `INSERT INTO artifacts(artifact_id, project_id, session_id, file_id, path, title, type, status, source, description,
+            current_version, version_count, created_at, updated_at, last_delivered_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ).run(
+          artifactId,
+          artifact.project_id ? String(artifact.project_id) : null,
+          String(artifact.session_id),
+          String(artifact.file_id),
+          String(artifact.path ?? ""),
+          String(artifact.title ?? ""),
+          String(artifact.type ?? "file"),
+          "active",
+          String(artifact.source ?? "agent"),
+          String(artifact.description ?? ""),
+          Number(version.version),
+          1,
+          ts,
+          ts,
+          ts,
+        );
+      } else {
+        this.prepare(
+          `UPDATE artifacts SET
+             project_id = COALESCE(project_id, ?), path = ?, title = ?, type = ?, description = ?,
+             status = 'active', current_version = ?, version_count = version_count + 1,
+             updated_at = ?, last_delivered_at = ?
+           WHERE artifact_id = ?`,
+        ).run(
+          artifact.project_id ? String(artifact.project_id) : null,
+          String(artifact.path ?? existing.path),
+          String(artifact.title ?? existing.title),
+          String(artifact.type ?? existing.type),
+          String(artifact.description ?? existing.description),
+          Number(version.version),
+          ts,
+          ts,
+          artifactId,
+        );
+      }
+      // 版本行只插入不更新：同版本号重复写入会在这里抛错并整体回滚。
+      this.prepare(
+        `INSERT INTO artifact_versions(artifact_id, version, turn_id, message_seq, storage_path, file_id, path,
+           content_hash, size, note, created_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        artifactId,
+        Number(version.version),
+        version.turn_id ? String(version.turn_id) : null,
+        version.message_seq === null || version.message_seq === undefined ? null : Number(version.message_seq),
+        String(version.storage_path ?? ""),
+        version.file_id ? String(version.file_id) : null,
+        String(version.path ?? ""),
+        String(version.content_hash ?? ""),
+        Number(version.size || 0),
+        version.note ? String(version.note) : null,
+        ts,
+      );
+      if (eventKey) {
+        this.prepare("INSERT INTO artifact_events(event_key, artifact_id, kind, created_at) VALUES(?,?,?,?)")
+          .run(String(eventKey), artifactId, String(eventKind), ts);
+      }
+      return {
+        duplicate: false,
+        artifact: this.getArtifact(artifactId),
+        version: this.getArtifactVersion(artifactId, Number(version.version)),
+      };
+    });
   }
 }
 
