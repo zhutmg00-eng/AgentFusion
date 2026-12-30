@@ -3,6 +3,7 @@ package views
 import (
 	"context"
 	"image"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -256,6 +257,12 @@ func TestPreviewDialogVersionAndSourceSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(200 * time.Millisecond)
+	// LoadPreview 在 MyGo 的异步任务里跑（真实 goroutine），虚拟时钟推进不等它；整套测试负载高时
+	// 200 ms 虚拟时间内可能还没回来（ui-polish-2 观察到的偶发失败）。让出调度再推进，直到结果到达。
+	for i := 0; i < 500 && !tt.HasText("版本 v2"); i++ {
+		runtime.Gosched()
+		tt.Advance(10 * time.Millisecond)
+	}
 	for _, want := range []string{"文件预览", "发布清单.md", "版本 v2", "来源会话", "发布清单"} {
 		if !tt.HasText(want) {
 			t.Errorf("预览缺 %q: %q", want, tt.Texts())

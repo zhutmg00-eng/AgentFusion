@@ -100,7 +100,7 @@ const (
 	ButtonAccent
 	// ButtonSubtle：透明底，悬停才出现 Subtle 底；工具行、标题栏、行内操作。
 	ButtonSubtle
-	// ButtonDanger：标准按钮外观 + 红字红描边；只用于「确认永久允许」「清除密钥」这类不可轻点的确认。
+	// ButtonDanger：红字文字按钮（悬停浅红底，无描边）；用于「确认永久允许」「清除密钥」「删除」这类不可轻点的操作。
 	ButtonDanger
 )
 
@@ -127,8 +127,10 @@ var (
 		s.Hover(s.Background(SubtleColor)),
 		s.Pressed(s.Background(SubtlePressedColor), s.Scale(PressScale)),
 	)
+	// ui-polish-2：危险按钮去掉红描边，静止只是红字（与文字按钮同重量），悬停铺一层浅红底。
+	// 不可轻点靠文案与二次确认，不靠一圈红框。
 	buttonDanger = s.Of(buttonBase,
-		s.Background(ControlFillColor), s.BorderWidth(1), s.BorderColor(RedColor),
+		s.PaddingX(SpaceS+2), s.Background(s.Transparent), s.BorderWidth(0),
 		s.Hover(s.Background(RedSoftColor)),
 		s.Pressed(s.Background(RedSoftColor), s.Scale(PressScale)),
 	)
@@ -181,7 +183,7 @@ func SubtleButton(label string, onClick func()) ui.Element {
 	return ButtonOf(ButtonSubtle, label, "", onClick)
 }
 
-// DangerButton 是危险确认按钮（红字红描边，不是红实底；调用方不要让它默认聚焦）。
+// DangerButton 是危险操作按钮（红字、悬停浅红底，不是红实底也没有红框；调用方不要让它默认聚焦）。
 func DangerButton(label string, onClick func()) ui.Element {
 	return ButtonOf(ButtonDanger, label, "", onClick)
 }
@@ -205,50 +207,35 @@ func Dot(tone Tone) ui.Element { return Glyph(tone, GlyphSm) }
 // DynamicDot 是跟随绑定的状态形状：tone 变化时只重绘这个小盒子。
 func DynamicDot(tone func() Tone) ui.Element { return DynamicGlyph(tone, GlyphSm) }
 
-// Status 是「形状 + 文字」的行内状态件：文字始终可见，屏幕阅读器读到的也是文字。
-func Status(label string, tone Tone) ui.Element {
-	return ui.Row().Style(HRow, s.Gap(6), s.Shrink(0)).Children(func() {
-		Glyph(tone, GlyphSm)
-		ui.Text(label).Style(styleCaption, s.TextColor(ToneText(tone)), s.NoWrap(true))
-	})
-}
+// Status 是「状态点 + 文字」的行内状态件：文字始终可见，屏幕阅读器读到的也是文字。
+// ui-polish-2 起与 QuietStatus 同一外观（8 DIP 点 + 灰字）：设置页、扩展、关于里的状态不再
+// 各自用彩色形状与彩色文字；颜色只留在点上，文字统一元信息灰。
+func Status(label string, tone Tone) ui.Element { return QuietStatus(label, tone) }
 
-// DynamicStatus 是跟随绑定的行内状态件：label 与 tone 一起变，文字颜色有过渡。
+// DynamicStatus 是跟随绑定的行内状态件：label 与 tone 一起变。
 func DynamicStatus(label func() string, tone func() Tone) ui.Element {
-	return ui.Row().Style(HRow, s.Gap(6), s.Shrink(0)).Children(func() {
-		DynamicGlyph(tone, GlyphSm)
-		ui.Text(label).Style(styleCaption, s.NoWrap(true), MotionStatus,
-			s.TextColor(func() s.Color { return ToneText(tone()) }))
-	})
+	return DynamicQuietStatus(label, tone)
 }
 
-var pillBase = s.Of(
-	s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Padding(2, 10, 2, 7),
-	s.Radius(RadiusPill), s.Shrink(0), MotionStatus,
-)
-
-// StatusBadge 是状态胶囊：浅底 + 形状 + 半粗文字（Fluent InfoBadge 的扩展版）。
-func StatusBadge(label string, tone Tone) ui.Element {
-	return ui.Row().Style(pillBase, s.Background(ToneSoft(tone))).Children(func() {
-		Glyph(tone, GlyphSm)
-		ui.Text(label).Style(styleCaptionStrong, s.TextColor(ToneText(tone)), s.NoWrap(true))
-	})
-}
+// StatusBadge 是状态标识。ui-polish-2 起与 QuietStatus 同一外观：8 DIP 状态点 + 灰字，
+// 不再画浅底胶囊（UI_RESTRAINT §2「状态色只是点缀」）；保留函数名给现有调用方。
+func StatusBadge(label string, tone Tone) ui.Element { return QuietStatus(label, tone) }
 
 // DynamicStatusBadge 是跟随绑定的状态胶囊：状态切换时底色与文字颜色平滑过渡，形状原地重绘。
 func DynamicStatusBadge(label func() string, tone func() Tone) ui.Element {
-	return ui.Row().Style(pillBase, s.Background(func() s.Color { return ToneSoft(tone()) })).Children(func() {
-		DynamicGlyph(tone, GlyphSm)
-		ui.Text(label).Style(styleCaptionStrong, s.NoWrap(true), MotionStatus,
-			s.TextColor(func() s.Color { return ToneText(tone()) }))
-	})
+	return DynamicQuietStatus(label, tone)
 }
 
-// Badge 是带语义浅底的文字胶囊（无形状；用于「当前默认」「已生效」这类标签）。
+// Badge 是小标签（「当前默认」「已生效」「置顶」）。ui-polish-2：统一为中性浅灰底 + 次要字，
+// 只有失败 / 需要我仍用状态文字色（真正要用户注意的才着色）。
 func Badge(text string, tone Tone) ui.Element {
+	tint := Text2Color
+	if tone == ToneFailed || tone == ToneNeedsMe {
+		tint = ToneText(tone)
+	}
 	return ui.Badge(text).Style(
-		s.Padding(2, 9), s.Radius(RadiusPill), s.FontSize(FontSizeMonoSmall), s.FontWeight(s.Semibold),
-		s.Background(ToneSoft(tone)), s.TextColor(ToneText(tone)), MotionStatus,
+		s.Padding(1, 8), s.Radius(RadiusSm), s.FontSize(FontSizeCaption), s.LineHeight(LineHeightCaption), s.FontWeight(s.Regular),
+		s.Background(SubtleColor), s.TextColor(tint), MotionStatus,
 	)
 }
 
@@ -309,9 +296,10 @@ var (
 	ListRowSelected = RowSelected
 	// SelectedAccent 是可选卡片（任务方式、审批模式）的选中外观。ui-restraint：中灰描边 + 极浅底，
 	// 不再用深色描边压住整张卡；选中靠卡内的勾与字重区分。
+	// ui-polish-2：描边从中灰 Text3 换成带一点主色的浅色焦点细边（InputEdgeColor），不再读成深色框。
 	SelectedAccent = s.Of(
-		s.BorderColor(Text3Color), s.Background(WashColor), s.Hover(s.Background(WashColor)),
-		s.Checked(s.Background(WashColor), s.BorderColor(Text3Color), s.TextColor(TextColor)),
+		s.BorderColor(InputEdgeColor), s.Background(WashColor), s.Hover(s.Background(WashColor)),
+		s.Checked(s.Background(WashColor), s.BorderColor(InputEdgeColor), s.TextColor(TextColor)),
 	)
 )
 

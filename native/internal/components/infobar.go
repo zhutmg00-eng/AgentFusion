@@ -19,7 +19,7 @@ type InfoBarParts struct {
 	Label string
 }
 
-// InfoBar 是 Win11 InfoBar：状态浅底 + 状态描边 + 状态形状 + 半粗标题 + 说明 + 操作，圆角 8。
+// InfoBar 是提示条：浅灰底 + 状态形状 + 半粗标题 + 说明 + 操作，圆角 8（ui-polish-2 起不再用状态色浅底与描边）。
 // 图标位用六态形状，所以审批 InfoBar 与左栏/车道上的「需要我」是同一个琥珀菱形；
 // TonePending 用于中性信息，画「信息」图标。
 //
@@ -29,25 +29,19 @@ func InfoBar[V ui.StringValue](tone Tone, title V, parts InfoBarParts) ui.Elemen
 	return infoBar(func() Tone { return tone }, false, title, parts)
 }
 
-// DynamicInfoBar 是随状态换色的 InfoBar：底色与描边在 180 ms 内过渡，形状原地重绘。
+// DynamicInfoBar 是随状态换形状的 InfoBar：底色固定浅灰，形状原地重绘。
 func DynamicInfoBar[V ui.StringValue](tone func() Tone, title V, parts InfoBarParts) ui.Element {
 	return infoBar(tone, true, title, parts)
 }
 
 func infoBar[V ui.StringValue](tone func() Tone, dynamic bool, title V, parts InfoBarParts) ui.Element {
+	// ui-polish-2：整条不再着色——浅灰底、无描边，状态只留在左侧形状上（UI_RESTRAINT §2：
+	// 不做整块着色的横幅）。高对比下补一圈强描边，保证边界可辨。
 	box := ui.Column().Style(
-		s.BorderWidth(1), s.Radius(RadiusControl), s.Padding(SpaceM, SpaceL), s.Gap(SpaceS),
-		s.Shrink(0), s.MinWidth(0), MotionAppear,
+		s.BorderWidth(0), s.Radius(RadiusControl), s.Padding(SpaceM, SpaceL), s.Gap(SpaceS),
+		s.Shrink(0), s.MinWidth(0), MotionAppear, s.Background(WashColor),
+		s.When(LightEffects.HighContrastOn, s.BorderWidth(1), s.BorderColor(StrokeStrongColor)),
 	)
-	if dynamic {
-		box.Style(
-			s.Background(func() s.Color { return ToneSoft(tone()) }),
-			s.BorderColor(func() s.Color { return ToneStroke(tone()) }),
-		)
-	} else {
-		t := tone()
-		box.Style(s.Background(ToneSoft(t)), s.BorderColor(ToneStroke(t)))
-	}
 	if parts.Label != "" {
 		box.Label(parts.Label)
 	}

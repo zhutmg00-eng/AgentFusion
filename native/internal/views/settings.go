@@ -1102,11 +1102,12 @@ func nonEmptyOrDash(v string) string {
 	return v
 }
 
-// inlineMessage 是就地呈现的结果/错误：紧凑 InfoBar（状态浅底 + 形状 + 文字），出现时淡入上移。
+// inlineMessage 是就地呈现的结果/错误：浅灰底 + 状态形状 + 文字（ui-polish-2 去掉状态色浅底与描边，
+// 颜色只留在形状上），出现时淡入上移。
 func inlineMessage(text func() string, tone components.Tone) {
 	ui.Row().Style(
 		s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(components.PadRowX),
-		s.Background(components.ToneSoft(tone)), s.BorderWidth(1), s.BorderColor(components.ToneStroke(tone)),
+		s.Background(components.WashColor), s.BorderWidth(0),
 		s.Padding(components.PadRowX, components.PadOptionX),
 		s.Radius(components.RadiusControl), s.Shrink(0), components.MotionAppear,
 	).Children(func() {
