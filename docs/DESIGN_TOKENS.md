@@ -68,7 +68,7 @@
 2. **琥珀全屏唯一**：只给需要用户动手的地方，不用于「执行中」、文件类型或写入动词。
 3. 「等待审批」不是服务端状态：`SessionDetail.StatusTone()` 在 `StateRunning && len(Approvals)>0` 时叠加为 `ToneNeedsMe`，与 `StatusLabel()` 的文字同步。
 4. 视图模型的映射：`TaskState` 执行中→Running、待验收→Review、已验收→Done、需要处理→Failed、已停止→Pending；`BlockStatus` 等待→Pending、进行中→Running、已完成→Done、失败→Failed、已停止→Pending；`ConnectionState` 已连接→Done、连接中/重连中→Running、断开→Failed。
-5. 取色函数：`ToneColor`（形状）、`ToneLine`（62% 透明度系数的连线和边条）、`ToneSoft`（浅底）、`ToneText`（状态文字）、`ToneStroke`（浅底容器描边）。形状边长 `GlyphSm 10 / GlyphMd 14 / GlyphLg 18`。
+5. 取色函数：`ToneColor`（形状）、`ToneSoft`（浅底）、`ToneText`（状态文字）、`ToneStroke`（浅底容器描边）。形状边长 `GlyphSm 10 / GlyphMd 14 / GlyphLg 18`。
 
 ### 图标
 
@@ -151,15 +151,12 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | 属性包 / 过渡 | 定义位置 | 做什么 | 用在 |
 | --- | --- | --- | --- |
 | `MotionApprovalPage`（`trApprovalPage`：Opacity + Pose + Size，`SpringBase`，离场 140 ms） | `components/railkit.go` | 新请求自右 8 DIP 淡入，旧请求淡出并收起高度 | 审批 InfoBar 的 1/N 翻页（按请求 ID 定键） |
-| `MotionHalo`（`trHalo`：Opacity + Pose + Colors，`SpringSlow`） | `components/railkit.go` | 一次性从 0.4 倍放大淡入，**不循环脉动**，静止后零帧 | ui-restraint 起步进条单色、无光晕，当前无调用方 |
-| `MotionFill`（`trFill`：Opacity + Colors，`SpringSlow`） | `components/railkit.go` | 不透明度 0↔1 与颜色在 ≈250 ms 内过渡 | 轨道连接线、结论卡/车道卡状态色条随状态「填充」 |
 | `MotionLaneAppear`（= `MotionAppear`） | `components/railkit.go` | 淡入 + 上移 4 DIP，离场只淡出 | 新出现的子代理车道卡 |
 | `TrFocusHalo` + `FocusHalo` | `components/formkit.go` | 聚焦时描边从 `StrokeColor` 加深到 `StrokeStrongColor`，180 ms 曲线过渡（ui-restraint：不再有强调色光环） | 会话输入盒、新任务大输入盒（`InputSurface` 已含） |
 | `TrOption` | `components/formkit.go` | 可选卡片颜色、阴影、缩放走 `SpringBase`（比按压慢一档，读作「选中」） | 任务方式卡、审批模式单选卡 |
 | `motionCrossFade`（`trCrossFade`：Opacity，入 180 / 出 140 ms） | `views/form_tokens.go`（私有） | 同位两件交叉淡化 | 会话输入区「发送 ↔ 停止本轮」、提示文字 |
 | `motionDialog`（`trDialog`：Opacity + Pose，`SpringBase`；起始缩放 `dialogEnterScale 0.96`） | `views/form_tokens.go`（私有） | 弹窗从 0.96 缩放并淡入，离场原地淡出 | 设置弹窗 |
-| `optionSelectedScale 1.015` | `views/form_tokens.go`（私有） | 方式卡选中时轻微「抬起」（减少动效时不缩放、只换色） | 新任务方式卡 |
-| ~~NavigationView 选中竖条~~ | — | ui-restraint 起左栏与设置导航不再画竖条，选中是灰色圆角底（`RowSelected`）；`SelectionIndicator` 保留但无调用方 | — |
+| ~~NavigationView 选中竖条~~ | — | ui-restraint 起左栏与设置导航不再画竖条，选中是灰色圆角底（`RowSelected`）；`SelectionIndicator` 已于 ui-polish-2 第 2 轮删除 | — |
 
 验收：`TestFormsMotionSettles`（方式切换、设置开合 600 ms 内静止，之后 0 帧；减少动效同样）、timeline 的车道/审批翻页静止测试、`TestWorkbenchReduceMotion`。
 
@@ -180,16 +177,16 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | --- | --- |
 | 主题 | `ApplyFluent(c, follow) *Themer`，`(*Themer).SetDark/SetMode/Mode`，`FluentLight/FluentDark/FluentThemes` |
 | 字阶 | `Caption`、`CaptionStrong`、`BodyText`、`BodyStrong`、`BodyLarge`、`Subtitle`、`Title`、`Mono`、`MonoSmall`（泛型，接受 string / func() string / 信号）；`SectionLabel`、`Body`（可选取）、`Muted`、`Rule`、`VRule` |
-| 按钮 | `ButtonOf(kind, label, icon, onClick)`，kind = `ButtonStandard / ButtonAccent / ButtonSubtle / ButtonDanger`；快捷 `Button`、`AccentButton`、`SubtleButton`、`DangerButton`、`IconButton(label, icon, onClick)` |
-| 状态 | `Tone`（6 态）+ `ToneColor/ToneSoft/ToneText/ToneStroke`、`DrawGlyph`、`Glyph`、`DynamicGlyph`、`Dot`、`DynamicDot`、`Status`、`DynamicStatus`、`StatusBadge`、`DynamicStatusBadge`、`Badge`、`Tag`、`CountBadge(count, tone, strong)` |
+| 按钮 | `ButtonOf(kind, label, icon, onClick)`，kind = `ButtonStandard / ButtonAccent / ButtonSubtle / ButtonDanger / ButtonDangerStrong`；快捷 `Button`、`AccentButton`、`SubtleButton`、`DangerButton`、`DangerStrongButton`、`IconButton(label, icon, onClick)` |
+| 状态 | `Tone`（6 态）+ `ToneColor/ToneSoft/ToneText/ToneStroke`、`DrawGlyph`、`Glyph`、`DynamicGlyph`、`Status`、`StatusBadge`、`DynamicStatusBadge`、`Badge`、`Tag`、`CountBadge(count, tone, strong)`（克制版小件见 §10） |
 | 反馈 | `InfoBar(tone, title, InfoBarParts{Message, Trailing, Actions, Inline, Label})`、`DynamicInfoBar(toneFn, …)`、`InfoMessage`、`ProgressBar(value, tone, label)` |
 | 折叠 | `Expander(open, label, header, body)`（卡片）、`InlineExpander(…)`（时间轴轻量行）、`Chevron(open)` |
-| 布局件 | `Card(children)`、`Panel`、属性包 `CardSurface`、`CardInteractive`、`ListRow`、`ListRowSelected`、`SelectedAccent`、`HRow`；`SelectionIndicator(key, selected)`；`SettingsCard(icon, header, desc, trailing)` |
+| 布局件 | `Card(children)`、`Panel`、属性包 `CardSurface`、`CardInteractive`、`ListRow`、`ListRowSelected`、`SelectedAccent`、`HRow`；`SettingsCard(icon, header, desc, trailing)` |
 | 选择 | `Segmented(sel, label, options…)`、`SelectorBar(sel, label, options…)`（均为单选组，键盘来自 `ui.SegmentedBase`） |
 | 浮层 | `Drawer(open, DrawerOptions{Width, Top, Smoke, OnDismiss, Label}, content)` |
 | 图标 | `Icon(name, size, tint)`、`IconSVG(name)`、`IconNames()`、`FileIcon(name)`、`NavigationIcon`、`AppMark`、尺寸 `IconSm 12 / IconMd 16 / IconLg 20` |
-| 时间轴（PR6–PR7） | `Stepper(n, label, phase)` + `StepperPhase`；`RailRow(RailOpts, content)`、`PhaseHead(num, name, meta, tone, current, head)`、`FoldRow(open, label, summary, onExpand)`、`StepRow(open, StepProps, detail)`、`StepDetailText`、`ConclusionCard(tone, first, last, tail, header, body)`、`ConclusionHeader` |
-| 并行车道（PR7） | `Lanes(subs, LanesOpts)` + `LaneSub`；纯函数 `SplitLanes`（超过 `LaneMax` 时前 `LaneMax-1` 条成车道、其余进「+N」卡）、`LaneCenters`、`DrawBranches` |
+| 时间轴（PR6–PR7） | `Stepper(n, label, phase)` + `StepperPhase`；`RailRow(RailOpts, content)`、`FoldRow(open, label, summary, onExpand)`、`StepRow(open, StepProps, detail)`、`StepDetailText`（`PhaseHead`、`ConclusionCard`、`ConclusionHeader` 随旧时间轴于第 2 轮删除） |
+| 并行车道（PR7） | `Lanes(subs, LanesOpts)` + `LaneSub`；纯函数 `SplitLanes`（超过 `LaneMax` 时前 `LaneMax-1` 条成车道、其余进「+N」卡） |
 | 动效 | 见 §6、§6.2a |
 
 注意：`.Selected(v)` 自带强调色实底的选择外观；Fluent 列表与卡片的选中要叠 `ListRowSelected` 或 `SelectedAccent`（内含 `s.Checked` 覆盖）。
@@ -214,17 +211,16 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | `NavPaneWidth` | 264 | 展开态左栏（NavigationView Left） |
 | `NavCompactWidth` | 56 | 紧凑态图标栏（LeftCompact） |
 | `NavCompactThreshold` | 1180 | 窗口窄于它时左栏收成图标栏；≈ `NavPaneWidth + MinCenterWidth + InspectorWidth` + 余量，保证展开态中栏 ≥ 600 |
-| `NavTaskRowHeight` | 48 | 两行任务项（标题 + 状态说明） |
 | `NavCompactItemSize` | 40 | 图标栏按钮边长 |
 
 ### 9.2 时间轴、步进条、车道（`components/railkit.go`，PR5–PR8）
 
 | 类 | 令牌 |
 | --- | --- |
-| 时间轴网格（耗时列 \| 轨道列 \| 内容） | `RailTimeW 60` · `RailGutterW 28` · `RailLine 2` · `RailNode = GlyphSm` · `RailNodeTop 16` · `RailPhaseSquare 20` · `RailContentPad = SpaceS` · `RailRowGap = SpaceS+2` · `RailStepH = ControlHeight` · `RailBarW 3` |
-| 步进条 | `StepperHeight 40` · `StepperNode 22` · `StepperGlyph = GlyphLg` · `StepperConnectorMin = SpaceS` |
-| 并行车道 | `LaneForkH 28` · `LaneGap = SpaceS+2` · `LaneMax 3` · `LaneLineW 2` / `LaneLineThinW 1.4` · `LaneBundleStep 5` · `LaneDash 4` / `LaneDashGap 3` · `LaneCardMinW 172` · `LaneJoinDot 3.5` |
-| 动效 | `MotionApprovalPage`、`MotionHalo`、`MotionFill`、`MotionLaneAppear`（§6.2a） |
+| 时间轴 | `RailRowGap = SpaceSPlus`（其余网格令牌 `RailTimeW / RailGutterW / RailLine / RailNode* / RailPhaseSquare / RailContentPad / RailStepH / RailBarW` 已删除） |
+| 步进条 | `StepperHeight 40` · `StepperConnectorMin = SpaceS` |
+| 并行车道 | `LaneGap = SpaceSPlus` · `LaneMax 3` · `LaneCardMinW 172`（分叉 / 汇合曲线令牌 `LaneForkH / LaneLine* / LaneBundleStep / LaneDash* / LaneJoinDot` 已删除） |
+| 动效 | `MotionApprovalPage`、`MotionLaneAppear`（§6.2a） |
 
 ### 9.3 表单共享令牌（`components/formkit.go`，PR10 → PR11 上移）
 
@@ -235,7 +231,7 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | `PadRowY` / `PadRowX` | 4 / 10 | 紧凑行（资料胶囊、模型行） |
 | `PadOptionY` / `PadOptionX` | 12 / 14 | 可选卡片（任务方式、审批模式） |
 | `GapTight` | 2 | 标题与说明之间 |
-| `FocusHaloSpread`、`FocusHalo`、`TrFocusHalo` | 3 DIP | 输入卡聚焦光环（§6.2a） |
+| `TrFocusHalo` | — | 输入卡聚焦过渡（§6.2a；`FocusHalo` 属性包已删除，外观在 `InputSurface` 里） |
 | `TrOption` | — | 可选卡片过渡（§6.2a） |
 
 ### 9.4 视图私有令牌（`views/form_tokens.go`）
@@ -271,7 +267,7 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 1. 一屏最多一个实底主按钮（允许一次 / 发送 / 开始任务 / 验收 / 标记已验收），其余是文字按钮或标准按钮。
 2. 状态色只出现在 ≤ 8 DIP 的点、单色线框警示图标与失败节点上；不做整块着色的横幅、色条、胶囊。
 3. 元信息只用 `MetaColor` 一档灰；层级靠字重（正文常规 / 名字半粗）与灰阶，而不是色块。
-4. 时间轴不再有「耗时列 | 轨道列」网格（`RailTimeW` 等 §9.2 令牌保留但不再参与布局），步骤耗时画在行尾；车道不再画分叉 / 汇合曲线（`LaneForkH`、`LaneDash*`、`LaneJoinDot` 无调用方）。
+4. 时间轴不再有「耗时列 | 轨道列」网格，步骤耗时画在行尾；车道不再画分叉 / 汇合曲线。对应的遗留令牌（`RailTimeW` 等、`LaneForkH`、`LaneDash*`、`LaneJoinDot`）已于 ui-polish-2 第 2 轮删除。
 
 ## 11. ui-polish-2 令牌（2026-12-31）
 
@@ -289,3 +285,22 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | `EmptyState(icon, title, desc, actions)` / `LoadingTiles(label, n)` | 图标圈 `EmptyIconBox 56`；占位卡静止无动画 | 所有页面的空 / 加载 / 错误态 |
 | `PageMaxWidth` | 1120 | 列表 / 图库页正文最大宽度 |
 | 行为变更 | `Status`、`StatusBadge` 及 Dynamic 版 = `QuietStatus`；`Badge` 中性浅灰；`InfoBar` 浅灰底无描边；`ButtonDanger` 红字无框 | 全局 |
+
+## 12. ui-polish-2 第 2 轮（2026-12-31）
+
+规律与拍板默认见 [UI_RESTRAINT.md](UI_RESTRAINT.md) §8；分层与写法见 [FRONTEND_ARCHITECTURE.md](FRONTEND_ARCHITECTURE.md)。
+
+| 令牌 / 小件 | 值 | 用在 |
+| --- | --- | --- |
+| `Space2XS` / `SpaceXSPlus` / `SpaceSPlus` | 2 / 6 / 10 | 半档间距：标题与说明、图标与字、紧凑行内边距（取代视图里的 `SpaceS+2`、`SpaceXS+2`、`Gap(2)` 等） |
+| `FontSizeSmall` | 13 | 工具条、纸片正文、紧凑空状态标题（取代 `FontSizeBody-1`、`FontSizeCaption+1`） |
+| `LineHeightCompact` / `LineHeightSnug` / `LineHeightPaper` | 1.3 / 1.4 / 1.5 | 多行说明、等宽小字、纸片预览 |
+| `MaskOpaqueColor` | #000000（只读 alpha） | 遮罩渐变的可见端（环境光、纸片渐隐）；取代 `restraint.go` 的私有 `maskBlack` |
+| `FailedTextColor` | 浅 #A14949 / 深 #D68E8E | 列表与状态件里「异常 / 失败」的柔和红字：#BC6B6B 同色相加深，在 Layer / Mica / Wash / 选中行上 ≥ 4.5:1（`TestFailedTextContrast`）；其余状态字仍是 `MetaColor` 灰 |
+| `DangerEdgeColor` / `ButtonDangerStrong` / `DangerStrongButton` | 浅 #C98A8A / 深 #8A5459；红字 + 1 DIP 红描边，悬停浅红底、描边加深 | 只给「紧急停止全部自动化」与其二次确认（醒目但不是红实底） |
+| `EmptyStateCompact(icon, title, desc, actions)` / `EmptyIconBoxCompact` | 圈 36（半透明 `SubtleColor` 底）、图标 16、标题 13 半粗、说明 12 灰 | 侧栏、设置分区列表、检查器、预览弹窗、对话加载中 |
+| `EmptyTextMaxWidth` / `SettingsCardMinHeight` | 420 / 64 | 空状态行宽；设置卡片行最小高（从视图上移） |
+| `GalleryPaperText(children)` | 占满纸片剩余高度、溢出裁切，遮罩上 72% 可见、向下淡出 | 产物卡文字预览；纸片四边与预览区留 `SpaceM`，代码 / 表格逐行 `SingleLine` 右侧省略 |
+| `DurationTextFade` / `DurationTextCatchUp` | 150 / 90 ms | 流式正文逐字淡入与追赶（Markdown 选项） |
+| 视图私有（`views/form_tokens.go`） | `compactControlSize`、`iconCompact`、`dotRingSize`、`glyphBaselineNudge`、`badgeInset*`、`dialogWidth 420`、`previewDialog*`、`confirmTextMinWidth`、`navSubRowHeight`、`projectFilterMaxWidth`、`settingsShortFieldWidth / PriceFieldWidth`、`reviewMaxWidth`、`compactSelectMaxWidth`、`recap*`、`chipTextMaxWidth`、`paperMaxLines`、`ambientWidth`、`chipIconBox`、`radioDotEnterScale` | 各自注释里写了用在哪 |
+| 已删除（无调用方） | `RailTimeW` 等时间轴网格令牌、`StepperNode` / `StepperGlyph`、`Lane*` 曲线令牌、`MotionHalo` / `MotionFill`、`SelectionIndicator`、`Dot` / `DynamicDot` / `DynamicStatus`、`ToneLine`、`SectionHeading`、`FocusHalo`、`NavTaskRowHeight`、`PhaseHead` / `ConclusionCard` / `ConclusionHeader` | AST 引用扫描 + `go vet` 确认 |

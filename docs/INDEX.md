@@ -17,6 +17,7 @@
 | 文档 | 内容 |
 |---|---|
 | [MyGo 全原生桌面设计](MYGO_DESKTOP.md) · [界面清单](MYGO_SCREENS.md) | 设计提案与可运行原型。覆盖 Electron 退役、Go 原生 UI、服务复用、凭据迁移和发布验收 |
+| [前端架构](FRONTEND_ARCHITECTURE.md) · [设计令牌](DESIGN_TOKENS.md) · [界面克制化](UI_RESTRAINT.md) | 原生前端分层（client / app / views / components）、数据流与信号主线程规则、组件清单、令牌使用规则、新增界面步骤与截图测试 |
 | [开发规范](DEV_CONVENTIONS.md) | **新增依赖 / MyGo 编码 / 社区资源登记表的唯一入口**（2026-12-29 调研后更新） |
 | [桌面启动协议](DESKTOP_PROTOCOL.md) · [任务拆解](MYGO_TASKS.md) | Go 宿主 ↔ Node 服务协议 v1（含 DPAPI 凭据桥），以及 W1–W3 交付与验收记录 |
 | [MyGo 调研](research/) | [核心能力](research/mygo-core.md) · [社区生态](research/mygo-ecosystem.md) · [配套 Go 库](research/mygo-libs.md) · M0 实测（[长 Markdown](research/m0-long-markdown.md) / [字体与长流](research/m0-fonts-stream.md) / [IME](research/m0-ime.md) / [缩放与 DPI](research/m0-dpi-zoom.md) / [Windows 构建](research/m0-build-windows.md) / [语法覆盖](research/m0-syntax-coverage.md)） |

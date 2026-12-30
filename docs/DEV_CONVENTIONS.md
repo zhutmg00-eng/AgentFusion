@@ -59,6 +59,7 @@ native/
 - 原生目录：`go test ./...`、`go vet ./...`、`go tool mygo vet ./...`。视图用 `ui.NewTester`（无窗口、虚拟时钟，**禁止 sleep**）；与系统接线用 `apptest`。
 - 断言可观察行为：`HasText/HasExactText`、`AccessByRole/AccessNamed`、`Stats()`（Made/Arranged/Shaped/…）、`Untracked()`、`Remakes()`；不断言私有实现。
 - 绘图/截图类测试串行跑（#4856 DirectWrite 并发竞态）；中文样本用我们自己的 1,730 字子集字体。
+- 架构守卫（ui-polish-2 第 2 轮）：`app/` 与 `views/` 的 `TestSignalsStayOnMainThread` 扫描 `go` 语句体内未经回投的模型信号读写；`views/TestViewsUseColorTokens` 禁止视图里写色值字面量。前端分层与写法见 [FRONTEND_ARCHITECTURE.md](FRONTEND_ARCHITECTURE.md)。
 - 每个界面行为对照 `MYGO_SCREENS.md` 的验收条目和旧网页行为测试改写；**不能用旧网页测试通过代替原生验收**，也不能删测试变绿。
 - Node 侧新增协议测试放 `tests/desktop_*.test.mjs`：临时数据根、不占固定端口、不依赖 Electron。
 
