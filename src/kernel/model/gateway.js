@@ -15,6 +15,14 @@
  * "title" | …). The gateway normalises it, forwards it to the adapter, stamps
  * it on every usage record it emits and reports it through `onUsage`.
  *
+ * 03-aux-model aux purposes: `title` / `session_summary` / `reflection` name
+ * the background calls of the aux services. The gateway normalises them like
+ * any other purpose (usage stays separately billable) and additionally
+ * enforces their isolation contract — a request with an aux purpose is ALWAYS
+ * forwarded with an empty `tools` list, so an aux call can never gain a tool
+ * surface no matter what the caller passed. `generateOnce()` drains a stream
+ * into a single result object for these one-shot callers.
+ *
  * @typedef {import("../contracts.js").ModelRequest} ModelRequest
  * @typedef {import("../contracts.js").ModelStreamEvent} ModelStreamEvent
  */
@@ -26,6 +34,52 @@ function abortedEvent() {
 
 /** Purpose of a request when the caller does not say (the main conversation loop). @type {string} */
 export const DEFAULT_PURPOSE = "main";
+
+/**
+ * Canonical aux purposes (docs/product-update/03-aux-model.md §03/04). The
+ * gateway treats these as "background, tool-less, one-shot" traffic:
+ * `title` (auto session titles), `session_summary` (session recaps) and
+ * `reflection` (task retrospectives). Values are stable identifiers — usage
+ * accounting and settings filtering key off them.
+ * @type {Readonly<{TITLE: string, SESSION_SUMMARY: string, REFLECTION: string}>}
+ */
+export const AUX_PURPOSES = Object.freeze({
+  TITLE: "title",
+  SESSION_SUMMARY: "session_summary",
+  REFLECTION: "reflection",
+});
+
+/** Normalised aux purposes, for the hot path. @type {Set<string>} */
+const AUX_PURPOSE_SET = new Set(Object.values(AUX_PURPOSES));
+
+/**
+ * True when `purpose` (after normalisation) is one of the canonical aux
+ * purposes of 03-aux-model. Such requests are forwarded without a tool
+ * surface, whatever the caller passed.
+ * @param {any} purpose
+ * @returns {boolean}
+ */
+export function isAuxPurpose(purpose) {
+  return AUX_PURPOSE_SET.has(normalizePurpose(purpose));
+}
+
+/**
+ * Plain text of an assistant message's content (string or text blocks).
+ * Thinking/tool blocks contribute nothing. Used by `generateOnce()` to
+ * recover the text of a `finish` whose deltas were not streamed.
+ * @param {any} message
+ * @returns {string}
+ */
+function messageText(message) {
+  const content = message?.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts = [];
+  for (const block of content) {
+    if (block?.type === "text" && typeof block.text === "string") parts.push(block.text);
+  }
+  return parts.join("");
+}
 
 /**
  * Normalise the `purpose` tag of a request (H-17): free-form, trimmed, lower-
@@ -154,6 +208,12 @@ export class ModelGateway {
 
     // The adapter always sees a resolved model id and purpose; the caller's request is left untouched.
     const forwarded = { ...request, modelId: request.modelId || this.defaultModelId, purpose };
+    if (AUX_PURPOSE_SET.has(purpose)) {
+      // 03-aux-model isolation: aux requests (title / session_summary /
+      // reflection) never carry a tool surface, even when a caller passes one
+      // by mistake. An empty list is the explicit "no tools" wire shape.
+      forwarded.tools = [];
+    }
     const resolvedModel = forwarded.modelId || null;
 
     /** @type {Iterator<any>|AsyncIterator<any>|null} */
@@ -247,5 +307,54 @@ export class ModelGateway {
     if (!request || typeof request !== "object") throw new TypeError("ModelRequest 必须是对象");
     const explicit = typeof request.purpose === "string" && request.purpose.trim();
     return this.stream(explicit ? request : { ...request, purpose });
+  }
+
+  /**
+   * One-shot generation for the aux callers of 03-aux-model (titles, session
+   * recaps, reflections): drains `stream()` and resolves with a single result
+   * object instead of forcing every aux service to iterate events.
+   *
+   * The request keeps the normal `stream()` contract (same validation, same
+   * purpose handling, same isolation for aux purposes). Programming errors
+   * (non-array messages, missing adapter) still throw; every runtime failure
+   * resolves as `{ ok: false, error, … }` so aux callers can fall back to
+   * local behaviour without try/catch plumbing.
+   *
+   * @param {ModelRequest} request  `request.purpose` tags the call ("title",
+   *   "session_summary", "reflection" for aux traffic).
+   * @returns {Promise<{ok: boolean, text?: string, stopReason?: string|null, usage?: any|null, model?: string|null, error?: string, retryable?: boolean, code?: string|number|null}>}
+   *   `ok: true` → `{ text, stopReason, usage, model }` (text trimmed, may be
+   *   ""); `ok: false` → `{ error, retryable, code, usage }`.
+   */
+  async generateOnce(request) {
+    let text = "";
+    let usage = null;
+    let model = null;
+    for await (const event of this.stream(request)) {
+      if (!event || typeof event !== "object") continue;
+      if (event.type === "text_delta") {
+        if (typeof event.delta === "string") text += event.delta;
+      } else if (event.type === "usage") {
+        if (event.usage && typeof event.usage === "object") usage = event.usage;
+      } else if (event.type === "start") {
+        if (event.model !== undefined && event.model !== null) model = event.model;
+      } else if (event.type === "finish") {
+        const stopReason = event.message?.stopReason || event.reason || null;
+        if (!text.trim() && event.message) text = messageText(event.message);
+        if (event.message?.usage && typeof event.message.usage === "object") usage = event.message.usage;
+        return { ok: true, text: text.trim(), stopReason, usage, model };
+      } else if (event.type === "error") {
+        return {
+          ok: false,
+          error: typeof event.message === "string" && event.message ? event.message : "model call failed",
+          retryable: event.retryable !== false,
+          code: event.code ?? null,
+          usage,
+        };
+      }
+    }
+    // `stream()` always terminates with finish|error, so this is unreachable
+    // in practice; kept as a defensive contract for exotic adapters.
+    return { ok: false, error: "model stream ended without finish", retryable: true, code: null, usage };
   }
 }
