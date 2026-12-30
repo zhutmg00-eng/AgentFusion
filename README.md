@@ -8,7 +8,7 @@ AgentFusion 是面向本地项目的智能体桌面工作台，采用 **Go + MyG
 
 ## 核心特性
 
-- **Go + MyGo 全原生桌面（`native/`，无 Electron / 无 WebView2）** 基于 `github.com/egoist/mygo v1.0.0-beta.18` 构建，采用 Windows 11 Fluent 明暗主题、Mica 窗口背景、自绘标题栏和自适应检查器。
+- **Go + MyGo 全原生桌面（`native/`，无 Electron / 无 WebView2）** 基于 `github.com/egoist/mygo v1.0.0-beta.19` 构建，采用 Windows 11 Fluent 明暗主题、Mica 窗口背景、自绘标题栏和自适应检查器。
 - **单一 Harness + 自研内核**：每个任务是一个持久的 **AgentFusion Kernel** 会话（SQLite 会话树、多协议模型网关、内置工具、上下文预算与压缩、审批闸门），配合五种任务方式预设（协作执行 / 文档交付 / 资料审阅 / 深度调研 / 桌面操作）与原生 `subagent` 并行/链式委派。
 - **安全与隔离设计**：
   - 受控子进程协议（`src/desktop/entry.js`）：回环 `127.0.0.1:0` + 每实例 32 字节随机 Bearer 令牌 + 关闭静态根/CORS + Windows Job Object 进程树回收。
@@ -94,7 +94,7 @@ node --test tests/desktop_protocol.test.mjs tests/desktop_credentials.test.mjs
 ## 目录结构
 
 ```text
-native/                Go + MyGo 原生桌面（独立 Go module，固定 mygo v1.0.0-beta.18）
+native/                Go + MyGo 原生桌面（独立 Go module，固定 mygo v1.0.0-beta.19）
   cmd/agentfusion/     应用入口、单实例双锁、DPAPI 注入、偏好持久化、退出保护
   internal/host/       数据根解析、Node 受控子进程、Windows Job Object、凭据桥
   internal/client/     回环 HTTP + 自研 SSE 读取器、类型化错误映射与脱敏
