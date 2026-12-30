@@ -447,3 +447,38 @@ test("store: rooms 持久化 settings_json，旧库自动补列", async () => {
   assert.deepEqual(reopened.getRoom("old").settings, { disabled_toolsets: ["exec"], context_budget: 5000 }, "跨重开保留");
   reopened.close();
 });
+
+test("store: artifacts 产物三表随库建表，交付事务往返（详测见 tests/artifacts_*.test.mjs）", () => {
+  const store = openStore("artifacts_smoke");
+  const tables = store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name);
+  for (const name of ["artifacts", "artifact_versions", "artifact_events"]) {
+    assert.ok(tables.includes(name), `缺表 ${name}`);
+  }
+
+  // 一次交付事务：版本 + 切换当前版 + 计数 + 事件键。
+  store.commitArtifactDelivery({
+    artifact: {
+      artifact_id: "art_smoke", project_id: null, session_id: "sess_smoke", file_id: "f1",
+      path: "报告.md", title: "报告.md", type: "text",
+    },
+    version: {
+      artifact_id: "art_smoke", version: 1, storage_path: "art_smoke/v1.md",
+      file_id: "f1", path: "报告.md", content_hash: "h1", size: 10,
+    },
+    eventKey: "evt_smoke",
+  });
+  const artifact = store.getArtifactBySessionFile("sess_smoke", "f1");
+  assert.equal(artifact.artifact_id, "art_smoke");
+  assert.equal(artifact.current_version, 1);
+  assert.equal(artifact.version_count, 1);
+  assert.equal(store.hasArtifactEvent("evt_smoke"), true);
+
+  // 同事件重放不写任何行（幂等）。
+  const dup = store.commitArtifactDelivery({
+    artifact: { artifact_id: "art_smoke", session_id: "sess_smoke", file_id: "f1" },
+    version: { artifact_id: "art_smoke", version: 2, storage_path: "art_smoke/v2.md", content_hash: "h2", size: 5 },
+    eventKey: "evt_smoke",
+  });
+  assert.equal(dup.duplicate, true);
+  assert.equal(store.getArtifact("art_smoke").version_count, 1);
+});

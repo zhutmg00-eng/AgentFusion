@@ -10,27 +10,43 @@ import (
 	"agentfusion/native/internal/components"
 )
 
+// Preview 是一次文件预览的结果。Version 与 SessionTitle 由装配方从产物端点
+// 填入（02/03：打开产物进入预览时「标题旁显示 v2」）；普通会话文件留空，
+// 视图按空值隐藏，不显示占位。
 type Preview struct {
-	Text   string
-	Notice string
+	Text         string
+	Notice       string
+	Version      string
+	SessionTitle string
 }
 
-// The async owner is scoped to one session and one file revision. Disposing
-// it removes the old text immediately, even if a late request ignores cancel.
+// previewAsync 挂起一次预览读取。异步 owner 跟随创建它的组件：换文件或
+// 关闭预览即取消，迟到结果不落到旧内容上。
+func previewAsync(a Actions, sessionID string, file FileItem) *ui.Async[Preview] {
+	return ui.NewAsync[struct{}](nil, func(ctx context.Context, _ struct{}) (Preview, error) {
+		return a.LoadPreview(ctx, sessionID, file.ID), nil
+	})
+}
+
+// loadFilePreview 在既有 Dynamic 里挂一次预览（审阅卡路径）：占位「正在读取」
+// 之后交给共享的 previewBody。
 func loadFilePreview(a Actions, sessionID string, file FileItem, source *ui.Signal[int]) {
 	if sessionID == "" || file.ID == "" || file.Status != FileReady {
 		components.Muted("暂无预览")
 		return
 	}
 	ui.Loading(func() { components.Muted("正在读取文件…") }, func() {
-		result := ui.NewAsync[struct{}](nil, func(ctx context.Context, _ struct{}) (Preview, error) {
-			return a.LoadPreview(ctx, sessionID, file.ID), nil
-		})
+		result := previewAsync(a, sessionID, file)
 		ui.Dynamic(func() { previewBody(result.Get(), source) })
 	})
 }
 
 func previewBody(p Preview, source *ui.Signal[int]) {
+	// 版本显示（02/03）：预览正文顶部的灰色版本行。对话框路径的版本已显示在
+	// 标题旁，调用方把 Version 清空避免重复；审阅卡路径保留这一行。
+	if p.Version != "" {
+		components.Caption("版本 " + p.Version).Style(s.TextColor(components.Text2Color))
+	}
 	if p.Notice != "" {
 		components.Muted(p.Notice)
 	} else if p.Text == "" {
@@ -55,16 +71,50 @@ func previewDialog(m *Model, a Actions) func(string) {
 	ui.Dialog(open, func(panel ui.Element) {
 		panel.Label("文件预览").Style(dialogPanel, s.Width(760), s.Height(540))
 		source := ui.NewSignal(0)
+		sessionID := m.Selected.Peek()
+		// 异步 owner 在对话框体里建一次：标题行的版本标签与正文共用同一结果。
+		var result *ui.Async[Preview]
+		if sessionID != "" && file.ID != "" && file.Status == FileReady && a.LoadPreview != nil {
+			result = previewAsync(a, sessionID, file)
+		}
 		ui.Row().Style(components.HRow).Children(func() {
 			components.Icon(components.FileIcon(file.Name), components.IconLg, components.Text2Color)
 			components.BodyStrong(file.Name).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+			// 版本显示：标题旁的灰色版本标签（02/03 步骤 1「标题旁显示 v2」）。
+			if result != nil {
+				ui.Dynamic(func() {
+					if v := result.Get().Version; v != "" {
+						components.Caption("版本 " + v).Style(
+							s.TextColor(components.Text2Color), s.Shrink(0), s.NoWrap(true),
+						)
+					}
+				})
+			}
 			components.SelectorBar(source, "预览方式", "渲染", "源文")
+			// 来源会话入口：从预览回到产生这份文件的会话（产物页与检查器共用）。
+			if a.OnSelectSession != nil && sessionID != "" {
+				components.SubtleButton("来源会话", func() {
+					open.Set(false)
+					a.OnSelectSession(sessionID)
+				})
+			}
 			components.IconButton("关闭预览", components.IconDismiss, func() { open.Set(false) })
 		})
 		components.Rule()
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.MinWidth(0), s.Gap(components.SpaceS)).Children(func() {
-				loadFilePreview(a, m.Selected.Peek(), file, source)
+				if result == nil {
+					components.Muted("暂无预览")
+					return
+				}
+				ui.Loading(func() { components.Muted("正在读取文件…") }, func() {
+					// 版本已显示在标题旁（上面的 Dynamic），正文不再重复一行。
+					ui.Dynamic(func() {
+						p := result.Get()
+						p.Version = ""
+						previewBody(p, source)
+					})
+				})
 			})
 		})
 	})

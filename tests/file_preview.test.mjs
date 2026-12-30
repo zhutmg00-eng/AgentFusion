@@ -125,7 +125,7 @@ test("task_file_save copies binary deliverables from the workspace via source_pa
   const tools = taskFileTools({ fileSpace: session.fileSpace, allowWrite: true, workspaceRoot: workspace });
   const save = tools.find((tool) => tool.name === "task_file_save");
   assert.ok(save, "task_file_save is mounted");
-  assert.deepEqual(Object.keys(save.parameters.properties).sort(), ["content", "description", "name", "source_path", "tags"]);
+  assert.deepEqual(Object.keys(save.parameters.properties).sort(), ["content", "deliver", "description", "name", "source_path", "tags"]);
 
   const rec = await save.execute("call-1", { name: "deck.pptx", source_path: "deck.pptx", description: "演示文稿" });
   assert.match(rec.content[0].text, /已保存：file_id=/);

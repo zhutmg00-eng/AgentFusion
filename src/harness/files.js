@@ -295,6 +295,15 @@ export class FileSpace {
       tags: rec.tags,
       updated_at: new Date().toISOString(),
     });
+    // 产物镜像：移动/重命名不加版本（02/03 幂等），只同步 artifacts 表的路径与标题。
+    try {
+      this.store.updateArtifactMirror?.(this.sessionId, next.file_id, {
+        path: next.path,
+        title: path.posix.basename(next.path),
+      });
+    } catch (err) {
+      log.warn("artifact mirror update failed:", err?.message || err);
+    }
     const payload = {
       file_id: next.file_id,
       old_path: rec.path,
