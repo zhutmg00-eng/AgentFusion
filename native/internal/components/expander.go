@@ -83,7 +83,7 @@ func InlineExpander(open *ui.Signal[bool], label string, header func(), body fun
 		parts := ui.CollapsibleBase(open)
 		parts.Trigger.Label(label).Style(inlineTrigger).Children(func() {
 			Chevron(open)
-			ui.Text(label).Style(styleBody, s.TextColor(Text2Color), s.FontWeight(s.Semibold), s.SingleLine(true), s.MinWidth(0))
+			ui.Text(label).Style(BodySecondaryText, s.FontWeight(WeightStrong), s.SingleLine(true), s.MinWidth(0))
 			if header != nil {
 				header()
 			}

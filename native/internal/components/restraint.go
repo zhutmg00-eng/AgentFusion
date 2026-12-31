@@ -181,7 +181,8 @@ var (
 	WashColor = pair(func(p palette) string { return p.Wash })
 	// NavSelectedColor 是左栏 / 列表的选中底：浅色 #E8E8EB、深色 #323237（实色，元信息灰字在上面仍 ≥ 4.5:1）。
 	NavSelectedColor = pair(func(p palette) string { return p.NavSelected })
-	// MetaColor 是元信息（时间、耗时、模型、计数、状态说明）唯一的一档灰。
+	// MetaColor 是与正文同字号的元信息灰（面包屑项目名、图标）：同字号只降颜色。
+	// 12 号元信息用 MetaText（Text2），不用这一档（§13.4）。
 	MetaColor = Text3Color
 
 	// WashSurface 是浅底分组块：WashColor + 圆角 12，没有描边与阴影。
@@ -220,8 +221,9 @@ var (
 		s.Radius(RadiusSm), s.Background(CardColor), s.TextColor(TextColor),
 		s.BorderWidth(1), s.BorderColor(HairlineColor), ShadowFlyout,
 	)
-	// MetaText 是 12 号元信息灰字。
-	MetaText = s.Of(s.FontSize(FontSizeCaption), s.LineHeight(LineHeightCaption), s.TextColor(MetaColor), s.FontWeight(s.Regular))
+	// MetaText 是 12/18 元信息灰字（= CaptionText）。降了一级字号，颜色就只到 Text2，
+	// 不再叠最浅的 Text3（DESIGN_TOKENS §13.4「不同时降两级」）。
+	MetaText = CaptionText
 )
 
 // 状态小圆点色：运行中是 Alma 蓝，其余是同明度的低饱和琥珀 / 石板蓝（待验收，避免与完成绿撞色）/ 绿 / 红（DESIGN_TOKENS §10）。
@@ -353,7 +355,7 @@ func DynamicQuietStatus(label func() string, tone func() Tone) ui.Element {
 
 // MetaCount 是灰字计数（替代彩色 CountBadge）：0 时由调用方的 ui.Show 隐藏。
 func MetaCount(count func() int) ui.Element {
-	return ui.Text(func() string { return strconv.Itoa(count()) }).Style(MetaText, s.NoWrap(true), s.Font(FontLatin)).
+	return ui.Text(func() string { return strconv.Itoa(count()) }).Style(MetaText, s.NoWrap(true), NumericText).
 		ContentTransition(ui.ContentTransition{Numeric: true, Animation: SpringBase})
 }
 
@@ -536,7 +538,7 @@ func TextSegmented(sel *ui.Signal[int], label string, options ...string) ui.Elem
 						}
 						return MetaColor
 					}),
-					s.When(selected, s.FontWeight(s.Semibold)),
+					s.When(selected, s.FontWeight(WeightMedium)),
 				)
 				ui.Show(selected, func() {
 					ui.Box().Style(s.Position(s.Absolute), s.Left(SpaceS), s.Right(SpaceS), s.Bottom(1), s.Height(2),

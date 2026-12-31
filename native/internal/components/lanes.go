@@ -167,7 +167,7 @@ func laneHead(role func() string, status func() string, tone func() Tone) {
 func laneFoot(activity, elapsed *ui.Memo[string]) {
 	ui.Row().Style(HRow, s.Gap(SpaceS), s.MinWidth(0)).Children(func() {
 		ui.Text(activity).Tooltip(activity.Get).Unselectable().Style(MetaText, s.MaxLines(1), s.MinWidth(0), s.Grow(1), s.Basis(0))
-		ui.Text(elapsed).Unselectable().Style(styleMonoSmall, s.TextColor(MetaColor))
+		ui.Text(elapsed).Unselectable().Style(MetaText, NumericText, s.NoWrap(true))
 	})
 }
 
@@ -193,7 +193,7 @@ func laneCard(st *ui.Store[LaneSub], onExpand func(), layout ...s.Attr) {
 					return "模型 " + m
 				}
 				return ""
-			}).Unselectable().Style(styleMonoSmall, s.TextColor(MetaColor))
+			}).Unselectable().Style(MetaText, NumericText, s.NoWrap(true))
 			ui.Text(func() string {
 				if d := st.Get().Detail; d != "" {
 					return d
@@ -240,7 +240,7 @@ func overflowCard(hidden *ui.Memo[[]LaneSub], more *ui.Signal[bool], onExpand fu
 								ui.Text(x.Role).Unselectable().Style(styleCaptionStrong, s.TextColor(TextColor), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 								ui.Text(x.Status).Unselectable().Style(MetaText, s.NoWrap(true))
 								ui.Spacer()
-								ui.Text(x.Elapsed).Unselectable().Style(styleMonoSmall, s.TextColor(MetaColor))
+								ui.Text(x.Elapsed).Unselectable().Style(MetaText, NumericText, s.NoWrap(true))
 							})
 							if x.Activity != "" {
 								ui.Text(x.Activity).Unselectable().Style(MetaText, s.MaxLines(1), s.MinWidth(0), s.PaddingLeft(DotSize+SpaceXSPlus))

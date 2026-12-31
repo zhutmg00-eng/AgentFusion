@@ -54,9 +54,9 @@ func stepperSegment(i int, last bool, phase func(int) StepperPhase) {
 					styleBody, s.NoWrap(true), MotionStatus,
 					s.FontWeight(func() s.Weight {
 						if ph.Get().Current {
-							return s.Semibold
+							return WeightMedium
 						}
-						return s.Regular
+						return WeightRegular
 					}),
 					s.TextColor(func() s.Color {
 						x := ph.Get()
@@ -116,7 +116,7 @@ func drawStepperNode(p *ui.Painter, r ui.Rect, i int, x StepperPhase) {
 		if x.Skipped {
 			num = "–"
 		}
-		l := p.ShapeText(num, s.Of(s.FontSize(FontSizeMonoSmall-2), s.Font(FontLatin)), 0)
+		l := p.ShapeText(num, s.Of(s.FontSize(FontSizeStepNumeral), NumericText), 0)
 		p.Text(l, cx-l.Width/2, cy-l.Height/2, MetaColor)
 	default:
 		p.FillPath((&ui.Path{}).Circle(cx, cy, rad), NeutralColor)

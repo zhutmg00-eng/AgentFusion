@@ -12,68 +12,63 @@ import (
 )
 
 // ---------- 字阶 ----------
-
-func textStyle(size, lh float32, tint s.Color, w s.Weight) s.Attr {
-	return s.Of(s.FontSize(size), s.LineHeight(lh), s.TextColor(tint), s.FontWeight(w))
-}
+//
+// 数值与属性包定义在 typography.go；这里的小写别名只给本文件的函数与旧调用方用。
 
 var (
-	styleCaption       = textStyle(FontSizeCaption, LineHeightCaption, Text2Color, s.Regular)
-	styleCaptionStrong = textStyle(FontSizeCaption, LineHeightCaption, Text2Color, s.Semibold)
-	styleBody          = textStyle(FontSizeBody, LineHeightBody, TextColor, s.Regular)
-	styleBodyStrong    = textStyle(FontSizeBody, LineHeightBody, TextColor, s.Semibold)
-	styleBodyLarge     = textStyle(FontSizeBodyLarge, LineHeightBodyLarge, TextColor, s.Semibold)
-	styleSubtitle      = textStyle(FontSizeSubtitle, LineHeightSubtitle, TextColor, s.Semibold)
-	styleTitle         = textStyle(FontSizeTitle, LineHeightTitle, TextColor, s.Semibold)
-	styleMono          = s.Of(s.Font(FontMono), s.FontSize(FontSizeMono), s.LineHeight(LineHeightSnug), s.TextColor(Text3Color))
-	styleMonoSmall     = s.Of(s.Font(FontMono), s.FontSize(FontSizeMonoSmall), s.LineHeight(LineHeightCompact), s.TextColor(Text3Color), s.NoWrap(true))
+	styleCaption       = CaptionText
+	styleCaptionStrong = CaptionStrongText
+	styleBody          = BodyPlainText
+	styleBodyStrong    = BodyStrongText
+	styleBodyLarge     = HeadingText
+	styleSubtitle      = SubtitleText
+	styleTitle         = TitleText
+	styleMono          = MonoText
+	styleMonoSmall     = MonoSmallText
 )
 
-// 字阶属性包：给 ui.Text 直接叠加（文字是信号或需要再叠属性时用），取值与同名函数一致。
-var (
-	TitleText      = styleTitle      // 28/36 半粗：页面大标题
-	SubtitleText   = styleSubtitle   // 20/28 半粗：子页面标题、设置分区标题
-	BodyLargeText  = styleBodyLarge  // 18/24 半粗：卡片标题
-	BodyStrongText = styleBodyStrong // 14/20 半粗：名字、强调正文
-	BodyPlainText  = styleBody       // 14/20 常规：正文、列表
-)
-
-// Caption 是 12/16 次要文字。
+// Caption 是 12/18 次要文字（Text2）。
 func Caption[V ui.StringValue](text V) ui.Element { return ui.Text(text).Style(styleCaption) }
 
-// CaptionStrong 是 12/16 半粗次要文字。
+// CaptionStrong 是 12/18 半粗次要文字。
 func CaptionStrong[V ui.StringValue](text V) ui.Element {
 	return ui.Text(text).Style(styleCaptionStrong)
 }
 
-// BodyText 是 14/20 正文（不可选取；要选取用 Body）。
+// BodyText 是 14/22 正文（不可选取；要选取用 Body）。
 func BodyText[V ui.StringValue](text V) ui.Element { return ui.Text(text).Style(styleBody) }
 
-// BodyStrong 是 14/20 半粗正文。
+// BodyStrong 是 14/22 半粗正文。
 func BodyStrong[V ui.StringValue](text V) ui.Element { return ui.Text(text).Style(styleBodyStrong) }
 
-// BodyLarge 是 18/24 半粗（卡片标题、检查器标题）。
+// BodyLarge 是 16/24 半粗（卡片标题，= Heading）。
 func BodyLarge[V ui.StringValue](text V) ui.Element { return ui.Text(text).Style(styleBodyLarge) }
 
-// Subtitle 是 20/28 半粗（任务标题、设置分区标题）。
+// Subtitle 是 18/26 半粗（设置分区标题）。
 func Subtitle[V ui.StringValue](text V) ui.Element { return ui.Text(text).Style(styleSubtitle) }
 
-// Title 是 28/36 半粗（工作台、设置页大标题）。
+// Title 是 22/30 半粗、字距 −0.2（页面标题）。
 func Title[V ui.StringValue](text V) ui.Element { return ui.Text(text).Style(styleTitle) }
 
-// SectionLabel 是小节标题：12/16、半粗、弱色。
+// SectionLabel 是小节标题：12/18、半粗、Text2（降字号就不再降到 Text3，§13.4）。
 func SectionLabel(text string) ui.Element {
-	return ui.Text(text).Style(styleCaptionStrong, s.TextColor(Text3Color))
+	return ui.Text(text).Style(styleCaptionStrong)
 }
 
-// Body 是一段正文文字：14/20、主色、可选取复制。
+// Body 是一段正文文字：14/22、主色、可选取复制。
 func Body(text string) ui.Element { return ui.Text(text).Selectable().Style(styleBody) }
 
-// Muted 是次要说明文字：12/16、弱色。
-func Muted(text string) ui.Element { return ui.Text(text).Style(styleCaption, s.TextColor(Text3Color)) }
+// Muted 是次要说明文字：12/18、Text2。
+func Muted(text string) ui.Element { return ui.Text(text).Style(styleCaption) }
 
 // Mono 是等宽文字（耗时、模型 ID、计数），避免数字宽度跳动。
 func Mono[V ui.StringValue](text V) ui.Element { return ui.Text(text).Style(styleMono) }
+
+// Numeric 是元信息里的数字（文件大小、耗时、计数）：12/18 Text2、Inter 等宽数字 tnum、不换行。
+// 数字不再用等宽字体——tnum 已经让数字等宽，字形与周围的 Inter / 中文保持同一家族（§13.4）。
+func Numeric[V ui.StringValue](text V) ui.Element {
+	return ui.Text(text).Style(MetaText, NumericText, s.NoWrap(true), s.Shrink(0))
+}
 
 // MonoSmall 是 11 号等宽（时间戳、模型名），不换行。
 func MonoSmall[V ui.StringValue](text V) ui.Element { return ui.Text(text).Style(styleMonoSmall) }
@@ -237,15 +232,17 @@ func Badge(text string, tone Tone) ui.Element {
 	if tone == ToneFailed || tone == ToneNeedsMe {
 		tint = ToneText(tone)
 	}
-	return ui.Badge(text).Style(
-		s.Padding(badgePadY, SpaceS), s.Radius(RadiusSm), s.FontSize(FontSizeCaption), s.LineHeight(LineHeightCaption), s.FontWeight(s.Regular),
-		s.Background(SubtleColor), s.TextColor(tint), MotionStatus,
+	// 不用 ui.Badge：它把字号压到父级 −2（10 DIP），且裁切加不到内层文字上。这里直接排一段 12 号字，
+	// LabelTrim 裁到表意字框，上下内边距即可见留白。
+	return ui.Text(text).Style(
+		styleCaption, LabelTrim, s.Padding(badgePadY, SpaceS), s.Radius(RadiusSm),
+		s.Background(SubtleColor), s.TextColor(tint), s.NoWrap(true), s.Shrink(0), MotionStatus,
 	)
 }
 
 // Tag 是中性小标签（方式、项目、「本地」）。
 func Tag(text string) ui.Element {
-	return ui.Text(text).Style(styleCaption, s.Background(SubtleColor), s.Padding(Space2XS, SpaceS),
+	return ui.Text(text).Style(styleCaption, LabelTrim, s.Background(SubtleColor), s.Padding(LabelPadY, SpaceS),
 		s.Radius(RadiusPill), s.NoWrap(true), s.Shrink(0))
 }
 
@@ -253,8 +250,8 @@ func Tag(text string) ui.Element {
 // 否则灰底。数字变化时逐位滚动（减少动效时交叉淡化）；出现/消失由调用方的 ui.Show 配 MotionAppear。
 func CountBadge(count func() int, tone Tone, strong bool) ui.Element {
 	b := ui.Text(func() string { return fmt.Sprintf("%d", count()) }).Style(
-		s.FontSize(FontSizeMonoSmall), s.LineHeight(1), s.FontWeight(s.Semibold),
-		s.MinWidth(18), s.Height(18), s.PaddingX(SpaceXSPlus), s.Radius(RadiusPill),
+		s.FontSize(FontSizeMicro), s.LineHeight(1), s.FontWeight(WeightStrong), NumericText, DigitTrim,
+		s.MinWidth(countBadgeSize), s.PaddingY(countBadgePadY), s.PaddingX(SpaceXSPlus), s.Radius(RadiusPill),
 		s.TextAlign(s.Center), s.Align(s.Center), s.Justify(s.Center), s.Shrink(0), s.NoWrap(true),
 		MotionStatus,
 	).ContentTransition(ui.ContentTransition{Numeric: true, Animation: SpringBase})
@@ -400,7 +397,7 @@ func SelectorBar(sel *ui.Signal[int], label string, options ...string) ui.Elemen
 						}
 						return Text2Color
 					}),
-					s.When(selected, s.FontWeight(s.Semibold)),
+					s.When(selected, s.FontWeight(WeightMedium)),
 				)
 				ui.Box().Style(s.Width(16), s.Height(3)).Children(func() {
 					ui.Show(selected, func() {

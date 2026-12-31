@@ -32,8 +32,12 @@ const (
 	EmptyTextMaxWidth = 420
 	// SettingsCardMinHeight 是设置卡片行的最小高度（Windows 设置应用的 64 DIP）。
 	SettingsCardMinHeight = 64
-	// badgePadY 是小标签的上下内边距。
-	badgePadY = 1
+	// badgePadY 是小标签的上下内边距（LabelTrim 裁到 12 DIP 表意字框后：12 + 3×2 = 18，与原高度一致）。
+	badgePadY = 3
+	// countBadgeSize / countBadgePadY 是计数徽标：DigitTrim 把 11 号数字裁到大写字高（Inter ≈ 8 DIP），
+	// 上下各 5 正好是 18 DIP 的圆胶囊，数字光学居中。
+	countBadgeSize = 18
+	countBadgePadY = 5
 )
 
 var (
@@ -59,11 +63,11 @@ var (
 		s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill), s.Grow(1), s.Basis(0), s.Overflow(s.Clip),
 	)
 	// GalleryName / GalleryMeta 是卡片名与名下的一行灰字。
-	GalleryName = s.Of(s.FontSize(FontSizeBody), s.LineHeight(LineHeightBody), s.TextColor(TextColor), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0))
+	GalleryName = s.Of(BodyMediumText, s.SingleLine(true), s.MinWidth(0))
 	GalleryMeta = s.Of(MetaText, s.SingleLine(true), s.MinWidth(0))
 
-	// GroupTitle 是页面里分组的标题字：15 / 半粗（比卡片名高一档，比页面标题低两档）。
-	GroupTitle = s.Of(s.FontSize(FontSizeReading), s.LineHeight(LineHeightBody+2), s.FontWeight(s.Semibold), s.TextColor(TextColor), s.SingleLine(true), s.MinWidth(0))
+	// GroupTitle 是页面里分组的标题字：Heading 16/24 半粗（比卡片名高一档，比页面标题低两档）。
+	GroupTitle = s.Of(HeadingText, s.SingleLine(true), s.MinWidth(0))
 
 	// searchFieldBox 是搜索框外壳：浅底、圆角 8、高 32；聚焦换成内容层底 + 浅色焦点细边。
 	searchFieldBox = s.Of(
@@ -136,7 +140,7 @@ func EmptyState(icon IconName, title, desc string, actions func()) ui.Element {
 		ui.Column().Style(s.Align(s.Center), s.Gap(SpaceXS), s.MinWidth(0), s.MaxWidth(EmptyTextMaxWidth)).Children(func() {
 			ui.Text(title).Style(styleBodyStrong, s.TextAlign(s.Center))
 			if desc != "" {
-				ui.Text(desc).Style(MetaText, s.TextAlign(s.Center), s.FontSize(FontSizeSmall), s.LineHeight(LineHeightBody))
+				ui.Text(desc).Style(SmallText, s.TextAlign(s.Center))
 			}
 		})
 		if actions != nil {
@@ -154,7 +158,7 @@ func EmptyStateCompact(icon IconName, title, desc string, actions func()) ui.Ele
 			Icon(icon, IconMd, Text3Color)
 		})
 		ui.Column().Style(s.Align(s.Center), s.Gap(Space2XS), s.MinWidth(0), s.MaxWidth(EmptyTextMaxWidth)).Children(func() {
-			ui.Text(title).Style(s.FontSize(FontSizeSmall), s.LineHeight(LineHeightBody), s.FontWeight(s.Semibold), s.TextColor(TextColor), s.TextAlign(s.Center))
+			ui.Text(title).Style(SmallStrongText, s.TextAlign(s.Center))
 			if desc != "" {
 				ui.Text(desc).Style(MetaText, s.TextAlign(s.Center))
 			}

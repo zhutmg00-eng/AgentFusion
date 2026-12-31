@@ -1,6 +1,6 @@
 // Package components 提供 AgentFusion 原生界面的 Fluent 主题令牌、字体常量与 Win11 风格小件。
 //
-// 本包只依赖标准库与 MyGo（github.com/egoist/mygo v1.0.0-beta.18），
+// 本包只依赖标准库与 MyGo（github.com/egoist/mygo v1.0.0-beta.19），
 // 不 import internal/{host,client,state,protocol}，不做文件、网络与进程 I/O：
 // 视图层只吃纯 Go 数据模型，外部实现从入口注入（DEV_CONVENTIONS §2.2）。
 //
@@ -81,32 +81,9 @@ const (
 	DrawerThreshold = SidebarWidth + MinCenterWidth + InspectorWidth + 2
 )
 
-// ---------- 字阶（Win11 type ramp） ----------
+// ---------- 字阶 ----------
 
-const (
-	FontSizeCaption   = 12
-	FontSizeBody      = 14
-	FontSizeBodyLarge = 18
-	FontSizeSubtitle  = 20
-	FontSizeTitle     = 28
-	FontSizeMono      = 12
-	FontSizeMonoSmall = 11
-	// FontSizeReading 是 Markdown 正文的阅读字号（比界面正文大一号，长文更易读）。
-	FontSizeReading = 15
-	// FontSizeSmall 是比正文小一号的辅助字（工具条分段、卡片纸面正文）。
-	FontSizeSmall = 13
-
-	LineHeightCaption   = 16.0 / 12
-	LineHeightBody      = 20.0 / 14
-	LineHeightBodyLarge = 24.0 / 18
-	LineHeightSubtitle  = 28.0 / 20
-	LineHeightTitle     = 36.0 / 28
-	LineHeightReading   = 1.7
-	// LineHeightCompact / LineHeightSnug / LineHeightPaper 是多行说明、标题与纸面预览的行高。
-	LineHeightCompact = 1.3
-	LineHeightSnug    = 1.4
-	LineHeightPaper   = 1.5
-)
+// 字号、行高、字重、字距与字阶属性包见 typography.go（DESIGN_TOKENS §13）。
 
 // ---------- 颜色 ----------
 

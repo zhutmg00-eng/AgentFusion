@@ -59,7 +59,7 @@ func FoldRow(open *ui.Signal[bool], label string, summary func() string, onExpan
 		parts := ui.CollapsibleBase(open)
 		parts.Trigger.Label(label).Style(foldTrigger).Children(func() {
 			Icon(IconWrench, IconSm+2, MetaColor)
-			ui.Text(summary).Unselectable().Style(MetaText, s.FontSize(FontSizeSmall), s.SingleLine(true), s.MinWidth(0))
+			ui.Text(summary).Unselectable().Style(SmallText, s.SingleLine(true), s.MinWidth(0))
 			Chevron(open)
 		})
 	})
@@ -102,7 +102,7 @@ var (
 		s.MarginLeft(IconSm+2+SpaceS), s.MarginTop(Space2XS), s.MinWidth(0), s.Gap(SpaceXS),
 		MotionExpand,
 	)
-	stepLabel = s.Of(MetaText, s.FontSize(FontSizeSmall), s.LineHeight(LineHeightBody), s.TextColor(Text2Color))
+	stepLabel = SmallText
 )
 
 // StepRow 是一行步骤：单色图标 + 灰色动作 + 更浅的目标 + 行尾状态 / 耗时 + 箭头，单击展开详情
@@ -129,7 +129,7 @@ func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 				ui.Text(p.Status).Unselectable().Style(MetaText, s.Shrink(0))
 			}
 			if p.Time != "" {
-				ui.Text(p.Time).Unselectable().Style(styleMonoSmall, s.TextColor(MetaColor))
+				ui.Text(p.Time).Unselectable().Style(MetaText, NumericText, s.NoWrap(true))
 			}
 			Chevron(open)
 		})
@@ -149,7 +149,7 @@ func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 
 // StepDetailText 是步骤详情里的一段可选取文字（代码等宽、弱色）。
 func StepDetailText(text string) ui.Element {
-	return ui.Text(text).Selectable().Style(s.Font(FontMono), s.FontSize(FontSizeMono), s.LineHeight(LineHeightPaper), s.TextColor(Text2Color), s.MinWidth(0))
+	return ui.Text(text).Selectable().Style(MonoText, s.MinWidth(0))
 }
 
 // watchExpand 在 open 由假变真时调用 fn（挂载时已展开不算），用于让跟随列表暂停跟随。
