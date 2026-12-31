@@ -43,7 +43,7 @@ func TestShotsTypeSpecimen(t *testing.T) {
 				th.SetDark(mode.dark)
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(components.LayerColor),
 					s.Padding(components.Space3XL, components.Space4XL), s.Gap(components.SpaceL)).Children(func() {
-					ui.Text("AgentFusion 字体样张 · Inter + Fusion Sans SC + JetBrains Mono").Style(components.CaptionStrongText)
+					ui.Text("AgentFusion 字体样张 · Inter + Fusion Sans SC + JetBrains Mono NL").Style(components.CaptionStrongText)
 					for _, l := range levels {
 						ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Baseline), s.Gap(components.Space2XL), s.MinWidth(0)).Children(func() {
 							ui.Text(l.name).Style(components.CaptionText, components.NumericText, s.Width(components.InspectorWidth-components.Space4XL*2), s.Shrink(0))
@@ -62,15 +62,17 @@ func TestShotsTypeSpecimen(t *testing.T) {
 						ui.Text("Mono 12/18").Style(components.CaptionText, s.Width(components.InspectorWidth-components.Space4XL*2), s.Shrink(0))
 						ui.Text("if event.Seq <= lastSeen[id] { return nil } // 已确认的序号").Style(components.MonoText, s.TextColor(components.TextColor))
 					})
-					ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.SpaceS)).Children(func() {
-						ui.Text("Labels").Style(components.CaptionText, s.Width(components.InspectorWidth-components.Space4XL*2), s.Shrink(0))
-						components.Tag("本地")
-						components.Badge("当前默认", components.ToneDone)
-						components.CountBadge(func() int { return 12 }, components.ToneNeedsMe, true)
-						components.Numeric("6 KB")
+					ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.Space2XL)).Children(func() {
+						ui.Text("Labels · TextBoxTrim").Style(components.CaptionText, s.Width(components.InspectorWidth-components.Space4XL*2), s.Shrink(0))
+						ui.Row().Style(components.HRow).Children(func() {
+							components.Tag("本地")
+							components.Badge("当前默认", components.ToneDone)
+							components.CountBadge(func() int { return 12 }, components.ToneNeedsMe, true)
+							components.Numeric("6 KB")
+						})
 					})
 				})
-			}, 1200, 980, ui.TesterOptions{Now: time.Unix(1767000000, 0)})
+			}, 1200, 760, ui.TesterOptions{Now: time.Unix(1767000000, 0)})
 			defer tt.Close()
 			writeShot(t, tt, "specimen-"+mode.name+".png")
 			for _, want := range []string{"今天想做点什么？Plan the release", "当前默认"} {
