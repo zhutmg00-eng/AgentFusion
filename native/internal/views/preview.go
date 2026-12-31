@@ -14,6 +14,7 @@ import (
 // 填入（02/03：打开产物进入预览时「标题旁显示 v2」）；普通会话文件留空，
 // 视图按空值隐藏，不显示占位。
 type Preview struct {
+	File         *DocumentFile
 	Text         string
 	Notice       string
 	Version      string
@@ -25,19 +26,6 @@ type Preview struct {
 func previewAsync(a Actions, sessionID string, file FileItem) *ui.Async[Preview] {
 	return ui.NewAsync[struct{}](nil, func(ctx context.Context, _ struct{}) (Preview, error) {
 		return a.LoadPreview(ctx, sessionID, file.ID), nil
-	})
-}
-
-// loadFilePreview 在既有 Dynamic 里挂一次预览（审阅卡路径）：占位「正在读取」
-// 之后交给共享的 previewBody。
-func loadFilePreview(a Actions, sessionID string, file FileItem, source *ui.Signal[int]) {
-	if sessionID == "" || file.ID == "" || file.Status != FileReady {
-		components.EmptyStateCompact(components.IconDoc, "暂无预览", "", nil)
-		return
-	}
-	ui.Loading(func() { components.EmptyStateCompact(components.IconDoc, "正在读取文件…", "", nil) }, func() {
-		result := previewAsync(a, sessionID, file)
-		ui.Dynamic(func() { previewBody(result.Get(), source) })
 	})
 }
 
@@ -65,6 +53,7 @@ func previewBody(p Preview, source *ui.Signal[int]) {
 
 // ArtifactVersionItem 描述产物预览对话框里的一个可选历史版本。
 type ArtifactVersionItem struct {
+	Name      string
 	Version   int
 	Note      string
 	CreatedAt string
@@ -74,6 +63,7 @@ type ArtifactVersionItem struct {
 // ArtifactPreviewState 是产物预览弹窗的纯数据模型（BUG-04）：
 // 支持按版本切换历史内容、回退提示、以及跳回来源会话，零模型调用。
 type ArtifactPreviewState struct {
+	File            *DocumentFile
 	ArtifactID      string
 	Title           string
 	Type            string
@@ -112,7 +102,9 @@ func artifactPreviewDialog(m *Model, a Actions) {
 					}
 					components.Caption(verText).Style(s.TextColor(components.Text2Color), s.Shrink(0), s.NoWrap(true))
 				}
-				components.SelectorBar(source, "预览方式", "渲染", "源文")
+				if !p.Binary {
+					components.SelectorBar(source, "预览方式", "渲染", "源文")
+				}
 				if a.OnSelectSession != nil && p.SessionID != "" {
 					sid := p.SessionID
 					components.SubtleButton("来源会话", func() {
@@ -154,6 +146,13 @@ func artifactPreviewDialog(m *Model, a Actions) {
 				})
 			}
 			components.Rule()
+			if p.File != nil && !p.Loading && p.Error == "" {
+				if p.Fallback && p.Notice != "" {
+					components.Muted(p.Notice)
+				}
+				documentPane(a, *p.File, false)
+				return
+			}
 			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 				ui.Column().Style(s.MinWidth(0), s.Gap(components.SpaceS)).Children(func() {
 					switch {
@@ -197,7 +196,11 @@ func previewDialog(m *Model, a Actions) func(string) {
 					}
 				})
 			}
-			components.SelectorBar(source, "预览方式", "渲染", "源文")
+			ui.Dynamic(func() {
+				if result == nil || result.Get().File == nil {
+					components.SelectorBar(source, "预览方式", "渲染", "源文")
+				}
+			})
 			// 来源会话入口：从预览回到产生这份文件的会话（产物页与检查器共用）。
 			if a.OnSelectSession != nil && sessionID != "" {
 				components.SubtleButton("来源会话", func() {
@@ -208,19 +211,20 @@ func previewDialog(m *Model, a Actions) func(string) {
 			components.IconButton("关闭预览", components.IconDismiss, func() { open.Set(false) })
 		})
 		components.Rule()
-		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.MinWidth(0), s.Gap(components.SpaceS)).Children(func() {
-				if result == nil {
-					components.EmptyStateCompact(components.IconDoc, "暂无预览", "", nil)
+		if result == nil {
+			components.EmptyStateCompact(components.IconDoc, "暂无预览", "", nil)
+			return
+		}
+		ui.Loading(func() { components.Muted("正在读取文件…") }, func() {
+			ui.Dynamic(func() {
+				p := result.Get()
+				if p.File != nil {
+					documentPane(a, *p.File, false)
 					return
 				}
-				ui.Loading(func() { components.EmptyStateCompact(components.IconDoc, "正在读取文件…", "", nil) }, func() {
-					// 版本已显示在标题旁（上面的 Dynamic），正文不再重复一行。
-					ui.Dynamic(func() {
-						p := result.Get()
-						p.Version = ""
-						previewBody(p, source)
-					})
+				p.Version = ""
+				ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+					ui.Column().Style(s.MinWidth(0), s.Gap(components.SpaceS)).Children(func() { previewBody(p, source) })
 				})
 			})
 		})

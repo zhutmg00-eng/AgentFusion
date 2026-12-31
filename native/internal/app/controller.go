@@ -73,6 +73,7 @@ type Launcher func(ctx context.Context) (*Service, error)
 // API is the loopback client surface the controller uses. *client.Client
 // satisfies it; tests point it at an httptest fake service.
 type API interface {
+	PreviewStream(context.Context, string, string, int) (io.ReadCloser, error)
 	Health(ctx context.Context) (*client.Health, error)
 	Presets(ctx context.Context) (*client.PresetsResponse, error)
 	Projects(ctx context.Context) (*client.ProjectList, error)
@@ -164,7 +165,9 @@ type Options struct {
 	InitialEffort *views.Effort
 	// PickFiles opens an OS file picker to select input materials for a new task
 	// (wired to mygo.Dialog.Open in cmd).
-	PickFiles func() ([]string, error)
+	PickFiles   func() ([]string, error)
+	SavePreview func(string) (string, error)
+	OpenPreview func(string) error
 
 	// HealthInterval is how often the controller probes /api/health.
 	HealthInterval time.Duration
@@ -200,6 +203,10 @@ func (o Options) withDefaults() Options {
 // Controller owns the shell state: it starts the service, merges the SSE
 // stream into state.Snapshot and projects it into views.Model.
 type Controller struct {
+	openedCopies   []string
+	previewWorkers sync.WaitGroup
+	previewCtx     context.Context
+	stopPreviews   context.CancelFunc
 	// Only the installed snapshot owns these child run summaries.
 	currentRuns map[string]subrunView
 	opts        Options
@@ -297,6 +304,7 @@ func New(opts Options) *Controller {
 		dedupe:        state.NewDedupe(0),
 		retry:         make(chan struct{}, 1),
 	}
+	c.previewCtx, c.stopPreviews = context.WithCancel(context.Background())
 	c.failure.DataRoot = opts.DataRoot
 	c.act = c.buildActions()
 	return c
@@ -465,15 +473,24 @@ func (c *Controller) Close() {
 	svc := c.svc
 	c.svc, c.api = nil, nil
 	c.dead = true
+	copies := c.openedCopies
+	c.openedCopies = nil
 	c.conn = views.ConnOffline
 	c.mu.Unlock()
 
+	for _, path := range copies {
+		removePreviewCopy(path)
+	}
 	if connStop != nil {
 		connStop()
 	}
 	if cancel != nil {
 		cancel()
 	}
+	if c.stopPreviews != nil {
+		c.stopPreviews()
+	}
+	c.previewWorkers.Wait()
 	c.refreshMu.Lock()
 	if c.timer != nil {
 		c.timer.Stop()
@@ -1488,6 +1505,8 @@ func (c *Controller) buildActions() views.Actions {
 		OnAutomationResume:      c.actionAutomationResume,
 		OnChangeEffort:          c.actionChangeEffort,
 		LoadPreview:             c.loadPreview,
+		LoadDocument:            c.loadDocument,
+		ExportDocument:          c.exportDocument,
 		OnOpenArtifacts:         c.actionOpenArtifacts,
 		OnNeedAllArtifacts:      c.actionNeedAllArtifacts,
 		OnOpenArtifactsProject:  c.actionOpenArtifactsProject,
@@ -2228,7 +2247,10 @@ func (c *Controller) loadPreview(ctx context.Context, sessionID, fileID string) 
 	case err != nil:
 		return views.Preview{Notice: "暂时无法读取文件"}
 	case p.Binary:
-		return views.Preview{Notice: "此文件格式暂不支持文本预览"}
+		if p.Name == "" {
+			return views.Preview{Notice: "此文件格式暂不支持文本预览"}
+		}
+		return views.Preview{File: &views.DocumentFile{Session: sessionID, ID: fileID, Name: p.Name, Size: p.Size}}
 	case p.Truncated:
 		return views.Preview{Text: p.Content, Notice: "文件较大，仅显示部分内容"}
 	case p.Content == "":

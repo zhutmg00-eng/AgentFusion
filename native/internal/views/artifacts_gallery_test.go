@@ -197,21 +197,22 @@ func TestArtifactsGalleryAccessibleNames(t *testing.T) {
 // 各请求一次摘要；回填后卡片画出文字首屏，原本的扩展名占位消失。
 func TestArtifactsGalleryPreviewRequests(t *testing.T) {
 	m := NewArtifactsModel()
-	m.SetGroups([]ArtifactGroup{{ProjectID: "p1", ProjectName: "演示", Total: 4, Latest: []ArtifactItem{
+	m.SetGroups([]ArtifactGroup{{ProjectID: "p1", ProjectName: "演示", Total: 5, Latest: []ArtifactItem{
 		{ID: "i1", Title: "封面.png", Type: "image", Version: 1},
 		{ID: "d1", Title: "说明.md", Type: "document", Version: 1},
 		{ID: "w1", Title: "首页.html", Type: "code", Version: 1},
 		{ID: "z1", Title: "包.zip", Type: "archive", Version: 1},
+		{ID: "p1", Title: "演示", FileName: "manual.PDF", Type: "document", Version: 2},
 	}}})
 	thumbs, excerpts := map[string]int{}, map[string]int{}
 	tt := openArtifactsPage(t, m, ArtifactsActions{
-		OnThumb:   func(id string) { thumbs[id]++ },
+		OnThumb:   func(id string, version int) { thumbs[id]++ },
 		OnExcerpt: func(id string) { excerpts[id]++ },
 	}, 1200, 800)
 	defer tt.Close()
 	tt.Advance(200 * time.Millisecond)
-	if thumbs["i1"] != 1 || len(thumbs) != 1 {
-		t.Errorf("只有图片请求缩略图且只请求一次: %v", thumbs)
+	if thumbs["i1"] != 1 || thumbs["p1"] != 1 || len(thumbs) != 2 {
+		t.Errorf("图片与 PDF 各请求一次缩略图: %v", thumbs)
 	}
 	if excerpts["d1"] != 1 || excerpts["w1"] != 1 || len(excerpts) != 2 {
 		t.Errorf("文档与网页各请求一次摘要: %v", excerpts)

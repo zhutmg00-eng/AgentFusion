@@ -194,9 +194,10 @@ func (c *Client) Session(ctx context.Context, id string) (*Session, error) {
 	return &out, nil
 }
 
-// FilePreview is the service's bounded text preview. Raw artifacts are never
-// opened by path or downloaded to render a preview.
+// FilePreview reports file metadata and bounded text. Binary data uses the authenticated raw endpoint.
 type FilePreview struct {
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
 	SessionID string `json:"session_id"`
 	FileID    string `json:"file_id"`
 	Content   string `json:"content"`

@@ -158,7 +158,7 @@ func artifactsActionsOf(m *Model, a Actions) ArtifactsActions {
 		out.OnRemove = a.OnRemoveArtifact
 	}
 	if a.LoadArtifactThumb != nil {
-		out.OnThumb = func(id string) { requestArtifactThumb(m, a, id) }
+		out.OnThumb = func(id string, version int) { requestArtifactThumb(m, a, id, version) }
 	}
 	if a.LoadArtifactExcerpt != nil {
 		out.OnExcerpt = func(id string) { requestArtifactExcerpt(m, a, id) }
@@ -168,13 +168,13 @@ func artifactsActionsOf(m *Model, a Actions) ArtifactsActions {
 
 // requestArtifactThumb 异步读取一份图片类成果并解码为位图回填模型。读取与解码都在后台
 // goroutine，回填通过 Post 回到主线程；失败或没有位图时什么都不做（文件图标仍能打开）。
-func requestArtifactThumb(m *Model, a Actions, id string) {
+func requestArtifactThumb(m *Model, a Actions, id string, version int) {
 	go func() {
-		thumb := a.LoadArtifactThumb(id)
+		thumb := a.LoadArtifactThumb(id, version)
 		if thumb == nil {
 			return
 		}
-		a.post(func() { m.Artifacts.SetThumb(id, thumb) })
+		a.post(func() { m.Artifacts.SetThumb(id, version, thumb) })
 	}()
 }
 

@@ -17,6 +17,7 @@ import (
 // ArtifactItem 是产物页里的一份成果。字段是纯数据：调用方换快照（新指针）
 // 而不是就地改它；DeliveredAt 已格式化，模型不做时钟读取以外的 I/O。
 type ArtifactItem struct {
+	FileName     string
 	ID           string
 	Title        string
 	Type         string // image / table / document / code / text / archive / executable / file
@@ -114,7 +115,11 @@ func (k artifactKind) label() string { return artifactKindLabels[k] }
 
 // ext 返回小写扩展名（不含点）；没有时为空。
 func (a ArtifactItem) ext() string {
-	e := strings.ToLower(path.Ext(strings.ReplaceAll(a.Title, `\`, "/")))
+	name := a.FileName
+	if name == "" {
+		name = a.Title
+	}
+	e := strings.ToLower(path.Ext(strings.ReplaceAll(name, `\`, "/")))
 	return strings.TrimPrefix(e, ".")
 }
 
@@ -146,9 +151,11 @@ func (a ArtifactItem) kind() artifactKind {
 // KindLabel 是卡片元信息里的类别名（图片 / 文档 / 网页 / 表格 / 代码 / 其他）。
 func (a ArtifactItem) KindLabel() string { return a.kind().label() }
 
-// wantsThumb / wantsExcerpt 决定卡片向入口请求哪种预览：图片要缩略图，
+// wantsThumb / wantsExcerpt 决定卡片向入口请求哪种预览：图片和 PDF 要缩略图，
 // 文档 / 网页 / 代码 / 表格要开头的文字；其余只显示文件类型图标。
-func (a ArtifactItem) wantsThumb() bool { return a.kind() == kindImage && a.ext() != "svg" }
+func (a ArtifactItem) wantsThumb() bool {
+	return a.ext() == "pdf" || a.kind() == kindImage && a.ext() != "svg"
+}
 func (a ArtifactItem) wantsExcerpt() bool {
 	switch a.kind() {
 	case kindDoc, kindWeb, kindCode, kindTable:
@@ -591,9 +598,9 @@ func (m *ArtifactsModel) carryPreviews(items []ArtifactItem) {
 }
 
 // SetThumb 回填一份成果的缩略图（首页分组、全量列表与项目页里的同一份成果一起更新）。
-func (m *ArtifactsModel) SetThumb(id string, thumb *ui.Bitmap) {
+func (m *ArtifactsModel) SetThumb(id string, version int, thumb *ui.Bitmap) {
 	m.updateItem(id, func(it *ArtifactItem) bool {
-		if it.Thumb == thumb {
+		if it.Version != version || it.Thumb == thumb {
 			return false
 		}
 		it.Thumb = thumb
@@ -655,7 +662,7 @@ func (m *ArtifactsModel) updateItem(id string, fn func(*ArtifactItem) bool) {
 	}
 }
 
-// thumbPending 报告这份成果的缩略图是否还没请求过（每份成果只发起一次）。
+// thumbPending 报告这份成果的缩略图是否还没请求过（每份成果每个版本只发起一次）。
 func (m *ArtifactsModel) thumbPending(id string) bool {
 	if m.thumbRequested == nil {
 		m.thumbRequested = map[string]bool{}
@@ -667,7 +674,7 @@ func (m *ArtifactsModel) thumbPending(id string) bool {
 	return true
 }
 
-// excerptPending 报告这份成果的摘要是否还没请求过（每份成果只发起一次）。
+// excerptPending 报告这份成果的摘要是否还没请求过（每份成果每个版本只发起一次）。
 func (m *ArtifactsModel) excerptPending(id string) bool {
 	if m.excerptRequested == nil {
 		m.excerptRequested = map[string]bool{}

@@ -32,9 +32,9 @@ type ArtifactsActions struct {
 	OnOpenArtifact func(id string)
 	// OnRemove 从项目产物移除（保留会话文件与历史版本）。
 	OnRemove func(id string)
-	// OnThumb 按需回填一份图片类成果的缩略图；视图对每份成果只请求一次，拿不到位图时
+	// OnThumb 按需回填图片或 PDF 首页缩略图；视图对每份成果只请求一次，拿不到位图时
 	// 卡片保持文件类型图标（仍能打开）。
-	OnThumb func(id string)
+	OnThumb func(id string, version int)
 	// OnExcerpt 按需回填一份文档 / 网页 / 代码 / 表格类成果开头的文字（卡片的首屏预览）；
 	// 每份成果只请求一次，拿不到时保持文件类型图标。
 	OnExcerpt func(id string)

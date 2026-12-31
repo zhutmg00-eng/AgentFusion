@@ -157,6 +157,7 @@ func (c *Client) ArtifactVersions(ctx context.Context, artifactID string) (*Arti
 // ArtifactPreview 是 GET /api/artifacts/:id/preview?version= 的结果。Binary 为真时
 // Content 为空（图片、压缩包等不走文本预览）；Truncated 为真表示只截取了开头。
 type ArtifactPreview struct {
+	Artifact         Artifact        `json:"artifact"`
 	ArtifactID       string          `json:"artifact_id"`
 	Title            string          `json:"title"`
 	Type             string          `json:"type"`
@@ -202,12 +203,41 @@ const maxRawArtifactBytes = 16 << 20
 // ArtifactRaw performs GET /api/artifacts/:id/raw?version= 并返回原始字节
 // （缩略图回填）。失败或超过大小时返回错误，调用方按「无缩略图」处理。
 func (c *Client) ArtifactRaw(ctx context.Context, artifactID string, version int) ([]byte, error) {
-	path, err := artifactPath(artifactID, "/raw")
+	body, err := c.PreviewStream(ctx, "", artifactID, version)
 	if err != nil {
 		return nil, err
 	}
-	if version > 0 {
-		path += "?version=" + url.QueryEscape(fmt.Sprint(version))
+	defer body.Close()
+	data, err := io.ReadAll(io.LimitReader(body, maxRawArtifactBytes+1))
+	if err != nil {
+		return nil, &Error{Kind: KindNetwork, Op: "GET artifact raw", Err: err}
+	}
+	if len(data) > maxRawArtifactBytes {
+		return nil, &Error{Kind: KindDecode, Op: "GET artifact raw", Err: errors.New("成果文件过大，不生成缩略图")}
+	}
+	return data, nil
+}
+
+// PreviewStream keeps versioned artifacts separate from session file IDs.
+// The caller owns the body, including on cancellation during decoding.
+func (c *Client) PreviewStream(ctx context.Context, session, id string, version int) (io.ReadCloser, error) {
+	var path string
+	if session == "" {
+		var err error
+		path, err = artifactPath(id, "/raw")
+		if err != nil {
+			return nil, err
+		}
+		if version > 0 {
+			path += "?version=" + fmt.Sprint(version)
+		}
+	} else {
+		for _, v := range []string{session, id} {
+			if v == "" || v == "." || v == ".." || strings.ContainsAny(v, "/\\") {
+				return nil, &Error{Kind: KindInvalidRequest, Op: "GET session file"}
+			}
+		}
+		path = "/api/sessions/" + url.PathEscape(session) + "/artifacts/" + url.PathEscape(id) + "/raw"
 	}
 	req, err := c.NewRequest(ctx, "GET", path, nil)
 	if err != nil {
@@ -218,18 +248,11 @@ func (c *Client) ArtifactRaw(ctx context.Context, artifactID string, version int
 	if err != nil {
 		return nil, transportError(opName(req), req, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
 	if err := errorForResponse(opName(req), resp, c.Token); err != nil {
+		resp.Body.Close()
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxRawArtifactBytes+1))
-	if err != nil {
-		return nil, &Error{Kind: KindNetwork, Op: opName(req), Err: err}
-	}
-	if len(data) > maxRawArtifactBytes {
-		return nil, &Error{Kind: KindDecode, Op: opName(req), Err: errors.New("成果文件过大，不生成缩略图")}
-	}
-	return data, nil
+	return resp.Body, nil
 }
 
 // ArtifactRemove performs DELETE /api/artifacts/:id（从项目产物移除，保留会话文件与历史版本）。

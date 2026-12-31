@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -220,23 +222,43 @@ func (c *Controller) loadAllArtifacts(api API, base context.Context, gen uint64,
 	})
 }
 
-// artifactThumbMaxSide 是缩略图解码后的最长边（DIP×2，够 4:3 卡片在 200% 缩放下清晰）。
+// artifactThumbMaxSide 是图片缩略图解码后的最长边与 PDF 首页的渲染宽度（DIP×2，够 4:3 卡片在 200% 缩放下清晰）。
 const artifactThumbMaxSide = 480
 
-// loadArtifactThumb 读取一份图片类成果（GET /api/artifacts/:id/raw）并缩放解码为位图；
+var thumbSlots = make(chan struct{}, 2)
+
+// loadArtifactThumb 读取图片或 PDF 首页（GET /api/artifacts/:id/raw）并缩放解码为位图；
 // 读不到、不是可解码的图片或过大时返回 nil（卡片保持文件类型图标）。在后台 goroutine 调用。
-func (c *Controller) loadArtifactThumb(id string) *ui.Bitmap {
+func (c *Controller) loadArtifactThumb(id string, version int) *ui.Bitmap {
 	c.mu.Lock()
 	api, offline := c.api, c.conn.Offline()
 	c.mu.Unlock()
 	if api == nil || offline {
 		return nil
 	}
+	select {
+	case thumbSlots <- struct{}{}:
+		defer func() { <-thumbSlots }()
+	case <-c.previewCtx.Done():
+		return nil
+	}
 	ctx, cancel := c.reqCtx()
 	defer cancel()
-	data, err := api.ArtifactRaw(ctx, id, 0)
+	data, err := api.ArtifactRaw(ctx, id, version)
 	if err != nil || len(data) == 0 {
 		return nil
+	}
+	if bytes.Contains(data[:min(len(data), 1024)], []byte("%PDF-")) {
+		doc, err := c.openPDF(ctx, data)
+		if err != nil {
+			return nil
+		}
+		defer doc.Close()
+		img, err := doc.Render(ctx, 0, artifactThumbMaxSide)
+		if err != nil {
+			return nil
+		}
+		return ui.NewBitmap(img)
 	}
 	bmp, err := ui.DecodeBitmapScaled(data, artifactThumbMaxSide)
 	if err != nil {
@@ -581,12 +603,26 @@ func (c *Controller) loadArtifactPreview(artifactID string, version int, fetchVe
 			}
 			st.Fallback = prev.Fallback
 			st.Binary = prev.Binary
+			if prev.Binary {
+				name := prev.Version.Path
+				for _, v := range versions {
+					if v.Version == st.SelectedVersion && v.Name != "" {
+						name = v.Name
+						break
+					}
+				}
+				if name == "" {
+					name = prev.Artifact.Path
+				}
+				if name == "" {
+					name = st.Title
+				}
+				st.File = &views.DocumentFile{ID: id, Version: st.SelectedVersion, Name: filepath.Base(name), Size: prev.Version.Size, Hash: prev.Version.ContentHash}
+			}
 			st.Truncated = prev.Truncated
 			st.Text = prev.Content
 			st.Notice = strings.TrimSpace(prev.Notice)
 			switch {
-			case prev.Binary && st.Notice == "":
-				st.Notice = "此产物格式暂不支持文本预览。"
 			case prev.Truncated && st.Notice == "":
 				st.Notice = "文件较大，仅显示部分内容。"
 			case !prev.Binary && st.Text == "" && st.Notice == "":
@@ -595,7 +631,24 @@ func (c *Controller) loadArtifactPreview(artifactID string, version int, fetchVe
 		}
 
 		c.postToMain(func() {
-			c.model.OpenArtifactPreview(st)
+			c.mu.Lock()
+			stale := c.artPreviewGen.Stale(gen)
+			c.mu.Unlock()
+			if stale || !c.model.ArtifactPreviewOpen.Peek() {
+				return
+			}
+			if old := c.model.ArtifactPreview.Peek(); old != nil && old.ArtifactID == id {
+				if st.Title == "" {
+					st.Title = old.Title
+				}
+				if st.SessionID == "" {
+					st.SessionID = old.SessionID
+				}
+				if st.CurrentVersion == 0 {
+					st.CurrentVersion = old.CurrentVersion
+				}
+			}
+			c.model.SetArtifactPreview(st)
 		})
 	}()
 }
@@ -722,6 +775,7 @@ func mapArtifactItem(a client.Artifact) views.ArtifactItem {
 	return views.ArtifactItem{
 		ID:            a.ArtifactID,
 		Title:         title,
+		FileName:      a.Path,
 		Type:          a.Type,
 		Version:       ver,
 		Fallback:      a.Fallback,
@@ -753,6 +807,7 @@ func mapArtifactVersions(vers []client.ArtifactVersion) []views.ArtifactVersionI
 	for _, v := range vers {
 		out = append(out, views.ArtifactVersionItem{
 			Version:   v.Version,
+			Name:      v.Path,
 			Note:      v.Note,
 			CreatedAt: formatShortTimestamp(v.CreatedAt),
 			Size:      v.Size,

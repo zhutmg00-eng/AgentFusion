@@ -74,6 +74,9 @@ func TestArtifactsGalleryBackfill(t *testing.T) {
 		case p == "/api/artifacts/z1/preview":
 			_ = enc.Encode(map[string]any{"artifact_id": "z1", "binary": true})
 		case p == "/api/artifacts/i1/raw":
+			if r.URL.Query().Get("version") != "1" {
+				t.Error("thumbnail used wrong version")
+			}
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(pngBuf.Bytes())
 		case p == "/api/artifacts/bad/raw":
@@ -126,14 +129,14 @@ func TestArtifactsGalleryBackfill(t *testing.T) {
 	if got := a.LoadArtifactExcerpt("z1"); got != "" {
 		t.Errorf("二进制成果不应有摘要，得到 %q", got)
 	}
-	bmp := a.LoadArtifactThumb("i1")
+	bmp := a.LoadArtifactThumb("i1", 1)
 	if bmp == nil {
 		t.Fatal("图片成果应解码出缩略图")
 	}
 	if w, h := bmp.Size(); w > artifactThumbMaxSide || h > artifactThumbMaxSide {
 		t.Errorf("缩略图应缩到最长边 %d 以内，得到 %v×%v", artifactThumbMaxSide, w, h)
 	}
-	if a.LoadArtifactThumb("bad") != nil {
+	if a.LoadArtifactThumb("bad", 1) != nil {
 		t.Error("坏数据不应得到缩略图")
 	}
 }

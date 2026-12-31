@@ -1,6 +1,7 @@
 package views
 
 import (
+	"context"
 	"maps"
 
 	s "github.com/egoist/mygo/style"
@@ -321,6 +322,20 @@ func previewCard(m *Model, rs *reviewState, a Actions) {
 		return FileItem{}
 	})
 
+	// The card header and body share the same cancellable metadata read.
+	type selection struct {
+		Session string
+		File    FileItem
+	}
+	var preview *ui.Async[Preview]
+	if a.LoadPreview != nil {
+		preview = ui.NewAsync(func() selection { return selection{m.Selected.Get(), current.Get()} }, func(ctx context.Context, key selection) (Preview, error) {
+			if key.Session == "" || key.File.ID == "" || key.File.Status != FileReady {
+				return Preview{}, nil
+			}
+			return a.LoadPreview(ctx, key.Session, key.File.ID), nil
+		})
+	}
 	ui.Column().Style(components.CardSurface, s.Gap(0), s.MinWidth(0), s.Shrink(0), s.Overflow(s.Clip)).Label("交付物预览").Children(func() {
 		ui.Row().Style(components.HRow, s.Gap(components.SpaceM), s.Padding(components.SpaceSPlus, components.SpaceM, components.SpaceSPlus, components.SpaceL), s.MinWidth(0)).Children(func() {
 			ui.Box().Style(s.Width(components.Space3XL), s.Height(components.Space3XL), s.Radius(components.RadiusControl),
@@ -368,7 +383,11 @@ func previewCard(m *Model, rs *reviewState, a Actions) {
 					return id
 				}).Label("选择交付物").Style(s.MaxWidth(compactSelectMaxWidth))
 			})
-			components.SelectorBar(rs.source, "预览方式", "渲染", "源文")
+			ui.Dynamic(func() {
+				if preview == nil || preview.Get().File == nil {
+					components.SelectorBar(rs.source, "预览方式", "渲染", "源文")
+				}
+			})
 		})
 		components.Rule()
 		ui.Column().Style(s.Padding(components.SpaceM, components.PadCardX, components.PadCardY, components.PadCardX), s.MinWidth(0),
@@ -379,7 +398,16 @@ func previewCard(m *Model, rs *reviewState, a Actions) {
 					previewBody(Preview{Text: rs.previews.Get()[f.ID]}, rs.source)
 					return
 				}
-				loadFilePreview(a, m.Selected.Get(), f, rs.source)
+				ui.Loading(func() { components.Muted("正在读取文件…") }, func() {
+					ui.Dynamic(func() {
+						p := preview.Get()
+						if p.File != nil {
+							documentPane(a, *p.File, true)
+							return
+						}
+						previewBody(p, rs.source)
+					})
+				})
 			})
 		})
 	})

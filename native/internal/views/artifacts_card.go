@@ -149,8 +149,8 @@ func requestArtifactPreview(m *ArtifactsModel, item ArtifactItem, a ArtifactsAct
 		return
 	}
 	id := item.ID
-	if item.wantsThumb() && item.Thumb == nil && a.OnThumb != nil && m.thumbPending(id) {
-		ui.Effect(func() { a.OnThumb(id) })
+	if item.wantsThumb() && item.Thumb == nil && a.OnThumb != nil && m.thumbPending(id+"/"+itoa(item.Version)) {
+		ui.Effect(func() { a.OnThumb(id, item.Version) })
 	}
 	if item.wantsExcerpt() && item.Excerpt == "" && a.OnExcerpt != nil && m.excerptPending(id) {
 		ui.Effect(func() { a.OnExcerpt(id) })

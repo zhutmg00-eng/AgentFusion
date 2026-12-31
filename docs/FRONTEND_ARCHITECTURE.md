@@ -26,7 +26,7 @@ internal/host|platform|prefs|protocol  宿主进程、Win32、偏好文件、控
 | 回调表 | `actions.go`：视图向外发出的全部动作（`On*`）与按需加载器（`Load*`），由 app 注入；缺省的动作不渲染入口 |
 | 骨架 | `shell.go`（标题栏 + 拖动区）、`workbench.go`（左栏 + 内容 Layer + 中栏页面切换）、`sidebar.go`、`inspector.go` |
 | 会话 | `session_header.go`、`chat_timeline.go`（自然对话行模型 + 行视图）、`timeline.go` / `phases.go` / `chunks.go` / `parallel.go`（阶段、分块、并行卡片的纯函数与小视图）、`approval.go`、`composer.go`、`longtext.go`、`recap.go`、`dialogs.go`、`markdown_options.go` |
-| 页面 | `newtask.go`、`review.go`、`artifacts.go` / `artifacts_card.go` / `artifacts_project.go`、`preview.go` |
+| 页面 | `newtask.go`、`review.go`、`artifacts.go` / `artifacts_card.go` / `artifacts_project.go`、`preview.go` / `document.go` / `document_pdf.go` |
 | 设置 | `settings.go`（弹窗骨架、导航、共用行件）+ 每个分区一个文件：`settings_model.go`、`settings_approval.go`、`settings_subagents.go`、`settings_skills.go`、`settings_memory.go`、`settings_extensions.go`、`settings_automation.go`、`settings_about.go` |
 | 视图私有令牌 | `form_tokens.go`：只被单个视图用的尺寸与过渡（弹窗宽高、预览尺寸、左栏角标内缩…）；第二个使用方出现时上移 components |
 
@@ -118,3 +118,26 @@ AF_SHOTS_DIR=/path/to/shots go test -count=1 -run TestShotsPolish ./internal/vie
 - 覆盖：对话阅读 / 聚焦 / 提示气泡、运行中会话与步骤详情、并行卡片、回顾卡、新任务（空 / 带待办）、审阅队列、设置八个分区、产物页（首页、项目页、空、全量、按类型、搜索无结果、搜索、窄窗、加载）。
 - 行为不变的重构用「逐像素对比前后两套截图」验收（Python + PIL `ImageChops.difference(...).getbbox()` 为空）；本轮的文件拆分与令牌收口就是这样验证的。
 - 绘图测试串行跑（#4856）。旧的 `TestShots*` / `visual_shots_test.go` 是早期轮次的对照图，保留不删。
+
+## 7. 原生文档预览
+
+产物弹窗、文件检查器和审阅卡共用 `documentPane`。文本仍由 Markdown 和源文视图显示。二进制文件只传递标识、文件名、版本、大小和可用的内容哈希，视图不直接读取路径。
+
+- **取数**　`client.PreviewStream` 通过带鉴权的回环 HTTP 读取产物的 `/api/artifacts/:id/raw?version=N`，或读取会话文件的 `/api/sessions/:sid/artifacts/:fid/raw`。产物使用实际返回的可用版本，文件名优先取该版本的路径。服务端提供哈希时，客户端在显示或写入前复核 SHA-256。会话文件只核对大小。
+- **PDF**　Windows x64 下，`internal/pdf` 为每份打开的 PDF 在数据目录创建程序临时副本。用一次性 AppContainer 身份启动，零网络能力，只给程序副本及其目录读取和执行权限。Job Object 限制为单进程、512 MiB，关闭作业时终止进程。Windows 管理独立的应用容器配置目录，正常关闭时删除配置和副本。沙箱初始化失败直接显示原因。
+- **进程通信**　仅继承管道句柄。辅助进程从管道读取文件字节，用 Windows.Data.Pdf 内存流渲染，只回传页数、尺寸和 RGBA 像素。每次读写限时 25 秒。主进程校验帧大小，单页至多 600 万像素、最长边 4096 像素。最多 10000 页。虚拟列表在可见范围上下各预取一页，单份文档的位图缓存按最近使用顺序淘汰，预算 96 MiB。缩略图只读 16 MiB 以内的文件，最多同时处理两份。
+- **DOCX**　`internal/office` 按正文顺序处理段落、标题、常用编号、表格及 PNG、JPEG、GIF 内嵌图。预览不还原 Word 页眉页脚、分页、精确字体和复杂编号。
+- **PPTX**　按演示文稿的关系顺序翻页，使用幻灯片尺寸、母版与版式占位框、组合坐标、文本和图片。图表、SmartArt、表格等显示占位。主题、动画、裁剪和复杂绘图效果不保证还原。
+- **解析边界**　预览原文件上限 64 MiB。Office 包只在内存中读取，拒绝外部关系、XML 指令及不规范路径，不执行宏。限制为 4096 个归档项、单项 16 MiB、实际读取解压总量 64 MiB、20 万 XML 元素和 2000 万已解码图片像素。PPTX 最多 500 张。
+- **用户操作**　解析失败、旧格式或未支持的格式显示原因、格式与大小。「另存为」在用户选择的目录中流式写临时文件，校验通过后重命名，不受预览大小限制。「用默认应用打开」仅在点击后创建副本，退出时尝试清理。常用文档、媒体和压缩包保留格式，其他扩展名使用 `.bin`，防止直接运行程序或脚本。外部应用的宏和网络策略由用户的系统管理。内置预览不启动 Office。
+
+在 Windows 项目根目录运行以下命令，验证实际发布程序可在沙箱中收发页面。设置 `AF_SHOTS_DIR` 可额外保存四种弹窗测试图。
+
+```powershell
+npm run build:native
+$env:AF_TEST_DESKTOP_EXE = (Resolve-Path .\AgentFusion.exe).Path
+Set-Location native
+go test -count=1 ./...
+go vet ./...
+go tool mygo vet
+```

@@ -95,7 +95,9 @@ type Actions struct {
 	// OnOpenFile 打开检查器里的文件预览。
 	OnOpenFile func(id string)
 	// LoadPreview 由 MyGo 异步调用，切换文件或关闭预览时取消请求。
-	LoadPreview func(ctx context.Context, sessionID, fileID string) Preview
+	LoadPreview    func(ctx context.Context, sessionID, fileID string) Preview
+	LoadDocument   func(context.Context, DocumentFile) (*DocumentContent, error)
+	ExportDocument func(DocumentFile, bool) (string, error)
 	// OnChangeEffort 本轮思考强度变化。
 	OnChangeEffort func(e Effort)
 	// OnConfirmExit 在退出确认弹层里用户点击「停止并退出」。
@@ -120,8 +122,8 @@ type Actions struct {
 	OnSelectArtifactVersion func(artifactID string, version int)
 	// OnRemoveArtifact 从项目产物移除（DELETE /api/artifacts/:id）。
 	OnRemoveArtifact func(id string)
-	// LoadArtifactThumb 读取并解码一份图片类成果的缩略图；没有位图时返回 nil。
-	LoadArtifactThumb func(id string) *ui.Bitmap
+	// LoadArtifactThumb 读取并解码图片或 PDF 首页缩略图；没有位图时返回 nil。
+	LoadArtifactThumb func(id string, version int) *ui.Bitmap
 	// LoadArtifactExcerpt 读取一份文档 / 网页 / 代码 / 表格类成果开头的原文（卡片首屏预览）；
 	// 读不到或是二进制时返回空串。
 	LoadArtifactExcerpt func(id string) string

@@ -25,6 +25,7 @@ import (
 	"agentfusion/native/internal/app"
 	"agentfusion/native/internal/components"
 	"agentfusion/native/internal/host"
+	"agentfusion/native/internal/pdf"
 	"agentfusion/native/internal/platform"
 	"agentfusion/native/internal/prefs"
 	"agentfusion/native/internal/views"
@@ -39,6 +40,9 @@ type flags struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == pdf.WorkerFlag {
+		os.Exit(pdf.Worker())
+	}
 	// 名称与身份在 App.Run 之前定下（docs-zh/app.md「名称与版本」）。
 	mygo.App.SetName("AgentFusion")
 	mygo.App.SetVersion("0.4.1")
@@ -141,6 +145,10 @@ func main() {
 			},
 			// Prepare 在根视图体里执行：用构造初值载入偏好，不能在这里写信号。
 			InitialEffort: &initialEffort,
+			SavePreview: func(name string) (string, error) {
+				return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: currentWindow(), Title: "另存为", DefaultPath: name})
+			},
+			OpenPreview: mygo.Shell.OpenPath,
 			PickFiles: func() ([]string, error) {
 				return mygo.Dialog.Open(mygo.OpenDialogOptions{
 					Parent:   currentWindow(),
