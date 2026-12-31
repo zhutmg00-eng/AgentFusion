@@ -13,7 +13,7 @@
 | 现有成果与依据 | 原生做法 | 当前证据或仍需验收的部分 |
 | --- | --- | --- |
 | [Paper 双主题](../web/refine.css) | 从 41 组明暗色值生成自适应颜色，左栏 236、检查器 296 DIP。正文使用留白，状态用文字和小圆点，工具行用细线穿起，操作按钮只在需要时强调 | 原型可切换主题。1040、1160、1320 三种宽度通过操作测试。窄屏抽屉、缩放和高对比需另测 |
-| [字体](../web/app.css) | 用已有 Fusion Sans SC 常规及半粗、IBM Plex Sans Latin，按字体注册到应用进程。代码使用等宽字。停止重复下载或引入整套 CJK 字库 | 已转换 TTF 并比对字符映射。中文子集每字重仅 1,730 条映射。生僻字、不同 Windows 字体回退和混排断行仍要核对 |
+| [字体](../web/app.css) | ui-typography（2026-12-31）起改为随包 Inter 4.1 + Fusion Sans SC（Noto Sans SC 2.004 子集，通用规范汉字表 8105 字 ∪ GB 2312，可变 wght 400–600）+ JetBrains Mono NL，`components.RegisterFonts` 启动时注册；原型的 1,730 字 Fusion Sans SC 与 IBM Plex 不再使用 | 子集脚本 `native/internal/components/fonts/subset_fonts.py`，许可证同目录。合计约 6.0 MB；罕用字回退 Microsoft YaHei UI。详见 DESIGN_TOKENS §13 |
 | [Daydream 图标](../web/js/icons.js) 与 [文件映射](../web/js/ui.js) | 保留 30 个线性、30 个实心和 20 个文件 SVG，按需解析一次。沿用 99 条扩展名规则及 10 类着色，另测 README、Dockerfile、OpenAPI、无扩展名和大小写 | 80 个 SVG 可解析，99 条映射有图形和颜色。实际显示 Markdown、Python、CSV、JSON。图标始终伴随文字或可访问名称 |
 | [输入框光晕](../web/refine.css) | 仅执行中绘制 1 DIP 窄边。5.6 秒转一周、3.6 秒呼吸，跟随主题。隐藏时停止请求重绘，减少动效时静止。只在绘制阶段读取时钟 | 单测中 1 秒 30 帧、0 新节点、0 次重新排列。各自稳定后观察隐藏、减少动效、等待审批三个状态，每种 5 秒无新增帧。未模拟原 CSS 的入场延迟和模糊滤镜 |
 | [文字增量与滚动](../web/js/app.js) | `markdown.Stream` 原生按字揭示，仅新内容淡入 260 ms，示例每 90 ms 送一段，真实请求应根据积压合并。保留底部约 140 DIP 的跟随阈值，上滚后不得抢回滚动位置 | 已测部分正文、完成态、停止与重播。1,000 条记录的独立列表用例累计构建 26 行。原型短对话用滚动容器，长列表接入、视口恢复、历史消息不重复淡入仍待真实回放 |
@@ -49,7 +49,7 @@
 ## 3. 如何持续保持一致
 
 1. **移植期以现有设计为源。** 在仓库根运行 `node docs/mygo-prototype/sync-design.mjs` 刷新 [paper.json](mygo-prototype/paper.json)，加 `--check` 可检测漂移。它仅在开发时读取 CSS 色值、文件分类和固定 SVG。可执行文件内嵌静态数据，运行时不解析 CSS 或运行 JS。文件名特例由 Go 实现和测试守护。旧网页退役前，把这份清单确立为独立资产源并移除旧端生成依赖。
-2. **字体只在源文件改变时转换。** 在独立 Python 环境安装 `fonttools==4.60.1` 和 `brotli==1.1.0` 后运行 `python docs/mygo-prototype/convert_fonts.py`。对照 [OFL](mygo-prototype/fonts/Fusion-Sans-SC-OFL.txt) 和 [IBM Plex OFL](mygo-prototype/fonts/IBM-Plex-OFL.txt)。常规 Go 构建使用已生成字体。
+2. **字体只在源文件改变时转换。** 原生应用的随包字体用 `native/internal/components/fonts/subset_fonts.py` 生成（本地安装 fonttools，参数见同目录 README）；`docs/mygo-prototype/convert_fonts.py` 只服务旧原型。对照 [OFL](mygo-prototype/fonts/Fusion-Sans-SC-OFL.txt) 和 [IBM Plex OFL](mygo-prototype/fonts/IBM-Plex-OFL.txt)。常规 Go 构建使用已生成字体。
 3. **每个页面先列可观察行为。** 旧端先跑 `node --test tests/ui_interaction.test.mjs tests/ui_streaming_polish.test.mjs tests/ui_visual_polish.test.mjs tests/no_emoji_ui.test.mjs`。原生目录跑 `go test -count=1 -v ./...` 与 `go vet ./...`。旧端有静态源码断言，原生侧要改为操作、可见结果和运行开销断言。不能用旧端测试通过代替原生验收。
 4. **每项新依赖只做一个代表性样本。** 对应同一场景记录已有实现、候选版本、许可证、依赖增量、整包体积、冷启动、内存、故障降级和维护成本。涉及数据的库另测路径、权限和异常输入。只在能保留既有体验且减少实现或维护成本时采用。锁定具体版本，不额外引入 WebView、在线 CDN 或后台常驻服务。
 5. **切换前复核真实工作负载。** 录制脱敏的空闲、长对话、并行子代理、待审批和大文件样本，逐一对比同机 Electron 与 MyGo 版本的输入延迟、历史滚动、内存峰值和退出回收。无窗口的节点计数只是回归指标，不能推算整机节省比例。

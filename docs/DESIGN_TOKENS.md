@@ -76,17 +76,7 @@ Daydream 标志保留在程序图标和“关于”页，窗口边框不显示�
 
 ## 3. 字阶
 
-Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei UI、`FontLatin` = Segoe UI、`FontMono` = Consolas；正式版换成启动时一次性注册的 Fusion Sans SC / IBM Plex Sans 子集，只改常量），禁用 `""` 与 `"monospace"`。
-
-| 令牌 | 字号 / 行高 | 字重 | 用途 |
-| --- | --- | --- | --- |
-| `FontSizeCaption` / `LineHeightCaption` | 12 / 16 | Regular、Semibold（小节标题） | 元信息、提示、徽标 |
-| `FontSizeBody` / `LineHeightBody` | 14 / 20 | Regular、Semibold（BodyStrong） | 正文、按钮、列表 |
-| `FontSizeReading` / `LineHeightReading` | 15 / 1.7 | Regular | Markdown 长文阅读、会话输入 |
-| `FontSizeBodyLarge` / `LineHeightBodyLarge` | 18 / 24 | Semibold | 卡片标题、检查器标题 |
-| `FontSizeSubtitle` / `LineHeightSubtitle` | 20 / 28 | Semibold | 任务标题、设置分区标题 |
-| `FontSizeTitle` / `LineHeightTitle` | 28 / 36 | Semibold | 工作台、设置页大标题 |
-| `FontSizeMono` / `FontSizeMonoSmall` | 12 / 11 | Regular | 耗时、模型 ID、计数、时间戳 |
+**已由 §13（ui-typography，2026-12-31）取代。** 字体改为随包的 Inter + Fusion Sans SC + JetBrains Mono NL，字阶、字重、灰阶层级与 Markdown 节奏全部见 §13；`FontSizeBodyLarge` / `LineHeightBodyLarge` 保留为 `Heading` 的旧名。
 
 ## 4. 间距、圆角、尺寸
 
@@ -280,7 +270,7 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | `TooltipLook` | 圆角 6、`CardColor` 底、`TextColor` 字、1 DIP 发丝线、`ShadowFlyout` | `ApplyFluent` 用 `SetTooltipStyle` 装到窗口，替代引擎默认的近黑反色气泡 |
 | `TitleText` / `SubtitleText` / `BodyLargeText` / `BodyStrongText` / `BodyPlainText` | 与同名字阶函数一致 | 给信号文字或需要再叠属性的 `ui.Text` 直接叠加 |
 | `SearchField(query, label, placeholder)` | 宽 280、高 32、浅底圆角 8；聚焦换内容层底 + `InputEdgeColor`；有内容时出现「清除搜索」，Esc 清空 | 产物首页、项目页筛选 |
-| `GroupHeader(title, meta, trailing)` / `GroupTitle` | 15 / 半粗 + 灰字计数 + 右侧操作 | 图库与列表页的分组标题 |
+| `GroupHeader(title, meta, trailing)` / `GroupTitle` | Heading 16/24 半粗（§13 起）+ 灰字计数 + 右侧操作 | 图库与列表页的分组标题 |
 | `GalleryGrid` / `GalleryCard` / `GalleryTile` / `GalleryPaper` / `GalleryName` / `GalleryMeta` | 列最小宽 `GalleryCardMinW 196`、列距 16、行距 20；卡片内边距 8、圆角 12，悬停 `SubtleColor`；预览区 4:3、圆角 `RadiusTile 10`、`WashColor` 底 | 产物页卡片 |
 | `EmptyState(icon, title, desc, actions)` / `LoadingTiles(label, n)` | 图标圈 `EmptyIconBox 56`；占位卡静止无动画 | 所有页面的空 / 加载 / 错误态 |
 | `PageMaxWidth` | 1120 | 列表 / 图库页正文最大宽度 |
@@ -304,3 +294,89 @@ Win11 type ramp。字体只用具体 family 常量（`FontUI` = Microsoft YaHei 
 | `DurationTextFade` / `DurationTextCatchUp` | 150 / 90 ms | 流式正文逐字淡入与追赶（Markdown 选项） |
 | 视图私有（`views/form_tokens.go`） | `compactControlSize`、`iconCompact`、`dotRingSize`、`glyphBaselineNudge`、`badgeInset*`、`dialogWidth 420`、`previewDialog*`、`confirmTextMinWidth`、`navSubRowHeight`、`projectFilterMaxWidth`、`settingsShortFieldWidth / PriceFieldWidth`、`reviewMaxWidth`、`compactSelectMaxWidth`、`recap*`、`chipTextMaxWidth`、`paperMaxLines`、`ambientWidth`、`chipIconBox`、`radioDotEnterScale` | 各自注释里写了用在哪 |
 | 已删除（无调用方） | `RailTimeW` 等时间轴网格令牌、`StepperNode` / `StepperGlyph`、`Lane*` 曲线令牌、`MotionHalo` / `MotionFill`、`SelectionIndicator`、`Dot` / `DynamicDot` / `DynamicStatus`、`ToneLine`、`SectionHeading`、`FocusHalo`、`NavTaskRowHeight`、`PhaseHead` / `ConclusionCard` / `ConclusionHeader` | AST 引用扫描 + `go vet` 确认 |
+
+## 13. 排版系统（ui-typography，2026-12-31）
+
+定义在 `components/fonts.go`（字体）与 `components/typography.go`（字阶）。原则见 [UI_RESTRAINT.md](UI_RESTRAINT.md) §9；字体样张由 `TestShotsTypeSpecimen` 出图。
+
+### 13.1 字体
+
+| 族（注册名） | 文件（`components/fonts/`，go:embed） | 来源与许可 | 管什么 |
+| --- | --- | --- | --- |
+| `Inter` | `Inter-Regular/Medium/SemiBold.ttf`（各约 290 KB） | rsms/inter 4.1，OFL | 拉丁、数字、西文标点、箭头与 ⌘⌥⏎；`tnum` 等宽数字 |
+| `Fusion Sans SC` | `FusionSansSC-VF.ttf`（5.2 MB，wght 400–600） | Noto Sans SC 2.004 子集，OFL（保留名 "Source"，修改版改名） | 《通用规范汉字表》8105 字 ∪ GB 2312（共 8,912 个汉字与符号）、中文标点、全角、注音、假名；中文弯引号 ‘’“”、省略号 …、破折号 — |
+| `JetBrains Mono NL` | `JetBrainsMonoNL-Regular/Bold.ttf`（各约 125 KB） | JetBrains Mono 2.304 无连字版，OFL | 代码、路径、模型 ID；不做 `<=`→`≤` 连字 |
+
+字体栈（视图只用这三个常量，`TestFontStacksConcrete` 守卫没有泛型族）：
+
+| 常量 | 值 | 说明 |
+| --- | --- | --- |
+| `FontUI` | `Inter, Fusion Sans SC, Microsoft YaHei UI` | 也是 `ui.Theme.Font` 与 Markdown 正文字体。拉丁走 Inter，汉字与全角标点落到 Fusion Sans SC，子集外罕用字落到系统雅黑 |
+| `FontLatin` | 同 `FontUI` | 语义名：数字与拉丁标记；配 `NumericText`（tnum） |
+| `FontMono` | `JetBrains Mono NL, Consolas, Fusion Sans SC, Microsoft YaHei UI` | Consolas 在中文字体前：随包等宽字注册失败时首选仍是等宽 |
+
+- 注册：`components.RegisterFonts()` 在 `main` 里建窗口前调用一次（`sync.Once`；MyGo #4224 没有注销接口）。失败只记日志，界面靠栈尾的系统字体照常可用。截图测试走同一个函数，**截图 = 真机**。
+- 性能：MyGo 在 Windows 把一个族列表做成一个 DirectWrite `IDWriteFontFallback`，按列表字符串缓存（`dwrite.fallback`），不是每段重新匹配；与 §2.3 禁泛型族的出发点一致。列表只有 3–4 个具体族。
+- 体积：随包合计约 6.0 MB（目标 ≤ 8 MB）。三档静态中文需要 9.5 MB，所以中文用一枚可变字体覆盖常规 / 中粗 / 半粗三个命名实例（Windows 10 1709+ 的 DirectWrite 支持；MyGo 注册要求 1703+）。
+- 重新生成：`components/fonts/subset_fonts.py`（fonttools，只装在本地），说明见同目录 `README.md`。
+
+### 13.2 字阶
+
+行高写成「行高 DIP / 字号」。只用 Regular 400 / Medium 500 / Semibold 600 三档，**不用 Bold**（`TestViewsTypeTokens` 守卫）。
+
+| 级 | 属性包 | 字号 / 行高 | 字重 | 字距 | 用在 |
+| --- | --- | --- | --- | --- | --- |
+| Display | `DisplayText` | 28 / 36 | 600 | −0.4 | 空状态主句（今天想做点什么？）、启动页品牌字 |
+| Title | `TitleText` | 22 / 30 | 600 | −0.2 | 页面标题（产物） |
+| Subtitle | `SubtitleText` | 18 / 26 | 600 | 0 | 设置分区标题、对话框标题、错误页标题、项目页标题 |
+| Heading | `HeadingText`（旧名 `BodyLargeText`） | 16 / 24 | 600 | 0 | 卡片标题、回顾卡标题、分组标题 |
+| Reading | `ReadingText` | 15 / 26 | 400 | 0 | Markdown 长文、用户消息、回顾正文 |
+| Input | `FontSizeReading` + `LineHeightInput` | 15 / 24 | 400 | 0 | 会话输入、新对话输入 |
+| Body | `BodyPlainText` / `BodyMediumText` / `BodyStrongText` / `BodySecondaryText` | 14 / 22 | 400 / 500 / 600 / 400·Text2 | 0 | 界面正文、按钮、列表；选中项与页头标题用 Medium；名字用 Semibold |
+| Small | `SmallText` / `SmallStrongText` | 13 / 20 | 400·Text2 / 600 | 0 | 折叠行摘要、步骤标签、空状态说明 |
+| Caption | `CaptionText`（= `MetaText`）/ `CaptionStrongText` | 12 / 18 | 400 / 600，Text2 | 0 | 元信息、提示、小节标题 |
+| Micro | `MicroText` | 11 / 14 | 500，Text2 | 0 | 计数徽标数字、「下阶段」小标签 |
+| Mono | `MonoText` / `MonoSmallText` | 12 / 18、11 / 16 | 400，Text2 | 0 | 路径、模型 ID、日志 |
+
+定稿理由：
+
+- **中文正文要松**：拉丁 UI 常用 14/20，中文笔画密、没有升降部留白，同样 1.43 倍会挤；界面 Body 改 14/22（1.57），长文 Reading 15/26（1.73，≈ 每行之间留出半个字高），Caption 12/18 让两行说明不粘连。
+- **标题克制**：最高半粗；台阶比 Win11 默认收一档（卡片标题 18→16、分区标题 20→18、页标题 28→22），桌面窗口里 28 号只留给空状态。字号差 + 半粗已足够分层，不再靠 Bold 或大字号喊。
+- **大字收字距**：Inter 的推荐动态字距在 22 号约 −0.2、28 号约 −0.4；汉字收这一点几乎看不出，不会挤。正文与中文不调字距。
+- **选中 = 中粗**：导航、设置分区、分段控件、步进条当前项从半粗改为 Medium，选中不再「跳一下」。
+
+### 13.3 中西文混排
+
+- 混排靠字体回退：Inter 的拉丁比中文字面略小一档、x 高较大，与 Fusion Sans SC 的视觉大小匹配，同一字号下不需要缩放或基线修正（样张与 150% 截图逐张核对）。
+- 中文语境的标点（弯引号、省略号、破折号、全角逗号句号括号）都来自 Fusion Sans SC 的全角字形；间隔号 `·` 留在 Inter，界面的 ` · ` 分隔不会变宽。
+- 行内代码与汉字之间留 `MarkdownCodeMargin` 0.2em（3 DIP，相当于中西文自动间距）；普通拉丁词与汉字之间不额外加 `LetterSpacing`——Inter 的侧边距已经够，强加会让英文词内部也松掉。
+- 数字：计数、时间、耗时、百分比、文件大小一律 `NumericText`（Inter `tnum`），或直接用 `components.Numeric(text)`；不再用等宽字体显示数字。
+
+### 13.4 灰阶层级（不同时降两级）
+
+- 层级只拉开一个维度：**同字号**的次要信息只降颜色（`BodySecondaryText` = Text2；更弱的路径前缀、占位可到 Text3）。**降到 Caption 的元信息颜色只到 Text2**（`MetaText` / `CaptionText`），不再「12 号 + 最浅灰」双降。`MetaColor`（Text3）只留给与正文同字号的元信息（面包屑项目名）和图标。
+- `SectionLabel`、`Muted`、`MetaCount`、耗时、文件大小都按此规则改为 Text2。
+
+### 13.5 长文节奏（Markdown，em 以 Reading 15 号为 1）
+
+| 令牌 | 值 | 说明 |
+| --- | --- | --- |
+| `ReadingMaxWidth` / `ConversationMaxWidth` | 700 / 716 DIP | 正文列 ≈ 46 个汉字；会话列（页头、时间线、审批条、输入区）同宽、左右对齐，宽窗口两侧留白 |
+| `MarkdownH1Size`…`H6Size` | 20 / 18 / 16 / 15 / 14 / 13 DIP | 全部半粗（`WeightStrong`），H6 用 Text2 |
+| `MarkdownHeadingTop` / `Bottom` | 1.3 / 0.45 em | 标题离上文远、离下文近，读作「属于下文」 |
+| `MarkdownBlockSpacing` / `ItemSpacing` / `ListIndent` | 0.8 / 0.3 / 1.5 em | 段距 12 DIP；列表缩进 22 DIP |
+| `MarkdownCodeSize` / `CodeLineHeight` | 13 DIP / 1.6 | 代码块与行内代码 |
+| `MarkdownCodeMargin` / `CodePadding` | 0.2 / 0.3 em | 行内代码与汉字的间距、底色内边距 |
+| `MarkdownQuoteBarWidth` / `QuoteText` | 2 DIP / Text2 | 引用竖条更细、引文降一级颜色 |
+| `MarkdownCellPadding` | 0.75 × 0.45 em | 表格单元格 |
+| `AlignNumericTables(src)`（views） | — | 完成态正文渲染前，把没写对齐、非空单元格全是数字（含 %、ms、KB、千分位）的表格列改成右对齐 |
+
+### 13.6 光学居中
+
+| 令牌 | 用法 |
+| --- | --- |
+| `LabelTrim` + `LabelPadY 4` | `s.TextBoxTrim(TrimBoth)` + `s.TextBoxEdge(EdgeIdeographic)`：把行框裁到汉字的表意字框，上下内边距即可见留白。`Tag`、`Badge` 使用（`Badge` 不再用 `ui.Badge`：它把字号压到 10 DIP 且裁切到不了内层文字） |
+| `DigitTrim` + `countBadgePadY 5` | 裁到大写字高到基线：`CountBadge` 的数字在 18 DIP 圆胶囊里光学居中 |
+| `LineLabel 16` | 需要固定单行高的标签（`s.FixedLineHeight`），不随 Caption 行高变化 |
+| `FontSizeStepNumeral 9` | 步进条节点圆里由 Painter 直接排的序号 |
+

@@ -47,7 +47,7 @@ native/
 - **信号属于主线程**。后台协程先 `c := ui.Current()` 再 `c.Post(func(){ sig.Set(v) })`；协程里禁止 `Get`（用主线程先取值或 `Peek`）；事件回调用 `Peek`。
 - **合批与优先级在客户端层做**：网络协程合批 16–33 ms 的同源文本，审批、急停、终态优先，队列满就停止展示增量并标脏刷新。`Post` 只保证同帧合并，不负责业务节流。
 - **清理**：订阅/定时用 `ui.OnCleanup`、`ui.NewAsync`、`c.After`；`memo` 属于组件，跨视图共享放 signal/store（`DisposedMemos` 必须为空）。
-- **字体**：只用具体 family 常量（`Fusion Sans SC` 常规/半粗、`IBM Plex Sans`、代码等宽），禁用 `""` / `"monospace"` 泛型族（中文每段重做字体匹配会拖慢排版）。启动时一次性 `ui.RegisterFont`，框架没有注销接口（#4224），不按文档动态注册。
+- **字体**：只用 `components` 的字体栈常量（`FontUI` = `Inter, Fusion Sans SC, Microsoft YaHei UI`、`FontMono` = `JetBrains Mono NL, Consolas, Fusion Sans SC, Microsoft YaHei UI`），栈里只写具体族名，禁用 `""` / `"monospace"` 泛型族（中文每段重做字体匹配会拖慢排版；具体族列表在 Windows 上是一个缓存的 DirectWrite 回退对象）。三个族随包 go:embed（OFL，`components/fonts/`），`components.RegisterFonts()` 在 `main` 建窗口前一次性注册，框架没有注销接口（#4224），不按文档动态注册。字阶见 DESIGN_TOKENS §13。
 - **Markdown 安全默认**：不开 `Options.HTML`；不自动加载远程图片，图片必须显式提供 `Options.LoadImage`；`OnLink` 只放行明确的 HTTP(S)/mailto，不把请求头带给外部程序。
 - **主题**：Fluent 双主题由 `components.ApplyFluent(c, follow)` 通过 `c.SetThemes(light, dark)` 整包覆盖（`follow` 时 `Theme.WithPreferences` 跟随系统强调色/高对比/文字缩放）；色值、间距、圆角、阴影、动效全部是 `internal/components` 的编译期令牌，说明见 [DESIGN_TOKENS.md](DESIGN_TOKENS.md)，视图里不写 hex 与魔法数，不运行时读 CSS。
 - **可访问性**：交互控件必须有 `Label`/可访问名与 `Role`；状态用文字 + 形状，不只靠颜色；Esc 逐层退出，关闭后焦点回到发起元素；`c.Announce` 只报关键状态。
@@ -58,8 +58,8 @@ native/
 
 - 原生目录：`go test ./...`、`go vet ./...`、`go tool mygo vet ./...`。视图用 `ui.NewTester`（无窗口、虚拟时钟，**禁止 sleep**）；与系统接线用 `apptest`。
 - 断言可观察行为：`HasText/HasExactText`、`AccessByRole/AccessNamed`、`Stats()`（Made/Arranged/Shaped/…）、`Untracked()`、`Remakes()`；不断言私有实现。
-- 绘图/截图类测试串行跑（#4856 DirectWrite 并发竞态）；中文样本用我们自己的 1,730 字子集字体。
-- 架构守卫（ui-polish-2 第 2 轮）：`app/` 与 `views/` 的 `TestSignalsStayOnMainThread` 扫描 `go` 语句体内未经回投的模型信号读写；`views/TestViewsUseColorTokens` 禁止视图里写色值字面量。前端分层与写法见 [FRONTEND_ARCHITECTURE.md](FRONTEND_ARCHITECTURE.md)。
+- 绘图/截图类测试串行跑（#4856 DirectWrite 并发竞态）；截图注册与真机相同的随包字体（`components.RegisterFonts`，Fusion Sans SC 覆盖通用规范汉字表 8105 字 ∪ GB 2312）。
+- 架构守卫（ui-polish-2 第 2 轮）：`app/` 与 `views/` 的 `TestSignalsStayOnMainThread` 扫描 `go` 语句体内未经回投的模型信号读写；`views/TestViewsUseColorTokens` 禁止视图里写色值字面量；`views/TestViewsTypeTokens`（ui-typography）禁止字号 / 行高 / 字距数字字面量与 `s.Bold`；`components/TestFontStacksConcrete` 禁止字体栈里的泛型族。前端分层与写法见 [FRONTEND_ARCHITECTURE.md](FRONTEND_ARCHITECTURE.md)。
 - 每个界面行为对照 `MYGO_SCREENS.md` 的验收条目和旧网页行为测试改写；**不能用旧网页测试通过代替原生验收**，也不能删测试变绿。
 - Node 侧新增协议测试放 `tests/desktop_*.test.mjs`：临时数据根、不占固定端口、不依赖 Electron。
 

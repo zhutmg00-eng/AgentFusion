@@ -81,12 +81,19 @@ internal/host|platform|prefs|protocol  宿主进程、Win32、偏好文件、控
 
 ## 4. 令牌使用规则
 
-1. **视图里不写色值、不写魔法数。** 颜色只用 `components.*Color`；间距用 `Space*`（4 基准 + 半档 `Space2XS 2 / SpaceXSPlus 6 / SpaceSPlus 10`）；字号用 `FontSize*`（含 `FontSizeSmall 13`），行高用 `LineHeight*`（含 `Compact 1.3 / Snug 1.4 / Paper 1.5`）；圆角用 `Radius*`；阴影用 `Shadow*`。0 与 1（发丝线宽、无边距）不算魔法数。`views/tokens_guard_test.go` 禁止视图里出现色值字面量。
+1. **视图里不写色值、不写魔法数。** 颜色只用 `components.*Color`；间距用 `Space*`（4 基准 + 半档 `Space2XS 2 / SpaceXSPlus 6 / SpaceSPlus 10`）；文字优先用字阶属性包（`BodyPlainText`、`CaptionText`/`MetaText`、`ReadingText`、`HeadingText`… 见 DESIGN_TOKENS §13），只调字号时用 `FontSize*`、行高用 `LineHeight*`，字重用 `WeightRegular/Medium/Strong`（不用 `s.Bold`），数字叠 `NumericText`；圆角用 `Radius*`；阴影用 `Shadow*`。0 与 1（发丝线宽、无边距）不算魔法数。`views/tokens_guard_test.go` 禁止视图里出现色值字面量（`TestViewsUseColorTokens`）、数字字面量的字号 / 行高 / 字距和 `s.Bold`（`TestViewsTypeTokens`）。
 2. **单视图专用尺寸**放 `views/form_tokens.go` 并命名、写一行注释；出现第二个使用方就上移 components（例：`SettingsCardMinHeight` 本轮上移）。
 3. **动效只用 motion 令牌与属性包**：`MotionAppear`、`MotionExpand`、`MotionDrawer`、`MotionFade`、`MotionStatus`、`MotionInteractive` / `MotionRow` / `ListRow` / `CardInteractive`（悬停 / 按下）、`TrInteractive`、`TrOption`、`TrFocusHalo`。不在视图里拼时长；新增过渡在 `components/motion.go` 定义。减少动效由引擎统一处理（Pose / Position / Size 立即到位，颜色与透明度仍过渡），不写分支；不使用 `OnFrame` / `Loop` / 无限动画。
 4. **状态颜色只画状态**：点、单色警示图标、失败节点、失败 / 异常字（`FailedTextColor`）；按钮不用状态色实底。
 5. **焦点**：鼠标聚焦只加深描边（`InputEdgeColor`），键盘焦点由 2 DIP 强调色环（`FocusRingWidth`）承担。
-6. **字体**只用 family 常量（`FontUI`、`FontLatin`、`FontMono`），禁用 `""` 与 `"monospace"`。
+6. **字体**只用字体栈常量（`FontUI`、`FontLatin`、`FontMono`），禁用 `""` 与 `"monospace"`。见下面「字体注册」。
+
+### 4.1 字体注册
+
+- 三个族随包（`components/fonts/*.ttf`，go:embed）：Inter（拉丁、数字）、Fusion Sans SC（汉字与中文标点，Noto Sans SC 子集，可变字体 wght 400–600）、JetBrains Mono NL（代码）。文件清单、来源、许可证与子集脚本见该目录 `README.md`，字阶见 DESIGN_TOKENS §13。
+- **注册只在一个地方、只做一次**：`cmd/agentfusion/main.go` 在建窗口前调 `components.RegisterFonts()`（内部 `sync.Once`；MyGo #4224 没有注销接口，不按文档 / 视图动态注册）。失败只记日志，字体栈尾部的 Microsoft YaHei UI / Consolas 兜底。
+- 视图不认识族名，只用栈：`FontUI = "Inter, Fusion Sans SC, Microsoft YaHei UI"`（也是 `Theme.Font` 与 Markdown 字体）、`FontMono = "JetBrains Mono NL, Consolas, Fusion Sans SC, Microsoft YaHei UI"`。Windows 上 MyGo 把每个栈做成一个缓存的 DirectWrite 回退对象。
+- 截图与视图测试调用同一个 `RegisterFonts()`（`views/shots_test.go` 的 `registerShotFonts`），不再从 `AF_FONT_DIR` / 系统目录借字体：**截图 = 真机**。`components/fonts_test.go` 守卫注册成功与栈里没有泛型族。
 
 ## 5. 新增一个界面的写法
 
@@ -107,6 +114,7 @@ AF_SHOTS_DIR=/path/to/shots go test -count=1 -run TestShotsPolish ./internal/vie
 ```
 
 - 只有设置 `AF_SHOTS_DIR` 时写文件，文件名 `pNN-<界面>-<light|dark>.png`（1320×860，窄窗 1040×700）；断言只检查主内容在场，不比像素。
+- 字体样张：`go test -run TestShotsTypeSpecimen ./internal/views/`（同样受 `AF_SHOTS_DIR` 控制）出 `specimen-light/dark.png`，每级字阶一行中英混排。分数 DPI 用 `AF_SHOTS_SCALE=1.5`。
 - 覆盖：对话阅读 / 聚焦 / 提示气泡、运行中会话与步骤详情、并行卡片、回顾卡、新任务（空 / 带待办）、审阅队列、设置八个分区、产物页（首页、项目页、空、全量、按类型、搜索无结果、搜索、窄窗、加载）。
 - 行为不变的重构用「逐像素对比前后两套截图」验收（Python + PIL `ImageChops.difference(...).getbbox()` 为空）；本轮的文件拆分与令牌收口就是这样验证的。
 - 绘图测试串行跑（#4856）。旧的 `TestShots*` / `visual_shots_test.go` 是早期轮次的对照图，保留不删。
