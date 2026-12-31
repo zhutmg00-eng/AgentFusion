@@ -17,11 +17,6 @@ type Actions struct {
 	// OnSubmit 提交追问（或在未提供 OnCreateTask 时提交新任务）。
 	// 只有服务端受理成功后，调用方才 ClearDraft。
 	OnSubmit func(text, markdown string)
-	// OnSubmitScoped 是带只读范围的提交（01-natural-dialog.md §02「用户对权限有最终控制」）：
-	// scope ∈ {ReadOnlyOff, ReadOnlyTurn, ReadOnlySession}，wire 值 "" / "turn" / "session"。
-	OnSubmitScoped func(text, markdown string, scope ReadOnlyScope)
-	// OnSetReadOnly 在既有会话中直接切换/关闭「会话只读」（PATCH /api/sessions/:id）。
-	OnSetReadOnly func(scope ReadOnlyScope)
 	// OnCreateTask 提交新任务表单（含预设、项目、标题、资料条、思考强度）。
 	OnCreateTask func(req NewTaskSubmit)
 	// OnPickAttachments 打开系统文件对话框选择并校验参考资料。

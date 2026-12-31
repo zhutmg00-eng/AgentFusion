@@ -37,10 +37,6 @@ type Model struct {
 	markdownDrafts *Draft
 	// Effort 是本轮思考强度。
 	Effort *ui.Signal[Effort]
-	// ReadOnly 是当前目标（当前会话或新对话）在输入盒菜单中的只读选择（"" / "turn" / "session"）；
-	// 按目标隔离在 readOnlyBy 中，避免把会话 A 的选择带入会话 B，也避免失败重试丢失选择。
-	ReadOnly   *ui.Signal[string]
-	readOnlyBy map[string]string
 	// Inspector 是检查器标签页下标（ui.Tabs 要求 *ui.Signal[int]）；
 	// InspectorOpen 是窄屏下检查器抽屉的开关。
 	Inspector     *ui.Signal[int]
@@ -144,8 +140,6 @@ func newModelWithEffort(e Effort) *Model {
 		Markdown:                    ui.NewSignal(""),
 		markdownDrafts:              NewDraft(),
 		Effort:                      ui.NewSignal(e),
-		ReadOnly:                    ui.NewSignal(""),
-		readOnlyBy:                  map[string]string{},
 		Inspector:                   ui.NewSignal(int(InspectorFiles)),
 		InspectorOpen:               ui.NewSignal(false),
 		Live:                        ui.NewSignal(Live{}),
@@ -217,57 +211,6 @@ func (m *Model) SetDetail(d *SessionDetail) {
 	m.details[d.ID] = d
 	if m.Selected.Peek() == d.ID {
 		m.Detail.Set(d)
-		m.syncReadOnlyFromServer(d)
-	}
-}
-
-// syncReadOnlyFromServer 让当前会话输入盒的只读下拉与服务端生效策略保持一致：
-// - 服务端为 "session" / "preset" 时下拉回显 "session"（上层更严格策略优先）；
-// - 服务端关闭会话只读（""）时，仅在本地不是尚未提交的 "turn" 选择时收敛回 ""。
-func (m *Model) syncReadOnlyFromServer(d *SessionDetail) {
-	if d == nil {
-		return
-	}
-	switch strings.TrimSpace(d.ReadOnly) {
-	case "preset", "session":
-		m.readOnlyBy[d.ID] = "session"
-		if m.ReadOnly.Peek() != "session" {
-			m.ReadOnly.Set("session")
-		}
-	case "turn":
-		// 服务端正在执行本轮只读：保持当前选择，等回合完成后由服务端收敛。
-	default:
-		cur := m.ReadOnly.Peek()
-		if cur == "session" {
-			delete(m.readOnlyBy, d.ID)
-			m.ReadOnly.Set("")
-		}
-	}
-}
-
-// SetReadOnlyScope 更新当前目标（当前会话或新对话）的只读选择，并按目标隔离存储。
-func (m *Model) SetReadOnlyScope(wire string) {
-	key := draftKey(m.Selected.Peek())
-	clean := ReadOnlyScopeOf(wire).String()
-	if clean == "" {
-		delete(m.readOnlyBy, key)
-	} else {
-		m.readOnlyBy[key] = clean
-	}
-	if m.ReadOnly.Peek() != clean {
-		m.ReadOnly.Set(clean)
-	}
-}
-
-// ClearTurnReadOnly 在服务端确认受理一条「本轮只读」消息后清除该会话的一次性选择；
-// 失败重试时不调用，因此重试不会丢失本轮只读。「会话只读」不受影响。
-func (m *Model) ClearTurnReadOnly(sessionID string) {
-	key := draftKey(sessionID)
-	if m.readOnlyBy[key] == "turn" {
-		delete(m.readOnlyBy, key)
-	}
-	if draftKey(m.Selected.Peek()) == key && m.ReadOnly.Peek() == "turn" {
-		m.ReadOnly.Set("")
 	}
 }
 
@@ -290,28 +233,9 @@ func (m *Model) SelectSession(id string) bool {
 	}
 	m.Drafts.Set(draftKey(cur), m.Draft.Peek())
 	m.markdownDrafts.Set(draftKey(cur), m.Markdown.Peek())
-	if ro := m.ReadOnly.Peek(); ro == "" {
-		delete(m.readOnlyBy, draftKey(cur))
-	} else {
-		m.readOnlyBy[draftKey(cur)] = ro
-	}
 	m.Selected.Set(id)
 	m.Draft.Set(m.Drafts.Get(draftKey(id)))
 	m.Markdown.Set(m.markdownDrafts.Get(draftKey(id)))
-	nextRO := m.readOnlyBy[draftKey(id)]
-	if id != "" {
-		if d, ok := m.details[id]; ok && (d.ReadOnly == "session" || d.ReadOnly == "preset") {
-			nextRO = "session"
-			m.readOnlyBy[id] = "session"
-		} else if nextRO == "session" {
-			// 目标会话本地缓存过 session，但服务端详情尚未确认时以实际详情为准（切回来不误带）。
-			if d, ok := m.details[id]; ok && d.ReadOnly == "" {
-				nextRO = ""
-				delete(m.readOnlyBy, id)
-			}
-		}
-	}
-	m.ReadOnly.Set(nextRO)
 	m.SessionNotice.Set("")
 	m.SessionError.Set("")
 	m.DeleteConfirmOpen.Set(false)
@@ -330,7 +254,6 @@ func (m *Model) SelectSession(id string) bool {
 // ForgetSession removes cached detail and draft for a deleted session.
 func (m *Model) ForgetSession(id string) {
 	delete(m.details, id)
-	delete(m.readOnlyBy, id)
 	m.Drafts.Clear(id)
 	m.markdownDrafts.Clear(id)
 	if m.Selected.Peek() == id {
@@ -338,7 +261,6 @@ func (m *Model) ForgetSession(id string) {
 		m.Detail.Set(nil)
 		m.Draft.Set(m.Drafts.Get(NewTaskKey))
 		m.Markdown.Set(m.markdownDrafts.Get(NewTaskKey))
-		m.ReadOnly.Set(m.readOnlyBy[NewTaskKey])
 	}
 }
 
@@ -399,11 +321,9 @@ func (m *Model) ClearNewTaskForm() {
 	m.NewTaskProjectID.Set(inheritProject)
 	m.Drafts.Clear(NewTaskKey)
 	m.markdownDrafts.Clear(NewTaskKey)
-	delete(m.readOnlyBy, NewTaskKey)
 	if m.Selected.Peek() == "" {
 		m.Draft.Set("")
 		m.Markdown.Set("")
-		m.ReadOnly.Set("")
 	}
 	m.NewTaskTitle.Set("")
 	m.NewTaskInputs.Set(nil)

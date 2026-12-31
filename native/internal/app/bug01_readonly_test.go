@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,14 +19,8 @@ import (
 	"agentfusion/native/internal/views"
 )
 
-// TestBUG01GoReadOnlyChainFailureRetryAndIsolation verifies:
-//   - OnCreateTask sends top-level read_only:"turn" and read_only:"session";
-//   - OnSubmitScoped sends read_only:"turn", preserves it on failure so retry still sends "turn",
-//     and clears it ONLY after 202 acceptance;
-//   - Switching from Session A to Session B never leaks A's read-only choice into B;
-//   - OnSetReadOnly sends PATCH read_only:"session" and read_only:false, updating server-authoritative Detail.ReadOnly;
-//   - Pure attachments (no prompt/markdown) can be submitted via OnCreateTask.
-func TestBUG01GoReadOnlyChainFailureRetryAndIsolation(t *testing.T) {
+// The desktop delegates permission decisions to the Harness on every send.
+func TestComposerUsesHarnessDefaultsOnCreateAndRetry(t *testing.T) {
 	token := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	var (
 		mu             sync.Mutex
@@ -78,29 +73,10 @@ func TestBUG01GoReadOnlyChainFailureRetryAndIsolation(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/sessions":
 			createdCounter++
 			id := "s-new-" + string(rune('0'+createdCounter))
-			var body map[string]any
-			_ = json.Unmarshal(raw, &body)
-			ro := any(false)
-			if body["read_only"] == "session" {
-				ro = "session"
-			}
-			sessionRO[id] = ro
+			sessionRO[id] = false
 			writeJSON(201, map[string]any{
 				"session_id": id, "id": id, "title": "新建", "state": "idle",
-				"read_only": ro, "updated_at": "2026-12-30T11:00:00.000Z", "messages": []any{},
-			})
-		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/sessions/"):
-			id := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
-			var body map[string]any
-			_ = json.Unmarshal(raw, &body)
-			if body["read_only"] == "session" {
-				sessionRO[id] = "session"
-			} else if body["read_only"] == false {
-				sessionRO[id] = false
-			}
-			writeJSON(200, map[string]any{
-				"session_id": id, "id": id, "title": id, "state": "idle",
-				"read_only": sessionRO[id], "updated_at": "2026-12-30T11:01:00.000Z", "messages": []any{},
+				"read_only": false, "updated_at": "2026-12-30T11:00:00.000Z", "messages": []any{},
 			})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/messages"):
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/sessions/"), "/messages")
@@ -108,13 +84,6 @@ func TestBUG01GoReadOnlyChainFailureRetryAndIsolation(t *testing.T) {
 				failNextMsg = false
 				writeJSON(500, map[string]any{"error": "临时失败"})
 				return
-			}
-			var body map[string]any
-			_ = json.Unmarshal(raw, &body)
-			if body["read_only"] == "session" {
-				sessionRO[id] = "session"
-			} else if body["read_only"] == false {
-				sessionRO[id] = false
 			}
 			writeJSON(202, map[string]any{
 				"status": "accepted", "session_id": id, "message": map[string]any{"seq": 2},
@@ -151,23 +120,8 @@ func TestBUG01GoReadOnlyChainFailureRetryAndIsolation(t *testing.T) {
 	c.Start()
 	waitFor(t, "进入工作台", func() bool { return c.Phase() == PhaseWorkbench })
 
-	// 1) Create with ReadOnly="turn" -> top-level read_only:"turn", NOT in settings.
-	c.Actions().OnCreateTask(views.NewTaskSubmit{Prompt: "先看代码别改", ReadOnly: "turn"})
-	waitFor(t, "首轮创建完成", func() bool { return c.Model().Selected.Peek() == "s-new-1" })
-	mu.Lock()
-	var createBody map[string]any
-	for _, rq := range reqs {
-		if rq.Method == "POST" && rq.Path == "/api/sessions" {
-			_ = json.Unmarshal([]byte(rq.Body), &createBody)
-		}
-	}
-	mu.Unlock()
-	if createBody["read_only"] != "turn" {
-		t.Fatalf("OnCreateTask 应传顶层 read_only=turn，实际: %v", createBody)
-	}
-	if _, hasSettings := createBody["settings"]; hasSettings {
-		t.Fatalf("read_only=turn 不应写入 settings: %v", createBody)
-	}
+	c.Actions().OnCreateTask(views.NewTaskSubmit{Prompt: "检查代码"})
+	waitFor(t, "首轮创建完成", func() bool { return c.Model().Selected.Peek() == "s-new-1" && !c.submitting.Load() })
 
 	// 2) Pure attachments (no prompt/markdown) can be submitted from Go controller.
 	c.Actions().OnNewTask()
@@ -175,54 +129,51 @@ func TestBUG01GoReadOnlyChainFailureRetryAndIsolation(t *testing.T) {
 	c.Actions().OnCreateTask(views.NewTaskSubmit{
 		Inputs: []views.Attachment{{Name: "data.csv", Content: "a,b\n1,2", Size: 7}},
 	})
-	waitFor(t, "纯附件创建成功", func() bool { return c.Model().Selected.Peek() == "s-new-2" })
+	waitFor(t, "纯附件创建成功", func() bool { return c.Model().Selected.Peek() == "s-new-2" && !c.submitting.Load() })
 
-	// 3) Select sA, pick ReadOnlyTurn, fail first submit -> must KEEP ReadOnlyTurn;
-	//    switch to sB -> must NOT leak sA's ReadOnlyTurn into sB;
-	//    switch back to sA -> ReadOnlyTurn still there; retry succeeds -> clears ReadOnlyTurn.
 	c.Model().SelectSession("sA")
 	c.Actions().OnSelectSession("sA")
 	waitFor(t, "加载 sA", func() bool { return c.Model().Current() != nil && c.Model().Current().ID == "sA" })
-	c.Model().SetReadOnlyScope("turn")
 	mu.Lock()
 	failNextMsg = true
 	mu.Unlock()
-	c.Model().SetDraft("本轮只读检查")
-	c.Actions().OnSubmitScoped("本轮只读检查", "", views.ReadOnlyTurn)
-	waitFor(t, "首次发送失败", func() bool { return strings.Contains(c.Model().SessionError.Peek(), "临时失败") })
-	if got := c.Model().ReadOnly.Peek(); got != "turn" {
-		t.Fatalf("失败重试不能丢掉本轮只读选择，实际 %q", got)
-	}
-
-	// Switch to sB: sA's turn read-only must NOT leak!
+	c.Model().SetDraft("继续检查")
+	c.Actions().OnSubmit("继续检查", "")
+	waitFor(t, "首次发送失败", func() bool {
+		return strings.Contains(c.Model().SessionError.Peek(), "临时失败") && !c.submitting.Load()
+	})
 	c.Model().SelectSession("sB")
 	c.Actions().OnSelectSession("sB")
 	waitFor(t, "加载 sB", func() bool { return c.Model().Current() != nil && c.Model().Current().ID == "sB" })
-	if got := c.Model().ReadOnly.Peek(); got != "" {
-		t.Fatalf("会话 A 的只读选择不应带入会话 B，实际 %q", got)
+	if c.Model().Draft.Peek() != "" {
+		t.Fatal("会话 A 的草稿带入了会话 B")
 	}
-
-	// Switch back to sA: turn read-only still preserved for retry!
 	c.Model().SelectSession("sA")
 	c.Actions().OnSelectSession("sA")
 	waitFor(t, "切回 sA", func() bool { return c.Model().Current() != nil && c.Model().Current().ID == "sA" })
-	if got := c.Model().ReadOnly.Peek(); got != "turn" {
-		t.Fatalf("切回 sA 应保留未提交成功的本轮只读选择，实际 %q", got)
+	if c.Model().Draft.Peek() != "继续检查" {
+		t.Fatal("发送失败后应保留草稿")
 	}
-	c.Actions().OnSubmitScoped("本轮只读检查", "", views.ReadOnlyTurn)
-	waitFor(t, "重试受理成功并清掉 turn", func() bool { return c.Model().ReadOnly.Peek() == "" && c.Model().Draft.Peek() == "" })
-
-	// 4) Toggle session read-only on & explicitly close it via PATCH.
-	c.Actions().OnSetReadOnly(views.ReadOnlySession)
-	waitFor(t, "服务端生效会话只读", func() bool {
-		d := c.Model().Current()
-		return d != nil && d.ReadOnly == "session"
-	})
-	c.Actions().OnSetReadOnly(views.ReadOnlyOff)
-	waitFor(t, "服务端关闭会话只读", func() bool {
-		d := c.Model().Current()
-		return d != nil && d.ReadOnly == ""
-	})
+	c.Actions().OnSubmit("继续检查", "")
+	waitFor(t, "重试完成", func() bool { return c.Model().Draft.Peek() == "" })
+	mu.Lock()
+	defer mu.Unlock()
+	sends := 0
+	for _, rq := range reqs {
+		if rq.Method == "PATCH" {
+			t.Errorf("unexpected session update: %s", rq.Body)
+		}
+		if rq.Method != "POST" || (rq.Path != "/api/sessions" && !strings.HasSuffix(rq.Path, "/messages")) {
+			continue
+		}
+		sends++
+		if strings.Contains(rq.Body, `"read_only"`) || strings.Contains(rq.Body, `"task_file_write"`) {
+			t.Errorf("unexpected permission override: %s", rq.Body)
+		}
+	}
+	if sends != 4 {
+		t.Fatalf("got %d sends, want two creates and two attempts", sends)
+	}
 }
 
 // TestBUG01CrossLanguageGoControllerToNodeRunner spawns a real local Node server
@@ -408,25 +359,26 @@ process.stdin.on("end", async () => {
 		return count == n
 	}
 
-	// Step 1: Go Controller submits first turn with ReadOnly="turn"
-	c.Actions().OnCreateTask(views.NewTaskSubmit{Prompt: "第一轮只读", ReadOnly: "turn", Effort: views.EffortDefault})
+	// The first turn and follow-ups should have the normal Harness tool set.
+	c.Actions().OnCreateTask(views.NewTaskSubmit{Prompt: "第一轮", Effort: views.EffortDefault})
 	waitOrFail("首轮完成且工具结果写回", func() bool {
 		ts := readTurns()
 		return len(ts) >= 1 && ts[0].ToolResult != nil && completedReplies(1)
 	})
-	t1 := readTurns()[0]
-	for _, name := range t1.Tools {
-		if name == "write" || name == "edit" || name == "bash" || name == "powershell" {
-			t.Fatalf("真实 Node Runner 首轮 read_only=turn 仍暴露了写工具 %s: %v", name, t1.Tools)
-		}
+	if !slices.Contains(readTurns()[0].Tools, "write") || readTurns()[0].ToolResult["isError"] != false {
+		t.Fatalf("首轮缺少 Harness 默认写入工具: %v", readTurns()[0].Tools)
 	}
-	if isErr, _ := t1.ToolResult["isError"].(bool); !isErr {
-		t.Fatalf("首轮 read_only=turn 调用 write 必须被拒绝: %v", t1.ToolResult)
+	// An existing explicit server policy must survive a desktop follow-up.
+	api, err := client.New(boot.URL, token)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// Step 2: Go Controller sends follow-up with ReadOnlySession -> persisted & blocks write
+	sid := c.Model().Selected.Peek()
+	if _, err = api.SetSessionReadOnly(t.Context(), sid, "session"); err != nil {
+		t.Fatal(err)
+	}
 	c.Model().Effort.Set(views.EffortDefault)
-	c.Actions().OnSubmitScoped("第二轮会话只读", "", views.ReadOnlySession)
+	c.Actions().OnSubmit("第二轮", "")
 	waitOrFail("第二轮完成且顶部回显会话只读", func() bool {
 		ts := readTurns()
 		d := c.Model().Current()
@@ -442,13 +394,12 @@ process.stdin.on("end", async () => {
 		t.Fatalf("第二轮 read_only=session 调用 write 必须被拒绝: %v", t2.ToolResult)
 	}
 
-	// Step 3: Go Controller explicitly closes session read-only via OnSetReadOnly(ReadOnlyOff), then submits writable turn
-	c.Actions().OnSetReadOnly(views.ReadOnlyOff)
-	waitOrFail("关闭会话只读后顶部清除只读标记", func() bool {
-		d := c.Model().Current()
-		return d != nil && d.ReadOnly == ""
-	})
-	c.Actions().OnSubmitScoped("第三轮允许写入", "", views.ReadOnlyOff)
+	// Restore server defaults outside the desktop and check that the next
+	// submission carries no stale local permission override.
+	if _, err = api.SetSessionReadOnly(t.Context(), sid, false); err != nil {
+		t.Fatal(err)
+	}
+	c.Actions().OnSubmit("第三轮", "")
 	waitOrFail("第三轮完成", func() bool {
 		ts := readTurns()
 		return len(ts) >= 3 && ts[2].ToolResult != nil && completedReplies(3)

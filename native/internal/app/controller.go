@@ -94,9 +94,7 @@ type API interface {
 	CreateSession(ctx context.Context, req client.CreateSessionRequest) (*client.Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
 	RenameSession(ctx context.Context, sessionID, title string) (*client.Session, error)
-	SetSessionReadOnly(ctx context.Context, sessionID string, readOnly any) (*client.Session, error)
 	SendMessage(ctx context.Context, sessionID, content, markdown, thinkingLevel string) (*client.SendMessageResult, error)
-	SendMessageScoped(ctx context.Context, sessionID, content, markdown, thinkingLevel string, readOnly any) (*client.SendMessageResult, error)
 	Abort(ctx context.Context, sessionID, turnID string) (*client.AbortResult, error)
 	Accept(ctx context.Context, sessionID string) (*client.Session, error)
 	DecideApproval(ctx context.Context, id, decision, scope, by string) (*client.ApprovalDecisionResult, error)
@@ -1460,8 +1458,6 @@ func (c *Controller) pushStream(id, text string) {
 func (c *Controller) buildActions() views.Actions {
 	return views.Actions{
 		OnSubmit:                c.actionSubmit,
-		OnSubmitScoped:          c.actionSubmitScoped,
-		OnSetReadOnly:           c.actionSetReadOnly,
 		OnCreateTask:            c.actionCreateTask,
 		OnPickAttachments:       c.actionPickAttachments,
 		OnStop:                  c.actionStop,
@@ -1572,9 +1568,6 @@ func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 		ThinkingLevel: thinkingLevel(req.Effort),
 		RequestID:     reqID,
 		Inputs:        inputs,
-		// 只读范围（"turn" / "session"）统一由顶层 read_only 发送：
-		// "turn" 仅约束首轮且不持久化；"session" 持久化到 settings；"" 省略保持默认。
-		ReadOnly: strings.TrimSpace(req.ReadOnly),
 	}
 
 	go func() {
@@ -1649,7 +1642,6 @@ func newTaskFingerprint(req views.NewTaskSubmit) string {
 	write(req.Preset)
 	write(req.ProjectID)
 	write(req.Title)
-	write(req.ReadOnly)
 	write(thinkingLevel(req.Effort))
 	for _, att := range req.Inputs {
 		write(att.Name)
@@ -1712,20 +1704,8 @@ func readBoundedFile(path string, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, limit))
 }
 
-// actionSubmitScoped 是带只读范围的提交（01-natural-dialog.md §02「用户对权限有最终控制」）：
-//   - ReadOnlyTurn → 随消息发送 read_only:"turn"，仅在服务端 202 受理后清空本次选择，失败重试保留；
-//   - ReadOnlySession → 随消息发送 read_only:"session" 并持久化；
-//   - ReadOnlyOff → 若服务端当前是可关闭的 "session" 只读，显式发送 read_only:false；否则省略保持既有策略。
-func (c *Controller) actionSubmitScoped(text, markdown string, scope views.ReadOnlyScope) {
-	c.submitMessage(text, markdown, scope, true)
-}
-
-// actionSubmit 提交新任务或追问（省略 read_only，保持服务端既有策略）。
+// actionSubmit 沿用 Harness 的会话和预设权限。
 func (c *Controller) actionSubmit(text, markdown string) {
-	c.submitMessage(text, markdown, views.ReadOnlyOff, false)
-}
-
-func (c *Controller) submitMessage(text, markdown string, scope views.ReadOnlyScope, scoped bool) {
 	text = strings.TrimSpace(text)
 	if text == "" && markdown == "" {
 		return
@@ -1742,28 +1722,10 @@ func (c *Controller) submitMessage(text, markdown string, scope views.ReadOnlySc
 
 	c.mu.Lock()
 	api, sel, offline := c.api, c.selected, c.conn.Offline()
-	curServerRO := ""
-	if sel != "" {
-		curServerRO = c.sessions[sel].ReadOnly
-	}
 	c.mu.Unlock()
 	if api == nil || offline {
 		c.submitting.Store(false)
 		return
-	}
-
-	var wireRO any
-	if scoped {
-		switch scope {
-		case views.ReadOnlyTurn:
-			wireRO = "turn"
-		case views.ReadOnlySession:
-			wireRO = "session"
-		case views.ReadOnlyOff:
-			if curServerRO == "session" {
-				wireRO = false
-			}
-		}
 	}
 
 	go func() {
@@ -1776,9 +1738,6 @@ func (c *Controller) submitMessage(text, markdown string, scope views.ReadOnlySc
 				Markdown:      markdown,
 				ThinkingLevel: level,
 				RequestID:     newRequestID(),
-			}
-			if scoped {
-				req.ReadOnly = scope.String()
 			}
 			sess, err := api.CreateSession(ctx, req)
 			if err != nil || sess == nil {
@@ -1803,9 +1762,9 @@ func (c *Controller) submitMessage(text, markdown string, scope views.ReadOnlySc
 			c.publish()
 			return
 		}
-		res, err := api.SendMessageScoped(ctx, sel, text, markdown, level, wireRO)
+		res, err := api.SendMessage(ctx, sel, text, markdown, level)
 		if err != nil {
-			// 409（运行中）或失败：保留草稿与本轮只读选择，刷新快照，绝不盲重试。
+			// 409（运行中）或失败：保留草稿，刷新快照，绝不盲重试。
 			msg := friendlyError(err)
 			c.postToMain(func() { c.model.SessionError.Set(msg) })
 			c.markDirty()
@@ -1825,79 +1784,7 @@ func (c *Controller) submitMessage(text, markdown string, scope views.ReadOnlySc
 		c.postToMain(func() {
 			c.model.SessionError.Set("")
 			c.model.ClearSentDraft(sel, text, markdown)
-			if scoped && scope == views.ReadOnlyTurn {
-				c.model.ClearTurnReadOnly(sel)
-			}
 		})
-		c.markDirty()
-		c.publish()
-	}()
-}
-
-// actionSetReadOnly 在既有会话里直接切换或关闭「会话只读」（PATCH /api/sessions/:id）。
-// 预设只读不可关闭；服务端失败时不假装生效，回滚并刷新权威快照。
-func (c *Controller) actionSetReadOnly(scope views.ReadOnlyScope) {
-	c.mu.Lock()
-	api, sel, offline := c.api, c.selected, c.conn.Offline()
-	curServerRO := ""
-	if sel != "" {
-		curServerRO = c.sessions[sel].ReadOnly
-	}
-	c.mu.Unlock()
-	postSelected := func(fn func()) {
-		c.postToMain(func() {
-			if c.model.Selected.Peek() == sel {
-				fn()
-			}
-		})
-	}
-	if sel == "" {
-		return
-	}
-	if curServerRO == "preset" && scope == views.ReadOnlyOff {
-		postSelected(func() {
-			c.model.SetReadOnlyScope("session")
-			c.model.SessionNotice.Set("当前会话为预设只读，无法关闭。")
-		})
-		return
-	}
-	if api == nil || offline {
-		postSelected(func() {
-			c.model.SetReadOnlyScope(curServerRO)
-			c.model.SessionError.Set("服务未连接，无法修改只读设置。")
-		})
-		return
-	}
-	var wire any
-	switch scope {
-	case views.ReadOnlySession:
-		wire = "session"
-	case views.ReadOnlyOff:
-		wire = false
-	default:
-		return
-	}
-	c.invalidateFreshInstall()
-	go func() {
-		ctx, cancel := c.reqCtx()
-		defer cancel()
-		sess, err := api.SetSessionReadOnly(ctx, sel, wire)
-		if err != nil || sess == nil {
-			postSelected(func() {
-				c.model.SetReadOnlyScope(curServerRO)
-				c.model.SessionError.Set("修改只读设置失败：" + friendlyError(err))
-			})
-			c.markDirty()
-			c.publish()
-			return
-		}
-		c.mu.Lock()
-		c.sessions[sel] = slimSession(sess)
-		if raw, merr := json.Marshal(sessionToStateSnapshot(sess).Summary); merr == nil {
-			c.snap = c.snap.Apply(state.Event{Topic: "session." + sel + ".updated", Payload: raw}, nil)
-		}
-		c.mu.Unlock()
-		postSelected(func() { c.model.SessionError.Set("") })
 		c.markDirty()
 		c.publish()
 	}()

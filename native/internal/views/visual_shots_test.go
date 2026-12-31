@@ -138,7 +138,6 @@ func stressSample(t *testing.T) *Model {
 			t.Fatal(err)
 		}
 	}
-	m.SetReadOnlyScope("session")
 	return m
 }
 
@@ -150,7 +149,7 @@ func TestShotsScale(t *testing.T) {
 			tt := openShell(t, stressSample(t), dark, w, 700)
 			tt.SetScale(scale)
 			tt.Advance(time.Second)
-			checkComposerBounds(t, tt, w, "发送", "新对话项目", "添加资料", "只读范围", "思考强度")
+			checkComposerBounds(t, tt, w, "发送", "新对话项目", "添加资料", "思考强度")
 			if w == 1600 && j == 0 {
 				writeShot(t, tt, "wide-newtask.png")
 			}
@@ -179,7 +178,7 @@ func TestShotsScale(t *testing.T) {
 			tt = openShell(t, m, dark, w, 700)
 			tt.SetScale(scale)
 			tt.Advance(time.Second)
-			checkComposerBounds(t, tt, w, "停止本轮", "只读范围", "本轮思考强度")
+			checkComposerBounds(t, tt, w, "停止本轮", "本轮思考强度")
 			if !tt.HasText("会话只读") || !tt.HasText("允许一次") {
 				t.Fatalf("缺权限/审批 w=%v scale=%v", w, scale)
 			}
@@ -280,16 +279,11 @@ func TestRecapSourceAndComposerKeyboard(t *testing.T) {
 		t.Fatalf("换行草稿 %q", m.Draft.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
-	if !tt.Focused("只读范围") {
-		t.Fatal("Tab 应到达权限菜单")
+	if _, ok := tt.AccessNamed("只读范围"); ok || tt.HasText("可写") {
+		t.Fatal("追问不应显示读写菜单")
 	}
-	tt.Key(0, ui.KeyEnter)
-	if !tt.HasText("本轮只读") || !tt.HasText("会话只读") {
-		t.Error("权限菜单缺选项")
-	}
-	tt.Key(0, ui.KeyEscape)
-	if !tt.Focused("只读范围") {
-		t.Error("Esc 应回到菜单触发点")
+	if tt.Focused("补充要求") {
+		t.Fatal("Tab 应离开输入框")
 	}
 }
 

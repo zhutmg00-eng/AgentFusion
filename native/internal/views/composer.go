@@ -12,57 +12,6 @@ import (
 
 // ---------- 会话输入区 ----------
 
-// ReadOnlyScope 是输入盒菜单提供的只读范围（01-natural-dialog.md §02「用户对权限有最终控制」）。
-type ReadOnlyScope int
-
-const (
-	// ReadOnlyOff 可写（默认）。
-	ReadOnlyOff ReadOnlyScope = iota
-	// ReadOnlyTurn 本轮只读：随下一条消息生效，回合结束自动恢复。
-	ReadOnlyTurn
-	// ReadOnlySession 会话只读：本会话内持续，直到用户关闭。
-	ReadOnlySession
-)
-
-// String 是范围的 wire 值（"" / "turn" / "session"），与服务端契约一致。
-func (r ReadOnlyScope) String() string {
-	switch r {
-	case ReadOnlyTurn:
-		return "turn"
-	case ReadOnlySession:
-		return "session"
-	default:
-		return ""
-	}
-}
-
-// Label 是给用户看的文字。
-func (r ReadOnlyScope) Label() string {
-	switch r {
-	case ReadOnlyTurn:
-		return "本轮只读"
-	case ReadOnlySession:
-		return "会话只读"
-	default:
-		return "可写"
-	}
-}
-
-// ReadOnlyScopeOf 把 wire 值还原成范围（未知值按可写处理）。
-func ReadOnlyScopeOf(wire string) ReadOnlyScope {
-	switch strings.TrimSpace(wire) {
-	case "turn":
-		return ReadOnlyTurn
-	case "session":
-		return ReadOnlySession
-	default:
-		return ReadOnlyOff
-	}
-}
-
-// AllReadOnlyScopes 是下拉的取值顺序。
-var AllReadOnlyScopes = []ReadOnlyScope{ReadOnlyOff, ReadOnlyTurn, ReadOnlySession}
-
 // serverReadOnlyLabel 把服务端生效的 read_only wire 值映射成顶部状态文案。
 func serverReadOnlyLabel(wire string) string {
 	switch strings.TrimSpace(wire) {
@@ -93,54 +42,7 @@ func chatEnterToSubmit(ta *ui.TextAreaElement, submit func()) {
 	})
 }
 
-// readOnlySelect 是输入盒菜单里的只读范围选择（文字下拉，无新配色）。
-// 选项绑定到按会话隔离的 m.ReadOnly；既有会话切到「会话只读」或关闭「会话只读」时
-// 立即通过 OnSetReadOnly 同步到服务端，顶部状态始终以服务端生效策略为准。
-func readOnlySelect(m *Model, a Actions) ui.Element {
-	sel := ui.NewSignal(m.ReadOnly.Peek())
-	ui.Watch(func() string { return m.ReadOnly.Get() }, func(v, _ string) {
-		if sel.Peek() != v {
-			sel.Set(v)
-		}
-	})
-	ui.Watch(func() string { return sel.Get() }, func(v, prev string) {
-		if m.ReadOnly.Peek() == v {
-			return
-		}
-		m.SetReadOnlyScope(v)
-		if m.Selected.Peek() == "" || a.OnSetReadOnly == nil {
-			return
-		}
-		curServer := strings.TrimSpace(field(m.Detail.Peek(), func(d *SessionDetail) string { return d.ReadOnly }))
-		if v == ReadOnlySession.String() && curServer != "session" && curServer != "preset" {
-			a.OnSetReadOnly(ReadOnlySession)
-		} else if v == ReadOnlyOff.String() && (curServer == "session" || prev == ReadOnlySession.String()) {
-			a.OnSetReadOnly(ReadOnlyOff)
-		}
-	})
-	el := ui.SelectNamed(sel, func() []string {
-		out := make([]string, 0, len(AllReadOnlyScopes))
-		for _, r := range AllReadOnlyScopes {
-			out = append(out, r.String())
-		}
-		return out
-	}, func(wire string) string {
-		if m.Selected.Get() != "" && field(m.Detail.Get(), func(d *SessionDetail) string { return d.ReadOnly }) == "preset" {
-			return "预设只读"
-		}
-		return ReadOnlyScopeOf(wire).Label()
-	}).Label("只读范围").Style(composerMenu, s.Shrink(0)).Tooltip("选择本轮或会话的读写权限")
-	el.Disabled(func() bool {
-		if m.Selected.Get() == "" {
-			return false
-		}
-		d := m.Detail.Get()
-		return d != nil && (d.Running() || strings.TrimSpace(d.ReadOnly) == "preset")
-	})
-	return el
-}
-
-// 权限、项目与紧凑强度共用原生 Select 的键盘操作和焦点行为。
+// 项目与紧凑强度共用原生 Select 的键盘操作和焦点行为。
 var composerMenu = s.Of(s.MinWidth(0), s.Height(components.ControlHeight), s.PaddingX(components.SpaceS), s.Gap(components.SpaceS), s.Radius(components.RadiusControl), s.BorderWidth(0), s.Background(s.Transparent), s.TextColor(components.Text2Color), s.FontSize(components.FontSizeBody),
 	ui.Animate(components.TrInteractive), s.Hover(s.Background(components.SubtleColor)), s.Pressed(s.Background(components.SubtlePressedColor)))
 
@@ -173,7 +75,6 @@ func composerToolbar(m *Model, a Actions, first bool, enabled *ui.Memo[bool], su
 			}
 			ui.Text(name).Tooltip(name).Style(components.BodySecondaryText, s.MarginLeft(components.SpaceS), s.SingleLine(true), s.MaxWidth(projectNameWidth), s.MinWidth(0), s.Shrink(1))
 		}
-		readOnlySelect(m, a)
 		ui.Spacer()
 		if !first {
 			model := func() string { return field(m.Detail.Get(), func(d *SessionDetail) string { return d.Model }) }
@@ -239,11 +140,7 @@ func sessionComposer(m *Model, a Actions) {
 			return
 		}
 		d := draft.Peek()
-		// 携带按会话隔离的只读范围上抛；不在此处清掉「本轮只读」，只有服务端
-		// 真正受理成功后才由入口 ClearTurnReadOnly，避免失败重试丢掉只读选择。
-		if a.OnSubmitScoped != nil {
-			a.OnSubmitScoped(d.text, d.markdown, ReadOnlyScopeOf(m.ReadOnly.Peek()))
-		} else if a.OnSubmit != nil {
+		if a.OnSubmit != nil {
 			a.OnSubmit(d.text, d.markdown)
 		}
 	}
@@ -331,7 +228,7 @@ func effortSegmented(m *Model, a Actions, label string) ui.Element {
 }
 
 // sessionReadOnlyMarker 是顶部唯一权威的只读状态回显：完全反映服务端已生效策略
-// （"preset" → 预设只读，"session" → 会话只读，"turn" → 本轮只读），不与未提交的本地草稿混淆。
+// （"preset" → 预设只读，"session" → 会话只读，"turn" → 本轮只读）。
 func sessionReadOnlyMarker(m *Model) {
 	ui.Show(func() bool {
 		d := m.Detail.Get()

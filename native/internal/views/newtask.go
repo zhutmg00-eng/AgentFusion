@@ -58,9 +58,6 @@ type NewTaskSubmit struct {
 	Title     string
 	Effort    Effort
 	Inputs    []Attachment
-	// ReadOnly 是用户在输入盒菜单选择的只读范围（"" / "turn" / "session"）。
-	// 普通问答与执行共用这一套表单；空串沿用会话/预设既有权限。
-	ReadOnly string
 }
 
 func defaultPresetOptions() []PresetOption {
@@ -140,7 +137,6 @@ func newTaskPanel(m *Model, a Actions) {
 			ProjectID: NewTaskProjectChoice(m),
 			Effort:    m.Effort.Peek(),
 			Inputs:    slices.Clone(m.NewTaskInputs.Peek()),
-			ReadOnly:  m.ReadOnly.Peek(),
 		}
 		if a.OnCreateTask != nil {
 			a.OnCreateTask(req)
@@ -181,7 +177,7 @@ func NewTaskProjectChoice(m *Model) string {
 }
 
 // newTaskInputCard 是新对话的大输入卡：输入框（自动聚焦）、资料胶囊、工具条
-// （添加资料 / 项目 / 只读 / 思考强度 / 发送）。没有可选标题：首轮标题由首条
+// （添加资料 / 项目 / 思考强度 / 发送）。没有可选标题：首轮标题由首条
 // 有效输入异步生成，界面不引导用户先起名。返回输入框，供提交时判断输入法组合。
 func newTaskInputCard(m *Model, a Actions, submit func(), draft *ui.Memo[messageDraft], canCreate *ui.Memo[bool]) *ui.TextAreaElement {
 	var ta *ui.TextAreaElement

@@ -24,12 +24,15 @@ func TestNewTaskPanelPresetsAttachmentsAndDisableRules(t *testing.T) {
 	defer tt.Close()
 
 	// Empty selection enters the New Conversation panel with accessible names.
-	for _, name := range []string{"新对话输入", "新对话项目", "只读范围", "添加资料", "发送"} {
+	for _, name := range []string{"新对话输入", "新对话项目", "添加资料", "发送"} {
 		if _, ok := tt.AccessNamed(name); !ok {
 			t.Errorf("新任务面板缺少可访问名称 %q", name)
 		}
 	}
 
+	if _, ok := tt.AccessNamed("只读范围"); ok || tt.HasText("可写") {
+		t.Fatal("新对话不应显示读写菜单")
+	}
 	// Empty prompt -> submit button disabled.
 	btn, ok := tt.AccessByRole(ui.RoleButton, "发送")
 	if !ok || !btn.Disabled {
