@@ -121,15 +121,22 @@ func center(m *Model, a Actions, compact *ui.Signal[bool]) {
 			connectionBanners(m, a)
 			projectUnavailableBanner(m)
 			ui.Show(hasSession, func() {
-				ui.Show(func() bool { return !titleBarActions(m) }, func() {
-					sessionHeader(m, a)
-					components.Rule()
+				// 会话列限宽到阅读宽度（正文列 = ReadingMaxWidth，DESIGN_TOKENS §13.5）：宽窗口两侧留白，
+				// 不把行拉长；页头、审批条与输入区跟正文同宽，左右边缘对齐。新对话面板不受此限。
+				ui.Column().Style(
+					s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Gap(components.SpaceM),
+					s.MaxWidth(components.ConversationMaxWidth), s.AlignSelf(s.Center), s.Align(s.Stretch),
+				).Children(func() {
+					ui.Show(func() bool { return !titleBarActions(m) }, func() {
+						sessionHeader(m, a)
+						components.Rule()
+					})
+					sessionFeedbackBanners(m, a)
+					chatTimeline(m, a)
+					sessionRecapCard(m, a) // 会话回顾：最近消息与输入框之间（审批与失败提示在下方审批条之前优先）
+					approvalBar(m, a)
+					composer(m, a)
 				})
-				sessionFeedbackBanners(m, a)
-				chatTimeline(m, a)
-				sessionRecapCard(m, a) // 会话回顾：最近消息与输入框之间（审批与失败提示在下方审批条之前优先）
-				approvalBar(m, a)
-				composer(m, a)
 			}, func() {
 				newTaskPanel(m, a)
 			})

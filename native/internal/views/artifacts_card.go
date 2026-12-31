@@ -82,7 +82,7 @@ func artifactTile(item ArtifactItem) {
 	ui.Column().Style(s.Align(s.Center), s.Gap(components.SpaceS)).Children(func() {
 		components.Icon(components.FileIcon(item.Title), components.IconLg+12, components.Text3Color)
 		if ext := strings.ToUpper(item.ext()); ext != "" {
-			ui.Text(ext).Style(components.MetaText, s.Font(components.FontLatin), s.FontWeight(s.Medium))
+			ui.Text(ext).Style(components.MetaText, components.NumericText, s.FontWeight(components.WeightMedium))
 		}
 	})
 }
@@ -91,7 +91,7 @@ func artifactTile(item ArtifactItem) {
 // 每行在右侧省略；文档正文自动换行，最多 paperMaxLines 行。超出纸片的部分由 GalleryPaperText 渐隐。
 func artifactPaperText(p artifactPreviewText) {
 	if p.Head != "" {
-		ui.Text(p.Head).Style(s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption), s.FontWeight(s.Semibold), s.TextColor(components.TextColor), s.SingleLine(true), s.MinWidth(0))
+		ui.Text(p.Head).Style(components.CaptionStrongText, s.TextColor(components.TextColor), s.SingleLine(true), s.MinWidth(0))
 	}
 	if p.Body == "" {
 		return

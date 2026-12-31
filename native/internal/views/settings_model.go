@@ -81,7 +81,7 @@ func settingsModelSection(m *Model, a Actions) {
 		ui.TextInput(m.SettingsGatewayURL).
 			Placeholder("https://api.openai.com/v1").
 			Label("网关地址").
-			Style(s.Width(settingsControlWidth), s.Font(components.FontMono), s.FontSize(components.FontSizeCaption))
+			Style(s.Width(settingsControlWidth), s.Font(components.FontMono), s.FontSize(components.FontSizeMono))
 	})
 
 	// 只写密钥：保持（不填，保存连接即保留）/ 替换（填入后替换）/ 清除。
@@ -132,7 +132,7 @@ func settingsModelSection(m *Model, a Actions) {
 				return "保持：留空并点「保存连接」即保留现有密钥；替换：填入新密钥后点「替换密钥」；清除：删除已保存的密钥。"
 			}
 			return "填入密钥后点「保存密钥」；也可以先保存服务商与地址，稍后再填。"
-		}).Style(s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption), s.TextColor(components.Text3Color))
+		}).Style(components.CaptionText)
 	})
 
 	// ---- 模型 ----
@@ -144,7 +144,7 @@ func settingsModelSection(m *Model, a Actions) {
 				return cur
 			}
 			return "未选择"
-		}).Style(s.Font(components.FontMono), s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.SingleLine(true))
+		}).Style(components.MonoText, s.SingleLine(true))
 		refreshBtn := components.ButtonOf(components.ButtonStandard, "刷新模型", components.IconRefresh, func() {
 			if a.OnRefreshModels != nil {
 				a.OnRefreshModels()
@@ -175,7 +175,7 @@ func settingsModelSection(m *Model, a Actions) {
 							}
 							return components.TonePending
 						}, components.GlyphSm)
-						ui.Text(modelID).Style(s.Font(components.FontMono), s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.Grow(1), s.SingleLine(true), s.MinWidth(0))
+						ui.Text(modelID).Style(components.BodyPlainText, s.Font(components.FontMono), s.Grow(1), s.SingleLine(true), s.MinWidth(0))
 						ui.Show(isCurrent, func() {
 							components.Badge("当前默认", components.ToneDone).Style(components.MotionAppear)
 						}, func() {
@@ -217,7 +217,7 @@ func settingsModelSection(m *Model, a Actions) {
 		// 额度提示：验证前就说清楚，不是失败后才说。
 		ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.Align(s.Start)).Children(func() {
 			components.Icon(components.IconInfo, components.IconSm, components.Text3Color).Style(s.MarginTop(components.Space2XS))
-			ui.Text("验证会发起一次简短推理请求，可能消耗账号额度。").Style(s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption), s.TextColor(components.Text3Color))
+			ui.Text("验证会发起一次简短推理请求，可能消耗账号额度。").Style(components.CaptionText)
 		})
 		ui.Show(func() bool { return st().VerifyingModel }, func() {
 			components.Status("正在验证…", components.ToneRunning).Style(components.MotionAppear)
@@ -262,7 +262,7 @@ func settingsModelSection(m *Model, a Actions) {
 			}
 			return "未配置（本地回退）"
 		}
-		ui.Text(current).Tooltip(current).Style(s.MaxWidth(settingsNavWidth), s.Font(components.FontMono), s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.SingleLine(true))
+		ui.Text(current).Tooltip(current).Style(s.MaxWidth(settingsNavWidth), components.MonoText, s.SingleLine(true))
 	}, func() {
 		ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
 			ui.TextInput(m.SettingsAuxModel).

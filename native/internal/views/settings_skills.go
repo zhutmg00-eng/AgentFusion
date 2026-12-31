@@ -67,7 +67,7 @@ func settingsSkillsSection(m *Model, a Actions) {
 	skillsMemo := ui.NewMemoFunc(func() []SkillInfo { return m.Settings.Get().Skills }, func(a, b []SkillInfo) bool { return slices.EqualFunc(a, b, skillInfoEqual) })
 	settingsGroupHeader("已加载技能", func() {
 		ui.Text(func() string { return fmt.Sprintf("共 %d 个", len(skillsMemo.Get())) }).
-			Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
+			Style(components.CaptionText)
 		scanBtn := components.SubtleButton("重新扫描", func() {
 			if a.OnRefreshSkills != nil {
 				a.OnRefreshSkills()
@@ -104,7 +104,7 @@ func settingsSkillsSection(m *Model, a Actions) {
 	proposalsMemo := ui.NewMemoFunc(func() []SkillProposal { return m.Settings.Get().SkillProposals }, func(a, b []SkillProposal) bool { return slices.EqualFunc(a, b, skillProposalEqual) })
 	settingsGroupHeader("技能提案", func() {
 		ui.Text(func() string { return fmt.Sprintf("共 %d 条", len(proposalsMemo.Get())) }).
-			Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
+			Style(components.CaptionText)
 	})
 
 	ui.Show(func() bool { return st().SkillReport != nil }, func() {
@@ -157,7 +157,7 @@ func settingsSkillsSection(m *Model, a Actions) {
 						}
 					})
 					if p.Body != "" {
-						ui.Text(p.Body).Style(s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption), s.TextColor(components.Text2Color), s.SingleLine(true), s.MinWidth(0)).
+						ui.Text(p.Body).Style(components.CaptionText, s.SingleLine(true), s.MinWidth(0)).
 							Tooltip(func() string {
 								if len([]rune(p.Body)) > 60 {
 									return p.Body

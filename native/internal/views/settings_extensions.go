@@ -122,7 +122,7 @@ func settingsExtensionsSection(m *Model, a Actions) {
 
 	settingsGroupHeader("MCP 服务器", func() {
 		ui.Text(func() string { return mcpSummary(st().MCP) }).
-			Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
+			Style(components.CaptionText)
 		reloadBtn := components.SubtleButton("重载 MCP", func() {
 			if a.OnReloadMCP != nil {
 				a.OnReloadMCP()
@@ -153,7 +153,7 @@ func settingsExtensionsSection(m *Model, a Actions) {
 						// 第二行：传输方式与工具数；出错时改为显示错误（单行 + 完整 Tooltip）。
 						if srv.LastError != "" {
 							ui.Text(srv.LastError).Style(
-								s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption),
+								components.CaptionText,
 								s.TextColor(components.FailedTextColor), s.SingleLine(true), s.MinWidth(0),
 							).Tooltip(srv.LastError)
 						} else {
@@ -227,7 +227,7 @@ func settingsExtensionsSection(m *Model, a Actions) {
 
 	settingsGroupHeader("插件", func() {
 		ui.Text(func() string { return pluginSummary(st().Plugins) }).
-			Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
+			Style(components.CaptionText)
 		reloadBtn := components.SubtleButton("重载插件", func() {
 			if a.OnReloadPlugins != nil {
 				a.OnReloadPlugins()
@@ -265,7 +265,7 @@ func settingsExtensionsSection(m *Model, a Actions) {
 							line = p.Description + " · " + counts
 						}
 						ui.Text(line).Style(
-							s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption),
+							components.CaptionText,
 							s.TextColor(components.Text2Color), s.SingleLine(true), s.MinWidth(0),
 						).Tooltip(line)
 					})

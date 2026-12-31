@@ -65,7 +65,7 @@ func settingsApprovalSection(m *Model, a Actions) {
 			components.Status("正在保存…", components.ToneRunning).Style(components.MotionAppear)
 		})
 		ui.Text(func() string { return "当前：" + approvalModeLabel(st().ApprovalMode) }).
-			Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
+			Style(components.CaptionText)
 	})
 
 	ui.Column().Style(s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {

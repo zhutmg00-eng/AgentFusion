@@ -26,9 +26,30 @@ var mdOptions = markdown.Options{
 		Strong:         components.TextColor,
 		Link:           components.AccentTextColor,
 		LinkUnderline:  true,
+		StrongWeight:   components.WeightStrong,
 		CodeFont:       components.FontMono,
 		Code:           components.CodeTextColor,
 		CodeBackground: components.InlineCodeBgColor,
+		// 排版节奏（DESIGN_TOKENS §13.5）：标题全部半粗、落在字阶上；段距、列表、代码与表格的 em 值
+		// 都来自 components 令牌。
+		CodeSize:          components.MarkdownCodeSize,
+		CodeLineHeight:    components.MarkdownCodeLineHeight,
+		InlineCodeMargin:  components.MarkdownCodeMargin,
+		InlineCodePadding: components.MarkdownCodePadding,
+		BlockSpacing:      components.MarkdownBlockSpacing,
+		ItemSpacing:       components.MarkdownItemSpacing,
+		ListIndent:        components.MarkdownListIndent,
+		QuoteBarWidth:     components.MarkdownQuoteBarWidth,
+		QuoteText:         components.Text2Color,
+		TableCellPadding:  components.MarkdownCellPadding,
+		Headings: [6]markdown.HeadingStyle{
+			mdHeading(components.MarkdownH1Size, components.TextColor),
+			mdHeading(components.MarkdownH2Size, components.TextColor),
+			mdHeading(components.MarkdownH3Size, components.TextColor),
+			mdHeading(components.MarkdownH4Size, components.TextColor),
+			mdHeading(components.MarkdownH5Size, components.TextColor),
+			mdHeading(components.MarkdownH6Size, components.Text2Color),
+		},
 		// 代码块与表格：浅底 + 发丝线，不画深色框（ui-polish-2）。表头只比正文底深半档，
 		// 引用竖条与分隔线同一档发丝色。
 		CodeBlockBackground: components.CodeBgColor,
@@ -45,6 +66,14 @@ var mdOptions = markdown.Options{
 		Fade:    components.DurationTextFade,
 		CatchUp: components.DurationTextCatchUp,
 	},
+}
+
+// mdHeading 是一级 Markdown 标题：半粗（不用 Bold），上下留白取令牌。
+func mdHeading(size float32, c markdown.Color) markdown.HeadingStyle {
+	return markdown.HeadingStyle{
+		Size: size, Weight: components.WeightStrong, Color: c,
+		Top: components.MarkdownHeadingTop, Bottom: components.MarkdownHeadingBottom,
+	}
 }
 
 // mdChunkOptions 是完成态（含分块）正文的 Markdown 选项：启用 ShareSelection，

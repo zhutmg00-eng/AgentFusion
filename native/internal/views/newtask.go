@@ -159,7 +159,7 @@ func newTaskPanel(m *Model, a Actions) {
 			ui.Column().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(headingHeight+components.SpaceXL-ambientHeight/2), s.Align(s.Center), components.MotionFade).IgnoreInput(true).Children(func() {
 				components.AmbientLight(components.AmbientLightOptions{Width: ambientWidth, Height: ambientHeight})
 			})
-			ui.Text("今天想做点什么？").Style(s.FontSize(components.FontSizeTitle), s.FontWeight(s.Bold), s.Height(headingHeight), s.LineHeight(components.LineHeightSnug), s.AlignSelf(s.Center), s.TextColor(components.TextColor))
+			ui.Text("今天想做点什么？").Style(components.DisplayText, s.Height(headingHeight), s.AlignSelf(s.Center))
 			ta = newTaskInputCard(m, a, submit, draft, canCreate)
 		})
 		ui.Show(func() bool { return m.NewTaskError.Get() != "" }, func() { inlineMessage(func() string { return m.NewTaskError.Get() }, components.ToneFailed) })
@@ -193,7 +193,7 @@ func newTaskInputCard(m *Model, a Actions, submit func(), draft *ui.Memo[message
 		ta.Label("新对话输入")
 		chatEnterToSubmit(ta, submit) // Enter 发送 / Shift+Enter 换行 / 组合输入期间不发送
 		ta.Style(
-			s.MinHeight(promptMinHeight), s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightBody),
+			s.MinHeight(promptMinHeight), s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightInput),
 			s.MarginY(components.SpaceL), s.Padding(0, components.SpaceXL),
 			s.Background(s.Transparent), s.TextColor(components.TextColor), s.BorderWidth(0),
 			s.Width(s.Fill),
@@ -262,8 +262,8 @@ func attachmentChip(m *Model, att Attachment) {
 		s.MinWidth(0), s.MaxWidth(attachmentMaxWidth), components.MotionAppear,
 	).Children(func() {
 		components.Icon(components.FileIcon(name), components.IconMd, components.Text2Color)
-		ui.Text(name).Tooltip(name).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.SingleLine(true), s.MinWidth(0))
-		components.MonoSmall(attachmentSizeLabel(size))
+		ui.Text(name).Tooltip(name).Style(components.BodyPlainText, s.SingleLine(true), s.MinWidth(0))
+		components.Numeric(attachmentSizeLabel(size))
 		rm := components.IconButton("移除 "+name, components.IconDismiss, func() {
 			cur := m.NewTaskInputs.Peek()
 			for i, item := range cur {
@@ -327,7 +327,7 @@ func newTaskInbox(m *Model, a Actions) {
 		ui.Column().Style(s.PaddingTop(components.SpaceM), s.Gap(components.SpaceXS), s.MinHeight(0)).Children(func() {
 			ui.Row().Style(components.HRow, s.AlignSelf(s.Center), s.Shrink(0)).Children(func() {
 				ui.Button("").Label("等你处理").Tooltip("展开或收起全部项目的待办").OnClick(func() { open.Set(!open.Peek()) }).Style(components.ListRow, components.HRow, s.PaddingX(components.SpaceS), s.Height(components.ControlHeight)).Children(func() {
-					ui.Text("等你处理").Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text2Color))
+					ui.Text("等你处理").Style(components.BodySecondaryText)
 					components.MetaCount(func() int { return len(entries.Get()) })
 					ui.Show(open, func() { components.Icon(components.IconChevU, components.IconMd, components.MetaColor) }, func() { components.Icon(components.IconChevD, components.IconMd, components.MetaColor) })
 				})

@@ -88,7 +88,7 @@ func markdownChip(m *Model, draft *ui.Memo[messageDraft]) {
 				}
 				return "长文本.md"
 			})
-			components.MonoSmall(func() string { return attachmentSizeLabel(len(draft.Get().markdown)) })
+			components.Numeric(func() string { return attachmentSizeLabel(len(draft.Get().markdown)) })
 			ui.Show(func() bool { return m.Markdown.Get() != "" }, func() {
 				components.IconButton("移除粘贴的长文本", components.IconDismiss, func() {
 					m.Markdown.Set("")
@@ -96,7 +96,7 @@ func markdownChip(m *Model, draft *ui.Memo[messageDraft]) {
 			})
 		})
 		ui.Show(func() bool { return len(draft.Get().markdown) > maxMarkdownBytes }, func() {
-			ui.Text("长文本超过 2 MB，请分次发送。").Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.FailedTextColor))
+			ui.Text("长文本超过 2 MB，请分次发送。").Style(components.CaptionText, s.TextColor(components.FailedTextColor))
 		})
 	})
 }

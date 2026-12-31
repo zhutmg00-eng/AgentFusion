@@ -184,10 +184,10 @@ func startingPage(dataRoot *ui.Signal[string]) {
 		s.Width(s.Fill), s.Height(s.Fill), s.Gap(components.SpaceM),
 		s.Align(s.Center), s.Justify(s.Center),
 	).Children(func() {
-		ui.Text("AgentFusion").Style(s.FontSize(components.FontSizeTitle), s.FontWeight(s.Semibold), s.TextColor(components.TextColor))
+		ui.Text("AgentFusion").Style(components.DisplayText)
 		components.Status("正在启动服务…", components.ToneRunning)
 		ui.Text(func() string { return "数据目录：" + dataRoot.Get() }).
-			Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text3Color))
+			Style(components.BodyPlainText, s.TextColor(components.Text3Color))
 	})
 }
 
@@ -204,16 +204,16 @@ func errorPage(failure *ui.Signal[Failure], retry, exit func()) {
 					return f.Title
 				}
 				return "启动失败"
-			}).Style(s.FontSize(components.FontSizeSubtitle), s.FontWeight(s.Semibold), s.TextColor(components.TextColor))
+			}).Style(components.SubtitleText)
 			ui.Text(func() string { return failure.Get().Detail }).
-				Selectable().Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text2Color))
+				Selectable().Style(components.BodySecondaryText)
 			ui.Text(func() string { return "数据目录：" + failure.Get().DataRoot }).
-				Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text3Color))
+				Style(components.BodyPlainText, s.TextColor(components.Text3Color))
 			ui.Show(func() bool { return strings.TrimSpace(failure.Get().Stderr) != "" }, func() {
 				components.Rule()
 				components.SectionLabel("服务日志（末尾）")
 				ui.Text(func() string { return failure.Get().Stderr }).
-					Selectable().Style(s.Font(components.FontMono), s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
+					Selectable().Style(components.MonoText)
 			})
 		})
 		ui.Row().Style(components.HRow).Children(func() {

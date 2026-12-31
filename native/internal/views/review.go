@@ -120,7 +120,7 @@ func reviewPage(m *Model, a Actions, rs *reviewState) {
 			s.BorderWidth(0, 0, 1, 0), s.BorderColor(components.DividerColor),
 		).Children(func() {
 			components.StatusDot(components.ToneReview, components.DotSize)
-			ui.Text("审阅队列").Style(s.FontSize(components.FontSizeCaption), s.FontWeight(s.Semibold), s.TextColor(components.Text2Color), s.NoWrap(true))
+			ui.Text("审阅队列").Style(components.CaptionStrongText, s.NoWrap(true))
 			ui.Text(func() string {
 				n := len(queue.Get())
 				switch {
@@ -276,14 +276,14 @@ func verdictCard(m *Model) {
 	// ui-restraint：结论不是卡片，是直接排版的正文，上面一行「交付结论」+ 灰色计数。
 	ui.Column().Style(s.Padding(components.SpaceXS, 0, components.SpaceXS, 0), s.Gap(components.SpaceS), s.MinWidth(0), s.Shrink(0)).Label("交付结论").Children(func() {
 		ui.Row().Style(components.HRow, s.Gap(components.SpaceSPlus)).Children(func() {
-			components.BodyLarge("交付结论").Style(s.FontWeight(s.Semibold), s.Grow(1))
+			components.BodyLarge("交付结论").Style(s.Grow(1))
 			ui.Text(stats.Get).Style(components.MetaText, s.NoWrap(true))
 		})
 		ui.Show(func() bool { return conclusion.Get() == "" }, func() {
 			components.Muted("暂无结论")
 		}, func() {
 			ui.Dynamic(func() {
-				markdown.View(conclusion.Get(), &reviewMdOptions)
+				markdown.View(AlignNumericTables(conclusion.Get()), &reviewMdOptions)
 			})
 		})
 	})
@@ -462,12 +462,12 @@ func recapRow(b Block) {
 		components.StatusDot(b.Status.Tone(), components.DotSize)
 		ui.Text(kind).Style(components.MetaText,
 			s.Width(components.Space4XL), s.Shrink(0))
-		ui.Text(name).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		ui.Text(name).Style(components.BodyPlainText, s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 		if b.Status != StatusDone {
 			ui.Text(b.Status.Label()).Style(components.MetaText)
 		}
 		if el := b.ElapsedLabel(); el != "" {
-			components.Mono(el).Style(s.TextColor(components.MetaColor))
+			components.Numeric(el)
 		}
 	})
 }

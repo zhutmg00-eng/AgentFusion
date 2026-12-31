@@ -130,11 +130,11 @@ func settingsSidebar(m *Model, a Actions) {
 				}
 				components.NavigationIcon(settingsSectionIcon(sec.Section), selected, tint)
 				ui.Text(sec.Label).Style(
-					s.FontSize(components.FontSizeBody), s.TextColor(tint), s.Grow(1), s.SingleLine(true), s.MinWidth(0),
-					s.When(selected, s.FontWeight(s.Semibold)),
+					components.BodyPlainText, s.TextColor(tint), s.Grow(1), s.SingleLine(true), s.MinWidth(0),
+					s.When(selected, s.FontWeight(components.WeightMedium)),
 				)
 				if !sec.Active {
-					components.Tag("下阶段").Style(s.FontSize(components.FontSizeMonoSmall), s.TextColor(components.Text3Color))
+					components.Tag("下阶段").Style(s.FontSize(components.FontSizeMicro))
 				}
 			})
 		}
@@ -146,7 +146,7 @@ func settingsPageTitle(title, desc string) {
 	ui.Column().Style(s.Gap(components.SpaceXS), s.PaddingBottom(components.SpaceS)).Children(func() {
 		components.Subtitle(title)
 		if desc != "" {
-			ui.Text(desc).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody), s.TextColor(components.Text2Color))
+			ui.Text(desc).Style(components.BodySecondaryText)
 		}
 	})
 }
@@ -208,7 +208,7 @@ func inlineMessage(text func() string, tone components.Tone) {
 		s.Radius(components.RadiusControl), s.Shrink(0), components.MotionAppear,
 	).Children(func() {
 		components.Glyph(tone, components.GlyphMd).Style(s.MarginTop(glyphBaselineNudge))
-		ui.Text(text).Selectable().Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
+		ui.Text(text).Selectable().Style(components.BodyPlainText,
 			s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0))
 	})
 }

@@ -15,7 +15,7 @@ func Shell(toolbar, content func()) {
 	c.Root().Style(s.When(vibrant.Get, s.Background(s.Transparent)))
 	ui.Column().Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-		s.Font(components.FontUI), s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor),
+		s.Font(components.FontUI), components.BodyPlainText,
 		s.Background(components.MicaColor),
 		s.When(vibrant.Get, s.Background(s.Transparent)),
 	).Children(func() {
@@ -109,11 +109,11 @@ func (p panelLayout) toolbar(m *Model) {
 	ui.Row().Style(components.HRow, s.PaddingX(components.Space2XL), s.Grow(1), s.MinWidth(0)).Children(func() {
 		ui.Show(func() bool { return project() != "" }, func() {
 			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.Shrink(0)).Children(func() {
-				ui.Text(project).Tooltip(project).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.MetaColor), s.SingleLine(true), s.MaxWidth(components.NavPaneWidth))
-				ui.Text("/").Style(s.FontSize(components.FontSizeBody), s.TextColor(components.MetaColor))
+				ui.Text(project).Tooltip(project).Style(components.BodyPlainText, s.TextColor(components.MetaColor), s.SingleLine(true), s.MaxWidth(components.NavPaneWidth))
+				ui.Text("/").Style(components.BodyPlainText, s.TextColor(components.MetaColor))
 			})
 		})
-		components.BodyText(title).Tooltip(title).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.FontWeight(s.Medium))
+		components.BodyText(title).Tooltip(title).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.FontWeight(components.WeightMedium))
 		ui.Show(func() bool { return m.Detail.Get() != nil && !m.ArtifactsOpen() }, func() {
 			components.DynamicQuietStatus(
 				func() string { return m.Detail.Get().StatusLabel() },

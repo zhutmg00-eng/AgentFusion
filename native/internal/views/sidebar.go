@@ -128,7 +128,7 @@ func (n navCtx) navItem(label string, icon components.IconName, selected func() 
 		navItemStyle, s.When(selected, components.ListRowSelected),
 	).Children(func() {
 		components.Icon(icon, components.IconMd, components.Text2Color)
-		ui.Text(label).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		ui.Text(label).Style(components.BodyPlainText, s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.When(selected, s.FontWeight(components.WeightMedium)))
 		if trailing != nil {
 			trailing()
 		}
@@ -143,7 +143,7 @@ func (n navCtx) pane() {
 	).Hidden(n.hidden).Children(func() {
 		// 自然对话化 §01「把『新任务』改为『新对话』」：入口文案与面板标题一致。
 		n.navItem("新对话", components.IconAdd, n.newTaskSelected, n.newTask, func() {
-			ui.Text("Ctrl+N").Style(components.MetaText, s.NoWrap(true))
+			ui.Text("Ctrl+N").Style(components.MetaText, components.NumericText, s.NoWrap(true))
 		}).KeyShortcuts(ui.Cmd, ui.KeyN)
 		n.navItem("审阅队列", components.IconReview, n.rs.open.Get, func() { openReview(m, n.a, n.rs) }, func() {
 			ui.Show(func() bool { return n.queueLen.Get() > 0 }, func() {
@@ -158,7 +158,7 @@ func (n navCtx) pane() {
 			ui.Text("最近会话").Style(components.MetaText)
 			ui.Spacer()
 			projectFilter(m).Style(s.MaxWidth(projectFilterMaxWidth), s.BorderWidth(0), s.Background(s.Transparent),
-				s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.MinHeight(navSubRowHeight))
+				components.CaptionText, s.MinHeight(navSubRowHeight))
 		})
 
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(components.SpaceM)).Children(func() {
@@ -264,8 +264,9 @@ func (n navCtx) taskRow(item SessionSummary, g TaskGroup) {
 		taskRowStyle, s.When(selected, components.ListRowSelected),
 	).Children(func() {
 		components.QuietDot(tone, components.DotSize)
-		ui.Text(item.Title).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
+		ui.Text(item.Title).Style(components.BodyPlainText,
 			s.SingleLine(true), s.Grow(1), s.MinWidth(0), components.MotionStatus,
+			s.When(selected, s.FontWeight(components.WeightMedium)),
 			s.TextColor(func() s.Color {
 				if selected() {
 					return components.TextColor
@@ -274,7 +275,7 @@ func (n navCtx) taskRow(item SessionSummary, g TaskGroup) {
 			}))
 		if trailing != "" {
 			// 「需要处理」（异常 / 失败）用柔和红字，其余行尾状态与时间仍是灰字。
-			ui.Text(trailing).Style(components.MetaText, s.NoWrap(true), s.Shrink(0),
+			ui.Text(trailing).Style(components.MetaText, components.NumericText, s.NoWrap(true), s.Shrink(0),
 				s.When(item.State == StateNeedsAttention && item.Approvals == 0, s.TextColor(components.FailedTextColor)))
 		}
 	})

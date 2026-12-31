@@ -72,7 +72,7 @@ func settingsSubagentsSection(m *Model, a Actions) {
 
 	settingsGroupHeader("子代理档案", func() {
 		ui.Text(func() string { return fmt.Sprintf("共 %d 个", len(profilesMemo.Get())) }).
-			Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
+			Style(components.CaptionText)
 		refreshBtn := components.SubtleButton("刷新", func() {
 			if a.OnRefreshSubagents != nil {
 				a.OnRefreshSubagents()
@@ -101,18 +101,18 @@ func settingsSubagentsSection(m *Model, a Actions) {
 						})
 						if p.Description != "" {
 							ui.Text(p.Description).Style(
-								s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption),
+								components.CaptionText,
 								s.TextColor(components.Text2Color), s.SingleLine(true), s.MinWidth(0),
 							).TooltipTruncated()
 						}
 					})
 					ui.Column().Style(s.Shrink(0), s.Gap(components.GapTight), s.Align(s.End)).Children(func() {
 						ui.Text(subagentToolsSummary(p.Tools)).Style(
-							s.FontSize(components.FontSizeCaption), s.LineHeight(components.LineHeightCaption),
+							components.CaptionText,
 							s.TextColor(components.Text2Color), s.SingleLine(true),
 						).TooltipTruncated()
 						ui.Text(subagentModelLine(p)).Style(
-							s.Font(components.FontMono), s.FontSize(components.FontSizeMonoSmall), s.LineHeight(components.LineHeightCompact),
+							components.MonoSmallText,
 							s.TextColor(components.Text2Color), s.SingleLine(true),
 						)
 					})

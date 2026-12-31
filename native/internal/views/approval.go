@@ -63,8 +63,8 @@ func approvalBar(m *Model, a Actions) {
 		).Children(func() {
 			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
 				components.Icon(components.IconWarn, components.IconMd, components.AmberColor)
-				ui.Text(title).Tooltip(title).Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody),
-					s.TextColor(components.TextColor), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+				ui.Text(title).Tooltip(title).Style(components.BodyMediumText,
+					s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 				ui.Spacer()
 				ui.Show(func() bool { return len(pending.Get()) > 1 }, func() {
 					ui.Row().Style(components.HRow, s.Gap(0), components.MotionAppear).Children(func() {
@@ -74,7 +74,7 @@ func approvalBar(m *Model, a Actions) {
 						prev.Disabled(func() bool { return idx.Get() == 0 })
 						ui.Text(func() string {
 							return itoa(idx.Get()+1) + " / " + itoa(len(pending.Get()))
-						}).Style(components.MetaText, s.NoWrap(true), s.Font(components.FontLatin)).
+						}).Style(components.MetaText, s.NoWrap(true), components.NumericText).
 							ContentTransition(ui.ContentTransition{Numeric: true, Animation: components.SpringBase})
 						next := components.IconButton("下一条审批", components.IconChevR, func() {
 							page.Set(min(len(pending.Peek())-1, idx.Peek()+1))

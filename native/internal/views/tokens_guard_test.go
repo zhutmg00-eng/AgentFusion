@@ -35,3 +35,32 @@ func TestViewsUseColorTokens(t *testing.T) {
 		}
 	}
 }
+
+// TestViewsTypeTokens：视图的排版只走 components 字阶令牌（DESIGN_TOKENS §13）。
+// 违规：s.Bold（标题最高 Semibold）、数字字面量的字号 / 行高 / 字距 / 固定行高、s.Font 写字符串族名
+// （字体栈只用 components.FontUI / FontLatin / FontMono）。
+func TestViewsTypeTokens(t *testing.T) {
+	re := regexp.MustCompile(`s\.Bold\b|s\.(FontSize|LineHeight|LetterSpacing|FixedLineHeight)\(\s*[-0-9.]|s\.Font\(\s*"|FontWeight\(\s*[0-9]`)
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range files {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(src), "\n") {
+			code := line
+			if j := strings.Index(code, "//"); j >= 0 {
+				code = code[:j]
+			}
+			if re.MatchString(code) {
+				t.Errorf("%s:%d 视图里写了排版魔法数或 Bold，应改用 components 字阶令牌：%s", p, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+}

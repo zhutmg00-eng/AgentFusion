@@ -265,7 +265,7 @@ func chatRowView(m *Model, r chatRow, folds *foldSet, hold func()) {
 				s.Padding(components.WashPadY, components.WashPadX), s.Gap(components.SpaceXS), s.Shrink(0),
 			).Children(func() {
 				ui.Text("我的要求").Unselectable().Style(components.MetaText)
-				ui.Text(r.Row.Block.Body).Selectable().Style(s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightReading), s.TextColor(components.TextColor))
+				ui.Text(r.Row.Block.Body).Selectable().Style(components.ReadingText)
 			})
 		})
 	case chatFold:
@@ -348,7 +348,7 @@ func chatTextRow(m *Model, r chatRow) {
 				)
 			}, func() {
 				if r.Row.Block.Body != "" {
-					markdown.View(r.Row.Block.Body, &mdChunkOptions)
+					markdown.View(AlignNumericTables(r.Row.Block.Body), &mdChunkOptions)
 				}
 			})
 		})

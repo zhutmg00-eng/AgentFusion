@@ -146,7 +146,7 @@ func recapCardBody(m *Model, a Actions, r *Recap) {
 	collapsed := ui.NewSignal(false)
 	ui.Column().Style(components.WashSurface, s.Padding(components.SpaceM, components.SpaceXL), s.Gap(components.SpaceS), s.Shrink(0), s.MinWidth(0), components.MotionAppear).Label("会话回顾").Children(func() {
 		ui.Row().Style(components.HRow).Children(func() {
-			ui.Text("上次做到哪了").Style(s.FontSize(components.FontSizeBodyLarge), s.FontWeight(s.Bold), s.TextColor(components.TextColor))
+			ui.Text("上次做到哪了").Style(components.HeadingText)
 			if r.Stale {
 				components.Muted("截至上次整理")
 			}
@@ -192,8 +192,8 @@ func recapCardBody(m *Model, a Actions, r *Recap) {
 }
 
 func recapItemRow(a Actions, sec RecapSection, item RecapItem) {
-	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(components.SpaceM), s.MinWidth(0), s.PaddingY(components.SpaceXS)).Children(func() {
-		ui.Text(sec.String()).Style(s.FontSize(components.FontSizeBody), s.FontWeight(s.Bold), s.Width(recapLabelWidth), s.Shrink(0), s.TextColor(components.TextColor), s.LineHeight(components.LineHeightReading))
+	ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Baseline), s.Gap(components.SpaceM), s.MinWidth(0), s.PaddingY(components.SpaceXS)).Children(func() {
+		ui.Text(sec.String()).Style(components.BodyStrongText, s.Width(recapLabelWidth), s.Shrink(0))
 		text := item.Text
 		if sec == RecapNext && !item.User {
 			text = "建议：" + text
@@ -207,7 +207,7 @@ func recapItemRow(a Actions, sec RecapSection, item RecapItem) {
 		}
 		linked := (item.ArtifactID != "" && a.OnRecapJumpArtifact != nil) || (item.Ref > 0 && a.OnRecapJump != nil)
 		body := func() {
-			ui.Text(text).Style(s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightReading), s.TextColor(components.TextColor), s.MinWidth(0), s.Grow(1), s.Basis(0))
+			ui.Text(text).Style(components.ReadingText, s.MinWidth(0), s.Grow(1), s.Basis(0))
 			if item.ArtifactName != "" {
 				ui.Text(item.ArtifactName).Tooltip(item.ArtifactName).Style(components.MetaText, s.SingleLine(true), s.MaxWidth(chipTextMaxWidth))
 			}

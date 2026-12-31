@@ -83,7 +83,7 @@ func settingsMemorySection(m *Model, a Actions) {
 	settingsGroupHeader("记忆条目", func() {
 		ui.Show(func() bool { return memoryStatsCaption(st()) != "" }, func() {
 			ui.Text(func() string { return memoryStatsCaption(st()) }).
-				Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
+				Style(components.CaptionText)
 		})
 		refreshBtn := components.SubtleButton("刷新", func() {
 			if a.OnRefreshMemory != nil {
@@ -121,7 +121,7 @@ func settingsMemorySection(m *Model, a Actions) {
 			m.SettingsMemoryPinDraft.Set(!m.SettingsMemoryPinDraft.Peek())
 		}).Style(
 			s.Checked(s.Background(components.SubtleColor), s.BorderColor(components.StrokeStrongColor), s.TextColor(components.AccentTextColor)),
-			s.When(func() bool { return m.SettingsMemoryPinDraft.Get() }, s.FontWeight(s.Semibold)),
+			s.When(func() bool { return m.SettingsMemoryPinDraft.Get() }, s.FontWeight(components.WeightStrong)),
 		)
 	}, func() {
 		ui.TextArea(m.SettingsMemoryDraft).Placeholder("输入要记住的内容…").Lines(2, 6).Label("新增记忆内容")
@@ -150,7 +150,7 @@ func settingsMemorySection(m *Model, a Actions) {
 					ui.Show(func() bool { return !editing(e.ID) }, func() {
 						// 竖直居中：文字、标签与 32 DIP 按钮同一条中线（顶对齐时标签比按钮高出半格）。
 						ui.Row().Style(components.HRow, s.Align(s.Center), s.MinWidth(0)).Children(func() {
-							ui.Text(e.Content).Selectable().Style(s.FontSize(components.FontSizeBody), s.LineHeight(components.LineHeightBody), s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0))
+							ui.Text(e.Content).Selectable().Style(components.BodyPlainText, s.Grow(1), s.MinWidth(0))
 							if e.Pinned {
 								components.Badge("置顶", components.ToneDone)
 							}

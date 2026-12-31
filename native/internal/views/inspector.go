@@ -45,7 +45,7 @@ func inspectorCard(title string, icon components.IconName, tint s.Color, count f
 	).Label(title).Children(func() {
 		ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
 			components.Icon(icon, components.IconMd, tint)
-			ui.Text(title).Style(s.FontSize(components.FontSizeBody), s.FontWeight(s.Semibold), s.TextColor(components.TextColor), s.Grow(1))
+			ui.Text(title).Style(components.BodyStrongText, s.Grow(1))
 			if count != nil {
 				ui.Show(func() bool { return count() > 0 }, func() {
 					components.MetaCount(count).Style(components.MotionAppear)
@@ -167,7 +167,7 @@ func ledgerRow(label string, value, total func() int, tone components.Tone) {
 					return thousands(v) + " tokens"
 				}
 				return noData
-			}).Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color), s.NoWrap(true))
+			}).Style(components.CaptionText, components.NumericText, s.NoWrap(true))
 		})
 		ui.Show(func() bool { return value() > 0 && total() > 0 }, func() {
 			components.ProgressBar(func() float64 { return float64(value()) / float64(max(1, total())) }, tone, label+"占比")
@@ -207,8 +207,8 @@ func taskInfoBody(m *Model) {
 
 func infoRow(label string, value func() string) {
 	ui.Row().Style(components.HRow, s.Align(s.Start), s.MinWidth(0)).Children(func() {
-		ui.Text(label).Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text3Color), s.Width(components.Space4XL), s.Shrink(0))
-		ui.Text(value).Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0))
+		ui.Text(label).Style(components.CaptionText, s.Width(components.Space4XL), s.Shrink(0))
+		ui.Text(value).Style(components.CaptionText, s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0))
 	})
 }
 
@@ -249,9 +249,9 @@ func fileRow(f FileItem, a Actions) {
 		} else {
 			components.Glyph(fileTone(f.Status), components.GlyphMd)
 		}
-		ui.Text(f.Name).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+		ui.Text(f.Name).Style(components.BodyPlainText, s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 		if size := f.SizeLabel(); size != "" {
-			components.Mono(size)
+			components.Numeric(size)
 		}
 		if st := f.Status.Label(); st != "" {
 			components.Caption(st)

@@ -69,7 +69,7 @@ func settingsAboutSection(m *Model, a Actions) {
 			default:
 				return "暂时无法获取发布版本信息。"
 			}
-		}).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text2Color), components.MotionStatus)
+		}).Style(components.BodySecondaryText, components.MotionStatus)
 		ui.Show(func() bool { return st().UpdateChecked && st().ReleaseURL != "" }, func() {
 			ui.Dynamic(func() {
 				if u := st().ReleaseURL; u != "" {
@@ -94,10 +94,10 @@ func settingsAboutSection(m *Model, a Actions) {
 							tone = components.ToneFailed
 							lbl = "异常"
 						}
-						ui.Text(ms.Name).Style(s.Font(components.FontMono), s.FontSize(components.FontSizeCaption), s.TextColor(components.TextColor), s.Width(settingsModuleNameWidth))
+						ui.Text(ms.Name).Style(components.MonoText, s.TextColor(components.TextColor), s.Width(settingsModuleNameWidth))
 						components.Status(lbl, tone)
 						if ms.Detail != "" {
-							ui.Text(ms.Detail).Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.Text2Color))
+							ui.Text(ms.Detail).Style(components.CaptionText)
 						}
 					})
 				})
@@ -110,7 +110,7 @@ func settingsAboutSection(m *Model, a Actions) {
 			components.SectionLabel("模块错误")
 			ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0)).Children(func() {
 				ui.For(errorsMemo, func(e string) string { return e }, func(e string) {
-					ui.Text(e).Selectable().Style(s.FontSize(components.FontSizeCaption), s.TextColor(components.FailedTextColor))
+					ui.Text(e).Selectable().Style(components.CaptionText, s.TextColor(components.FailedTextColor))
 				})
 			})
 		})
@@ -119,8 +119,8 @@ func settingsAboutSection(m *Model, a Actions) {
 
 func aboutRow(label string, value func() string) {
 	ui.Row().Style(components.HRow, s.Align(s.Start)).Children(func() {
-		ui.Text(label).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text3Color), s.Width(settingsLabelWidth), s.Shrink(0))
-		ui.Text(value).Selectable().Style(s.Font(components.FontMono), s.FontSize(components.FontSizeBody), s.TextColor(components.TextColor), s.Grow(1), s.MinWidth(0))
+		ui.Text(label).Style(components.BodyPlainText, s.TextColor(components.Text3Color), s.Width(settingsLabelWidth), s.Shrink(0))
+		ui.Text(value).Selectable().Style(components.BodyPlainText, s.Font(components.FontMono), s.Grow(1), s.MinWidth(0))
 	})
 }
 

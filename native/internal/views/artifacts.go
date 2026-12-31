@@ -83,7 +83,7 @@ func ArtifactsPage(m *ArtifactsModel, a ArtifactsActions) func() {
 					ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Baseline), s.Gap(components.SpaceM), s.MinWidth(0)).Children(func() {
 						components.Title("产物")
 						ui.Show(hasAny, func() {
-							ui.Text(func() string { return artifactsSummary(m.Groups.Get(), pool.Get()) }).Style(components.MetaText, s.FontSize(components.FontSizeSmall))
+							ui.Text(func() string { return artifactsSummary(m.Groups.Get(), pool.Get()) }).Style(components.SmallText)
 						})
 					})
 					// 搜索 + 分组方式。没有任何成果时都不显示（空态只有一句说明）。
@@ -142,7 +142,7 @@ func artifactsHomeBody(m *ArtifactsModel, a ArtifactsActions, matched *ui.Memo[[
 					label := "查看全部"
 					ui.Button("").Label(label).Tooltip("查看 " + sec.Title + " 的全部成果").OnClick(func() { a.OnOpenProject(sec.ProjectID) }).
 						Style(artifactsLinkButton).Children(func() {
-						ui.Text(label).Style(s.FontSize(components.FontSizeSmall))
+						ui.Text(label).Style(components.SmallText, s.TextColor(components.TextColor))
 						components.Icon(components.IconChevR, components.IconSm, components.Text3Color)
 					})
 				} else if sec.More > 0 {

@@ -171,7 +171,7 @@ func composerToolbar(m *Model, a Actions, first bool, enabled *ui.Memo[bool], su
 				}
 				return "未绑定项目"
 			}
-			ui.Text(name).Tooltip(name).Style(s.FontSize(components.FontSizeBody), s.TextColor(components.Text2Color), s.MarginLeft(components.SpaceS), s.SingleLine(true), s.MaxWidth(projectNameWidth), s.MinWidth(0), s.Shrink(1))
+			ui.Text(name).Tooltip(name).Style(components.BodySecondaryText, s.MarginLeft(components.SpaceS), s.SingleLine(true), s.MaxWidth(projectNameWidth), s.MinWidth(0), s.Shrink(1))
 		}
 		readOnlySelect(m, a)
 		ui.Spacer()
@@ -258,7 +258,7 @@ func sessionComposer(m *Model, a Actions) {
 			ta = ui.TextArea(m.Draft).Lines(1, 6).Placeholder("继续这个话题…").OnPaste(m.pasteMarkdown).OnSubmit(submit)
 			ta.Label("补充要求")
 			chatEnterToSubmit(ta, submit)
-			ta.Style(s.MinHeight(composerInputMinHeight), s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightBody), s.MarginTop(components.SpaceM), s.MarginBottom(components.SpaceXS), s.Padding(0, components.SpaceXL), s.Background(s.Transparent), s.TextColor(components.TextColor), s.BorderWidth(0), s.Width(s.Fill))
+			ta.Style(s.MinHeight(composerInputMinHeight), s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightInput), s.MarginTop(components.SpaceM), s.MarginBottom(components.SpaceXS), s.Padding(0, components.SpaceXL), s.Background(s.Transparent), s.TextColor(components.TextColor), s.BorderWidth(0), s.Width(s.Fill))
 			ui.Show(func() bool { return draft.Get().markdown != "" }, func() { ui.Column().Style(s.PaddingX(components.SpaceL)).Children(func() { markdownChip(m, draft) }) })
 			composerToolbar(m, a, false, canSubmit, submit, stop)
 		})
