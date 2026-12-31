@@ -16,7 +16,8 @@ import (
 //   - Fusion Sans SC（汉字、中文标点、全角符号、注音）：Noto Sans SC 2.004 可变字体子集到
 //     《通用规范汉字表》8105 字 ∪ GB 2312，wght 收窄到 400–600。OFL 保留名 "Source" 不能用于
 //     修改版，所以改名（仓库原型里的 Fusion Sans SC 只有 1,719 字，这一版替换它）。
-//   - JetBrains Mono 2.304（代码、路径、模型 ID）：静态 Regular / Bold 子集。
+//   - JetBrains Mono NL 2.304（代码、路径、模型 ID）：无连字版静态 Regular / Bold 子集——代理输出的
+//     代码要逐字可读，<= 不能显示成 ≤。
 //
 // 字体栈只写具体族名（DEV_CONVENTIONS §2.3）：拉丁走 Inter，Inter 没有的字（汉字、全角
 // 标点、中文弯引号与省略号）按列表顺序落到 Fusion Sans SC，子集外的罕用字再落到系统的
@@ -29,7 +30,7 @@ const (
 	// FamilyInter / FamilyCJK / FamilyMono 是随包字体注册用的族名。视图不直接用它们，用下面的栈。
 	FamilyInter = "Inter"
 	FamilyCJK   = "Fusion Sans SC"
-	FamilyMono  = "JetBrains Mono"
+	FamilyMono  = "JetBrains Mono NL"
 
 	// FontUI 是界面与正文的字体栈，也是 ui.Theme.Font 与 Markdown 正文字体。
 	FontUI = FamilyInter + ", " + FamilyCJK + ", Microsoft YaHei UI"
@@ -37,7 +38,7 @@ const (
 	// 单列出来是为了语义——配合 NumericFeatures 用等宽数字。
 	FontLatin = FontUI
 	// FontMono 是等宽栈：代码、路径、模型 ID。Consolas 排在中文字体前，保证 JetBrains Mono
-	// 注册失败时首选仍是等宽字；代码里的汉字落到 Fusion Sans SC。
+	// NL 注册失败时首选仍是等宽字；代码里的汉字落到 Fusion Sans SC。
 	FontMono = FamilyMono + ", Consolas, " + FamilyCJK + ", Microsoft YaHei UI"
 )
 
@@ -50,8 +51,8 @@ var bundledFonts = []struct{ file, family string }{
 	{"fonts/Inter-Medium.ttf", FamilyInter},
 	{"fonts/Inter-SemiBold.ttf", FamilyInter},
 	{"fonts/FusionSansSC-VF.ttf", FamilyCJK},
-	{"fonts/JetBrainsMono-Regular.ttf", FamilyMono},
-	{"fonts/JetBrainsMono-Bold.ttf", FamilyMono},
+	{"fonts/JetBrainsMonoNL-Regular.ttf", FamilyMono},
+	{"fonts/JetBrainsMonoNL-Bold.ttf", FamilyMono},
 }
 
 var (

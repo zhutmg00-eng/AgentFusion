@@ -19,7 +19,8 @@
     子集到拉丁（含拼音声调字母）、希腊、西里尔、数字与标点、箭头与常用技术符号，
     保留全部 OpenType 特性（tnum、cv11、ss01、case……）。中文语境的弯引号、省略号、
     破折号不放进 Inter，让它们落到 Fusion Sans SC 的全角字形（见 CJK_PUNCT）。
-  - JetBrains Mono 2.304 静态 Regular / Bold：子集到拉丁、希腊、西里尔、制表符与箭头。
+  - JetBrains Mono NL 2.304 静态 Regular / Bold（NL = 无连字版）：子集到拉丁、希腊、西里尔、
+    制表符与箭头。代理输出的代码要逐字可读，<= != -> 不能被连字成 ≤ ≠ →。
 """
 from __future__ import annotations
 
@@ -126,6 +127,7 @@ def options() -> subset.Options:
 
 
 def do_subset(font: TTFont, unicodes: set[int], hinting: bool) -> None:
+    font.recalcTimestamp = False  # 同样的输入生成同样的字节，避免无意义的二进制改动
     opt = options()
     opt.hinting = hinting
     s = subset.Subsetter(opt)
@@ -175,9 +177,9 @@ def build_inter(src: Path) -> None:
 
 def build_mono(src: Path) -> None:
     for w in ("Regular", "Bold"):
-        font = TTFont(src / f"JetBrainsMono-{w}.ttf")
+        font = TTFont(src / f"JetBrainsMonoNL-{w}.ttf")
         do_subset(font, mono_unicodes(), hinting=True)
-        font.save(HERE / f"JetBrainsMono-{w}.ttf")
+        font.save(HERE / f"JetBrainsMonoNL-{w}.ttf")
 
 
 def main() -> None:

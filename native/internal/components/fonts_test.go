@@ -27,7 +27,7 @@ func TestRegisterFontsBundled(t *testing.T) {
 		}
 	}
 	if f := got[strings.ToLower(FamilyMono)]; !f.Monospaced {
-		t.Errorf("JetBrains Mono 应是等宽族")
+		t.Errorf("JetBrains Mono NL 应是等宽族")
 	}
 }
 
