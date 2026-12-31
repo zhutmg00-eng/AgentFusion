@@ -4,9 +4,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
-	"sync"
 	"testing"
 	"time"
 
@@ -21,44 +19,14 @@ import (
 //
 //	AF_SHOTS_DIR=/path/to/shots go test -count=1 -run TestShots ./internal/views/
 //
-// 字体：正式字体常量是 Windows 字体族（components.FontUI 等）。沙箱/CI 没有这些字体时，
-// 只在测试进程里注册 AF_FONT_DIR 下的 Noto Sans SC / JetBrains Mono。
-// Windows 默认使用系统字体目录的 Noto Sans SC 和 Consolas。找不到字体文件就跳过。
-
-var shotFontsOnce sync.Once
-var shotFontsErr error
+// 字体：与真机完全相同——调用 components.RegisterFonts 注册随包的 Inter / Fusion Sans SC /
+// JetBrains Mono（go:embed，DESIGN_TOKENS §13），截图 = 真机。不再从 AF_FONT_DIR 或系统
+// 目录借字体；注册失败直接判失败，不跳过（随包字体是产品的一部分）。
 
 func registerShotFonts(t *testing.T) {
 	t.Helper()
-	shotFontsOnce.Do(func() {
-		dir := os.Getenv("AF_FONT_DIR")
-		sansName, monoName := "NotoSansSC.ttf", "JetBrainsMono.ttf"
-		if dir == "" && runtime.GOOS == "windows" {
-			dir = filepath.Join(os.Getenv("SystemRoot"), "Fonts")
-			sansName, monoName = "NotoSansSC-VF.ttf", "consola.ttf"
-		} else if dir == "" {
-			dir = "/workspace/tools/fonts"
-		}
-		sans, err := os.ReadFile(filepath.Join(dir, sansName))
-		if err != nil {
-			shotFontsErr = err
-			return
-		}
-		mono, err := os.ReadFile(filepath.Join(dir, monoName))
-		if err != nil {
-			shotFontsErr = err
-			return
-		}
-		for _, fam := range []string{components.FontUI, components.FontLatin} {
-			if err := ui.RegisterFont(sans, fam); err != nil {
-				shotFontsErr = err
-				return
-			}
-		}
-		shotFontsErr = ui.RegisterFont(mono, components.FontMono)
-	})
-	if shotFontsErr != nil {
-		t.Skipf("截图字体不可用：%v", shotFontsErr)
+	if err := components.RegisterFonts(); err != nil {
+		t.Fatalf("随包字体注册失败：%v", err)
 	}
 }
 

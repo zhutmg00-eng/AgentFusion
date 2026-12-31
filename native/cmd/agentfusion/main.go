@@ -50,6 +50,12 @@ func main() {
 
 	parsed := parseFlags()
 
+	// 随包字体（Inter / Fusion Sans SC / JetBrains Mono）在建窗口前一次性注册（MyGo #4224
+	// 没有注销接口）。失败不致命：字体栈后面还有 Microsoft YaHei UI / Consolas。
+	if err := components.RegisterFonts(); err != nil {
+		log.Printf("agentfusion: %v（回退到系统字体）", err)
+	}
+
 	var (
 		mu     sync.Mutex
 		window *mygo.Window
