@@ -148,6 +148,7 @@ func (s BlockStatus) Tone() components.Tone {
 type Block struct {
 	// ParallelID 只由明确的 parallel 调用产生，在会话内唯一。RunID 用于匹配审批来源。
 	ParallelID, RunID string
+	Trace             *WorkerLog
 	ID                string
 	Kind              BlockKind
 	Status            BlockStatus

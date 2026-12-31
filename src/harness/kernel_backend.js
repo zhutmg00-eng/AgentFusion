@@ -241,6 +241,40 @@ export function kernelDbPath() {
   return path.join(DIRS.data, "kernel.db");
 }
 
+// Older harness logs omitted thinking deltas, but the matching task branch
+// can still have the model's display blocks. Match by session AND task, then
+// anchor each block to its own output or tool call. No provider metadata.
+export function restoreChildThinking(sessionId, run) {
+  if (!run?.events?.length || run.events.some((e) => e.type === "thinking") || !fs.existsSync(kernelDbPath())) return;
+  try {
+    const store = kernelStore();
+    const childId = "task:" + run.run_id;
+    const task = store.prepare("SELECT session_id FROM kernel_tasks WHERE id = ? AND thread_id = ?")
+      .get(run.run_id, sessionId);
+    if (task?.session_id !== childId) return;
+    const log = run.events.filter((e) => e.type !== "tool_update");
+    let cursor = 0;
+    for (const entry of store.getBranch(childId)) {
+      const msg = entry.payload?.message;
+      if (entry.kind !== "message" || msg?.role !== "assistant" || !Array.isArray(msg.content)) continue;
+      const thinking = msg.content.filter((b) => b.type === "thinking" && typeof b.text === "string").map((b) => b.text).join("\n");
+      if (!thinking) continue;
+      const tool = msg.content.find((b) => b.type === "tool_call");
+      const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
+      const at = log.findIndex((e, i) => i >= cursor && (
+        (text && e.type === "text_segment" && e.text?.trim() === text) ||
+        (tool?.id && e.type === "tool_start" && e.toolCallId === tool.id)
+      ));
+      if (at < 0) continue;
+      log.splice(at, 0, { type: "thinking", text: thinking });
+      cursor = at + 2;
+    }
+    run.events = log;
+  } catch (err) {
+    log.debug("child display history unavailable", err?.message || err);
+  }
+}
+
 /** The shared store for the kernel database (opened + migrated on first use). */
 function kernelStore() {
   const dbPath = kernelDbPath();
@@ -525,6 +559,10 @@ class KernelBackend {
     return pending.finally(() => {
       this._busy = Math.max(0, this._busy - 1);
     });
+  }
+
+  steer(text) {
+    return this._activeTurn?.turnRunner.steer(text) ?? false;
   }
 
   /**

@@ -18,10 +18,11 @@ type chatRowKind int
 
 const (
 	chatParallel chatRowKind = iota // 同一并行调用的子代理
-	chatUser                        // 用户消息（浅底块）
-	chatFold                        // 本回合已完成步骤合并行「已执行 N 个步骤」
-	chatStep                        // 进行中 / 失败 / 停止的步骤（当前动作，展开可见证据）
-	chatText                        // 助手正文（分块 Markdown；普通问答直接排版，无结论卡头）
+	chatWorker
+	chatUser // 用户消息（浅底块）
+	chatFold // 本回合已完成步骤合并行「已执行 N 个步骤」
+	chatStep // 进行中 / 失败 / 停止的步骤（当前动作，展开可见证据）
+	chatText // 助手正文（分块 Markdown；普通问答直接排版，无结论卡头）
 )
 
 // chatRow 是自然时间轴虚拟列表的一行。
@@ -126,6 +127,9 @@ func BuildChatRows(d *SessionDetail, liveID string, open func(key string) bool) 
 			seen[b.ParallelID] = true
 			flushFold()
 			out = append(out, chatRow{Key: "parallel:" + b.ParallelID, Kind: chatParallel, FoldKey: b.ParallelID, Turn: turn})
+		case b.Kind == KindSubagent && b.RunID != "":
+			flushFold()
+			out = append(out, chatRow{Key: "worker:" + b.RunID, Kind: chatWorker, FoldKey: b.RunID, Turn: turn})
 		case b.Kind == KindText && b.User:
 			flushFold()
 			turn++
@@ -280,6 +284,8 @@ func chatRowView(m *Model, r chatRow, folds *foldSet, hold func()) {
 			}
 			return "已执行 " + steps + " 个步骤 · " + digest
 		}, hold)
+	case chatWorker:
+		workerPanel(m, r.FoldKey, folds.get("worker/"+r.FoldKey), folds, hold)
 	case chatStep:
 		chatStepRow(r, hold)
 	case chatText:

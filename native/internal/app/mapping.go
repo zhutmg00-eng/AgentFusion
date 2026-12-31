@@ -183,12 +183,13 @@ func sessionToStateSnapshot(s *client.Session) state.SessionSnapshot {
 
 // messageMeta 是 assistant 消息 meta 里本视图关心的字段。
 type messageMeta struct {
-	TurnID   string          `json:"turn_id"`
-	Model    string          `json:"model"`
-	MS       int             `json:"ms"`
-	Error    string          `json:"error"`
-	Aborted  bool            `json:"aborted"`
-	Timeline []timelineEntry `json:"timeline"`
+	TurnID      string          `json:"turn_id"`
+	Model       string          `json:"model"`
+	MS          int             `json:"ms"`
+	Error       string          `json:"error"`
+	Aborted     bool            `json:"aborted"`
+	ChildStates []string        `json:"child_states"`
+	Timeline    []timelineEntry `json:"timeline"`
 }
 
 // timelineEntry 是服务端持久时间线的一条（src/harness/session.js _handleTurnEvent）。
@@ -201,6 +202,7 @@ type timelineEntry struct {
 	Mode        string   `json:"mode"`
 	OK          *bool    `json:"ok"`
 	MS          int      `json:"ms"`
+	Delivered   bool     `json:"delivered"`
 	SubrunIDs   []string `json:"subrun_ids"`
 }
 
@@ -225,6 +227,8 @@ func messageBlocksWithRuns(m state.Message, runs map[string]subrunView) []views.
 	var out []views.Block
 	for i, e := range meta.Timeline {
 		switch e.Type {
+		case "steering":
+			out = append(out, steeringBlock(fmt.Sprintf("%ssteer%d", base, i), e.Text, e.Delivered, true))
 		case "text":
 			if strings.TrimSpace(e.Text) == "" {
 				continue
@@ -274,9 +278,14 @@ func messageBlocksWithRuns(m state.Message, runs map[string]subrunView) []views.
 		if reason == "" {
 			reason = "已手动停止"
 		}
+		status, body := views.StatusFailed, "（本回合未完成："+reason+"）"
+		if meta.Aborted {
+			status = views.StatusStopped
+			body = stopSummary(reason, meta, runs)
+		}
 		out = append(out, views.Block{
-			ID: base + "err", Kind: views.KindText, Status: views.StatusFailed,
-			Body: "（本回合未完成：" + reason + "）",
+			ID: base + "err", Kind: views.KindText, Status: status,
+			Body: body,
 		})
 	}
 	return out
@@ -310,6 +319,10 @@ func liveBlocks(turn state.LiveTurn, streaming bool) (blocks []views.Block, stre
 	key := liveKey(turn)
 	sealed := 0
 	for i, item := range turn.Timeline {
+		if item.Type == "steering" {
+			blocks = append(blocks, steeringBlock(fmt.Sprintf("%ssteer%d", key, i), item.Text, item.Done, false))
+			continue
+		}
 		if item.Type == "text" {
 			blocks = append(blocks, views.Block{
 				ID: fmt.Sprintf("%sseal%d", key, sealed), Kind: views.KindText,
@@ -513,6 +526,7 @@ func detailSignature(d *views.SessionDetail) string {
 		return ""
 	}
 	var sb strings.Builder
+	fmt.Fprintf(&sb, "stopping:%t|", d.Stopping)
 	fmt.Fprintf(&sb, "review:%s:%d|", d.PendingArtifactID, d.PendingArtifactVersion)
 	fmt.Fprintf(&sb, "%s|%s|%s|%s|%s|%d|%s|%t|%s|%s|%+v|", d.ID, d.Title, d.Mode, d.ProjectName, d.Model, d.State, d.UpdatedAt, d.Truncated, d.ReadOnly, d.ProjectUnavailable, d.Usage)
 	for _, f := range d.Inputs {
@@ -525,8 +539,8 @@ func detailSignature(d *views.SessionDetail) string {
 		fmt.Fprintf(&sb, "a:%s|%s|%s|%s|%s|%s|%s;", a.ID, a.Source, a.Tool, a.Reason, a.Target, a.Detail, a.Expires)
 	}
 	for _, b := range d.Blocks {
-		if b.Kind == views.KindSubagent && b.Status == views.StatusStreaming {
-			fmt.Fprintf(&sb, "run:%s|%s|%s;", b.RunID, b.ParallelID, b.Body)
+		if b.Kind == views.KindSubagent {
+			fmt.Fprintf(&sb, "run:%s|%s|%s|%v;", b.RunID, b.ParallelID, b.Body, b.Trace)
 		}
 		fmt.Fprintf(&sb, "b:%s|%d|%d|%d|%s|%s|%d|%t|%s|%s;",
 			b.ID, b.Kind, b.Status, b.Elapsed, b.Title, b.Target, len(b.Body), b.User, b.Model, b.Decision)

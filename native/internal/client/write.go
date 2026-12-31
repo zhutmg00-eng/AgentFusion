@@ -116,6 +116,16 @@ type SendMessageResult struct {
 	Session   *Session        `json:"session,omitempty"`
 }
 
+// Steer targets a specific running turn. A conflict must never start a new one.
+func (c *Client) Steer(ctx context.Context, sessionID, turnID, content string) error {
+	if sessionID == "" || turnID == "" {
+		return &Error{Kind: KindInvalidRequest, Op: "POST /steer", Err: errors.New("缺少运行中的回合")}
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID) + "/steer"
+	_, err := c.Do(ctx, "POST", path, map[string]string{"turn_id": turnID, "content": content})
+	return err
+}
+
 // SendMessage performs POST /api/sessions/:id/messages without overriding the
 // session's read-only policy (read_only omitted).
 func (c *Client) SendMessage(ctx context.Context, sessionID, content, markdown, thinkingLevel string) (*SendMessageResult, error) {
@@ -314,14 +324,14 @@ func (c *Client) DecideApproval(ctx context.Context, id, decision, scope, by str
 
 // ContextMember is one member of the GET /api/sessions/:id/context report.
 type ContextMember struct {
-	BotID               string `json:"bot_id"`
-	Model               string `json:"model"`
-	ContextWindowTokens int    `json:"context_window_tokens"`
-	InputTokens         int    `json:"input_tokens"`
-	OutputTokens        int    `json:"output_tokens"`
-	UsagePct            int    `json:"usage_pct"`
-	Compactions         int    `json:"compactions"`
-	UpdatedAt           string `json:"updated_at"`
+	BotID               string  `json:"bot_id"`
+	Model               string  `json:"model"`
+	ContextWindowTokens int     `json:"context_window_tokens"`
+	InputTokens         int     `json:"input_tokens"`
+	OutputTokens        int     `json:"output_tokens"`
+	UsagePct            float64 `json:"usage_pct"`
+	Compactions         int     `json:"compactions"`
+	UpdatedAt           string  `json:"updated_at"`
 }
 
 // SessionContextReport is the GET /api/sessions/:id/context response. Source is

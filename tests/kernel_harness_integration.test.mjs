@@ -24,7 +24,7 @@ import { createEngine } from "../src/engine/runtime.js";
 import { HarnessManager } from "../src/harness/manager.js";
 import { HarnessRunner } from "../src/harness/runner.js";
 import { getAgent } from "../src/harness/agents.js";
-import { closeKernelStores, kernelDbPath } from "../src/harness/kernel_backend.js";
+import { closeKernelStores, kernelDbPath, restoreChildThinking } from "../src/harness/kernel_backend.js";
 import { SessionStore } from "../src/kernel/session/store.js";
 import { TaskStore } from "../src/kernel/task/store.js";
 import { getTaskProfile } from "../src/kernel/task/profiles.js";
@@ -92,7 +92,7 @@ function mockChatCompletions(t, respond) {
       messages: body.messages || [],
     };
     calls.push(record);
-    return new Response(respond(record, calls), { headers: { "content-type": "text/event-stream" } });
+    return new Response(await respond(record, calls, options.signal), { headers: { "content-type": "text/event-stream" } });
   };
   t.after(() => {
     globalThis.fetch = original;
@@ -212,7 +212,7 @@ test("kernel backend (mocked LLM): parent delegates two parallel explore subagen
       assert.match(call.system, /只读侦察子代理（explore）/);
       childToolSets.push(call.tools);
       if (!call.hasToolResult) {
-        return sseFrames(toolCallDelta("tc_child_ls", "ls", { path: "." }), "tool_calls");
+        return sseFrames({ ...toolCallDelta("tc_child_ls", "ls", { path: "." }), reasoning_content: "核对目录" }, "tool_calls");
       }
       return sseFrames({ role: "assistant", content: "## 结论\n目录已列出，子代理完成。" }, "stop");
     }
@@ -254,6 +254,14 @@ test("kernel backend (mocked LLM): parent delegates two parallel explore subagen
   assert.ok(snap.subruns.every((run) => /目录已列出，子代理完成。/.test(run.result)));
   assert.ok(snap.subruns.every((run) => run.events.some((evt) => evt.type === "tool_start" && evt.tool === "ls")));
 
+  for (const run of snap.subruns) {
+    assert.ok(run.events.some((e) => e.type === "thinking" && e.text === "核对目录"));
+    const legacy = { ...run, events: run.events.filter((e) => e.type !== "thinking") };
+    restoreChildThinking("other", legacy);
+    assert.ok(!legacy.events.some((e) => e.type === "thinking"));
+    restoreChildThinking(sessionId, legacy);
+    assert.ok(legacy.events.some((e) => e.type === "thinking" && e.text === "核对目录"));
+  }
   // Tool surfaces: children never see `subagent` (or mutating tools), the parent does.
   assert.equal(childToolSets.length, 4, "two children x (tool call + final answer)");
   assert.ok(parentToolSets.length >= 2 && parentToolSets.every((names) => names.includes("subagent")));
@@ -576,4 +584,76 @@ test("HarnessRunner: model sees a rejected ambiguous edit, stale match, success,
   assert.match(outputs[0].content, /arguments.*未执行/u);
   assert.match(outputs[1].content, /arguments.*已调用工具/u);
   assert.match(outputs[3].content, /已成功/u);
+});
+
+test("steer reaches the same running turn before its next model request", { timeout: 15000 }, async (t) => {
+  enableKernel(t);
+  const engine = await offlineEngine();
+  const store = tempStore("kernel-steer");
+  const events = new EventBus(store);
+  const frames = [];
+  events.subscribe((e) => { if (e.ephemeral) frames.push(e.payload); });
+  const manager = new HarnessManager({ store, events, engine });
+  t.after(() => { manager.dispose(); store.close(); });
+  const session = manager.create({ session_id: "steer-e2e", preset: "collaborate" });
+  const calls = mockChatCompletions(t, (call, calls) => {
+    if (calls.length === 1) {
+      assert.throws(() => session.steer("stale", "错回合"), /未发送/);
+      assert.ok(session.steer(session.last_round_id, "改用中文").queued);
+      return sseFrames({ content: "Working" }, "stop").replace("data: [DONE]",
+        'data: {"choices":[],"usage":{"prompt_tokens":203,"completion_tokens":5}}\n\ndata: [DONE]');
+    }
+    return sseFrames({ content: "已改用中文。" }, "stop");
+  });
+  await session.say({ content: "开始" });
+  await session.waitForIdle();
+  const snap = session.snapshot();
+  assert.equal(calls.length, 2, snap.error);
+  assert.equal(calls[1].messages.at(-1).role, "user");
+  assert.match(JSON.stringify(calls[1].messages.at(-1)), /改用中文/);
+  assert.equal(snap.messages.length, 2);
+  assert.equal(snap.messages.at(-1).meta.timeline.find((e) => e.type === "steering").delivered, true);
+  assert.deepEqual(frames.filter((e) => e.type.startsWith("steer")).map((e) => e.type), ["steering", "steered"]);
+  assert.ok(frames.some((e) => e.context?.total_prompt_tokens === 203));
+  assert.throws(() => session.steer(snap.messages.at(-1).meta.turn_id, "迟到"), /未发送/);
+});
+
+test("abort settles all three parallel children before completion, pending steer stays undelivered", { timeout: 15000 }, async (t) => {
+  enableKernel(t);
+  const engine = await offlineEngine();
+  const store = tempStore("kernel-stop");
+  const events = new EventBus(store);
+  const manager = new HarnessManager({ store, events, engine });
+  t.after(() => { manager.dispose(); store.close(); });
+  const session = manager.create({ session_id: "abort-e2e", preset: "collaborate" });
+  const order = [];
+  events.subscribe((e) => {
+    if (e.payload.type === "subagent_finished") order.push(e.payload.status);
+    if (e.topic.endsWith(".turn_completed")) order.push("ended");
+  });
+  let started = 0;
+  let cancelled = 0;
+  const calls = mockChatCompletions(t, async (call, _, signal) => {
+    if (!call.isChild) return sseFrames(toolCallDelta("dispatch", "subagent", {
+      tasks: [1, 2, 3].map((i) => ({ agent: "explore", task: "检查 " + i })),
+    }), "tool_calls");
+    started++;
+    if (started === 3) {
+      session.steer(session.last_round_id, "尚未送达");
+      queueMicrotask(() => session.abort());
+    }
+    return new Promise((_, reject) => {
+      signal.addEventListener("abort", () => { cancelled++; reject(signal.reason); }, { once: true });
+    });
+  });
+  await session.say({ content: "并行检查三个目标" });
+  await session.waitForIdle();
+  const snap = session.snapshot();
+  assert.equal(calls.length, 4, snap.error);
+  assert.equal(cancelled, 3);
+  assert.deepEqual(order, ["aborted", "aborted", "aborted", "ended"]);
+  assert.deepEqual(snap.messages.at(-1).meta.child_states, ["aborted", "aborted", "aborted"]);
+  assert.equal(snap.messages.at(-1).meta.timeline.find((e) => e.type === "steering").delivered, false);
+  assert.equal(snap.busy, false);
+  assert.ok(snap.subruns.every((r) => r.status === "aborted"));
 });

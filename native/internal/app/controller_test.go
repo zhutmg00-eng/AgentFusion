@@ -119,6 +119,12 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		write(http.StatusOK, healthJSON)
 	case strings.HasSuffix(path, "/context"):
 		write(http.StatusOK, contextJSON)
+	case strings.HasSuffix(path, "/steer"):
+		if sendConflict {
+			write(http.StatusConflict, `{"error":"回合已结束"}`)
+			return
+		}
+		write(http.StatusAccepted, `{"queued":true,"turn_id":"turn-7"}`)
 	case strings.HasSuffix(path, "/messages"):
 		if sendConflict {
 			write(http.StatusConflict, `{"error":"任务正在执行，请等当前回合结束"}`)

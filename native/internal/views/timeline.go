@@ -186,7 +186,7 @@ func laneSubs(d *SessionDetail, ph []Phase) map[PhaseID][]components.LaneSub {
 
 func laneSub(b Block, needsMe bool) components.LaneSub {
 	ls := components.LaneSub{
-		ID: b.ID, Role: b.Title, Task: b.Target, Model: b.Model, Elapsed: clockLabel(b.Elapsed),
+		ID: b.ID, RunID: b.RunID, Role: b.Title, Task: b.Target, Model: b.Model, Elapsed: clockLabel(b.Elapsed),
 		Detail: b.Body, Activity: lastLine(b.Body),
 	}
 	switch {

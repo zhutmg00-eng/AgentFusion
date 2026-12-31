@@ -41,7 +41,7 @@ func TestControllerParallelDispatch(t *testing.T) {
 		t.Fatalf("history %+v", bs)
 	}
 	msg.Meta = json.RawMessage(`{"timeline":[{"type":"subagent_call","mode":"chain","tool_call_id":"p","subrun_ids":["one","two"]}]}`)
-	if bs := messageBlocksWithRuns(msg, runs); len(bs) != 1 || bs[0].ParallelID != "" {
+	if bs := messageBlocksWithRuns(msg, runs); len(bs) != 2 || bs[0].ParallelID != "" || bs[1].ParallelID != "" || bs[1].RunID != "two" {
 		t.Fatal("chained dispatch grouped")
 	}
 }

@@ -110,6 +110,11 @@ func composerToolbar(m *Model, a Actions, first bool, enabled *ui.Memo[bool], su
 		if first {
 			ui.Show(m.NewTaskSubmitting, func() { components.QuietStatus("正在发送…", components.ToneRunning) })
 		}
+		if !first {
+			ui.Show(running, func() {
+				components.Button("插话", submit).Tooltip("Enter 插话 · 主代理在当前步骤结束后接收").Disabled(func() bool { return !enabled.Get() })
+			})
+		}
 		ui.ZStack().Style(s.Shrink(0), s.Width(components.SendButtonSize), s.Height(components.SendButtonSize), s.MarginLeft(components.SpaceS)).Children(func() {
 			ui.Box().Style(ui.Animate(trCrossFade), s.Opacity(func() float32 {
 				if running.Get() {
@@ -117,10 +122,10 @@ func composerToolbar(m *Model, a Actions, first bool, enabled *ui.Memo[bool], su
 				}
 				return 1
 			})).IgnoreInput(running).Children(func() {
-				components.RoundButton("发送", components.IconArrowUp, true, submit).Tooltip("Enter 发送 · Shift+Enter 换行").Disabled(func() bool { return !enabled.Get() })
+				components.RoundButton("发送", components.IconArrowUp, true, submit).Tooltip("Enter 发送 · Shift+Enter 换行").Disabled(func() bool { return running.Get() || !enabled.Get() })
 			})
 			ui.Show(running, func() {
-				components.RoundButton("停止本轮", components.IconStop, false, stop).Style(s.Background(components.WashColor), motionCrossFade)
+				components.RoundButton("停止本轮", components.IconStop, false, stop).Disabled(func() bool { d := m.Detail.Get(); return d != nil && d.Stopping }).Style(s.Background(components.WashColor), motionCrossFade)
 			})
 		})
 	})
@@ -131,7 +136,7 @@ func sessionComposer(m *Model, a Actions) {
 	running := ui.NewMemo(func() bool { return m.Detail.Get().Running() })
 	draft := m.messageDraft()
 	canSubmit := ui.NewMemo(func() bool {
-		return !running.Get() && draft.Get().valid()
+		return draft.Get().valid() && (!running.Get() || !m.Detail.Get().Stopping)
 	})
 
 	var ta *ui.TextAreaElement
@@ -172,8 +177,10 @@ func composerStatusBar(m *Model) {
 			return nil
 		}
 		var out []string
-		if d.Running() {
-			out = append(out, "运行中，可先写下一条")
+		if d.Stopping {
+			out = append(out, "正在停止…")
+		} else if d.Running() {
+			out = append(out, "Enter 插话，当前步骤结束后生效")
 		}
 		if p := d.Usage.Percent(); p >= 0 {
 			out = append(out, "上下文 "+itoa(p)+"%")

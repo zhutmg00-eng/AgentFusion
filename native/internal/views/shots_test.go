@@ -200,7 +200,7 @@ func TestShots(t *testing.T) {
 				m := demoModel(StateRunning)
 				tt := openShell(t, m, mode.dark, 1320, 860)
 				writeShot(t, tt, "forms-composer-running-"+mode.suffix+".png")
-				if !tt.HasText("停止本轮") || !tt.HasText("运行中，可先写下一条") {
+				if !tt.HasText("停止本轮") || !tt.HasText("插话") || !tt.HasText("Enter 插话") {
 					t.Errorf("运行中输入区缺内容: %q", tt.Texts())
 				}
 				tt.Close()

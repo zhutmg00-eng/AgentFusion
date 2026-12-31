@@ -37,6 +37,7 @@ type SessionDetail struct {
 	ProjectName            string
 	Model                  string
 	State                  TaskState
+	Stopping               bool
 	Blocks                 []Block
 	Inputs                 []FileItem
 	Deliverables           []FileItem

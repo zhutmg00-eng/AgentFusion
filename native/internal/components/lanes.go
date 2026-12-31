@@ -18,7 +18,7 @@ import (
 
 // LaneSub 是一个子代理在车道上的展示数据。
 type LaneSub struct {
-	ID string
+	ID, RunID string
 	// Role 是子代理名（worker、explore…）。
 	Role string
 	// Task 是交给它的任务。
@@ -60,6 +60,7 @@ type LanesOpts struct {
 	Tail bool
 	// OnExpand 在车道卡或「+N」展开时调用（见 StepProps.OnExpand）。
 	OnExpand func()
+	OnOpen   func(string)
 }
 
 type laneSplit struct{ vis, hidden []LaneSub }
@@ -110,14 +111,14 @@ func Lanes(subs func() []LaneSub, o LanesOpts) ui.Element {
 	return ui.Column().Label("并行子代理").Style(s.Gap(LaneGap), s.MinWidth(0), s.Shrink(0), s.PaddingTop(SpaceXS), s.PaddingBottom(gap)).Children(func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Wrap(true), s.Align(s.Stretch), s.Gap(LaneGap), s.MinWidth(0)).Children(func() {
 			ui.ForStore(vis, func(x LaneSub) string { return x.ID }, func(st *ui.Store[LaneSub]) {
-				laneCard(st, o.OnExpand)
+				laneCard(st, o)
 			})
 			ui.Show(func() bool { return len(hidden.Get()) > 0 }, func() {
 				overflowCard(hidden, more, o.OnExpand)
 			})
 		})
 		ui.Show(func() bool { return more.Get() && len(hidden.Get()) > 0 }, func() {
-			hiddenGrid(hidden, o.OnExpand)
+			hiddenGrid(hidden, o)
 		})
 		joinRow(tone.Get, o)
 	})
@@ -168,24 +169,32 @@ func laneFoot(activity, elapsed *ui.Memo[string]) {
 	ui.Row().Style(HRow, s.Gap(SpaceS), s.MinWidth(0)).Children(func() {
 		ui.Text(activity).Tooltip(activity.Get).Unselectable().Style(MetaText, s.MaxLines(1), s.MinWidth(0), s.Grow(1), s.Basis(0))
 		ui.Text(elapsed).Unselectable().Style(MetaText, NumericText, s.NoWrap(true))
+		Icon(IconChevR, IconSm, Text3Color)
 	})
 }
 
 // laneCard 是一个子代理：浅底卡，「名字 + 状态 / 任务 / 当前动作 + 耗时」三行；点击展开模型与完整结果。
 // 数据来自行 store：状态变化只重绘小圆点、换文字。
-func laneCard(st *ui.Store[LaneSub], onExpand func(), layout ...s.Attr) {
+func laneCard(st *ui.Store[LaneSub], o LanesOpts, layout ...s.Attr) {
 	tone := st.Select(func(x *LaneSub) Tone { return x.Tone })
 	role := st.Select(func(x *LaneSub) string { return x.Role })
 	status := st.Select(func(x *LaneSub) string { return x.Status })
-	open := ui.NewSignal(false)
-	watchExpand(open, onExpand)
+	content := func() {
+		laneHead(role.Get, status.Get, tone.Get)
+		laneText(st.Select(func(x *LaneSub) string { return x.Task }), styleBody, Text2Color)
+		laneFoot(st.Select(func(x *LaneSub) string { return x.Activity }), st.Select(func(x *LaneSub) string { return x.Elapsed }))
+	}
 	ui.Column().Style(laneCardStyle).Style(layout...).Children(func() {
+		label := "子代理 " + role.Peek()
+		runID := st.Select(func(x *LaneSub) string { return x.RunID }).Peek()
+		if runID != "" && o.OnOpen != nil {
+			ui.Button("").Label(label).Tooltip("查看子代理执行详情").OnClick(func() { o.OnOpen(runID) }).Style(laneTrigger).Children(content)
+			return
+		}
+		open := ui.NewSignal(false)
+		watchExpand(open, o.OnExpand)
 		parts := ui.CollapsibleBase(open)
-		parts.Trigger.Label("子代理 " + role.Peek()).Style(laneTrigger).Children(func() {
-			laneHead(role.Get, status.Get, tone.Get)
-			laneText(st.Select(func(x *LaneSub) string { return x.Task }), styleBody, Text2Color)
-			laneFoot(st.Select(func(x *LaneSub) string { return x.Activity }), st.Select(func(x *LaneSub) string { return x.Elapsed }))
-		})
+		parts.Trigger.Label(label).Style(laneTrigger).Children(content)
 		parts.Panel(func(panel ui.Element) {
 			panel.Style(lanePanel)
 			ui.Text(func() string {
@@ -256,12 +265,12 @@ func overflowCard(hidden *ui.Memo[[]LaneSub], more *ui.Signal[bool], onExpand fu
 
 // hiddenGrid 是展开后的「+N」子代理：在卡片下方按每行最多 LaneMax 张的网格铺开完整浅底卡，
 // 不拉高上面的卡片。
-func hiddenGrid(hidden *ui.Memo[[]LaneSub], onExpand func()) {
+func hiddenGrid(hidden *ui.Memo[[]LaneSub], o LanesOpts) {
 	ui.Row().Style(
 		s.Direction(s.Horizontal), s.Wrap(true), s.Align(s.Start), s.Gap(LaneGap), s.MinWidth(0), MotionExpand,
 	).Children(func() {
 		ui.ForStore(hidden, func(x LaneSub) string { return x.ID }, func(st *ui.Store[LaneSub]) {
-			laneCard(st, onExpand, s.Basis(s.Percent(28)), s.MinWidth(LaneCardMinW))
+			laneCard(st, o, s.Basis(s.Percent(28)), s.MinWidth(LaneCardMinW))
 		})
 	})
 }

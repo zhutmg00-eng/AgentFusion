@@ -40,6 +40,19 @@ func parallelGroups(d *SessionDetail) map[string][]components.LaneSub {
 		}
 		groups[b.ParallelID] = append(groups[b.ParallelID], laneSub(b, waiting))
 	}
+	// Distinguish repeated roles by dispatch order, before display sorting.
+	for _, members := range groups {
+		counts, seen := map[string]int{}, map[string]int{}
+		for _, x := range members {
+			counts[x.Role]++
+		}
+		for i, x := range members {
+			if counts[x.Role] > 1 {
+				seen[x.Role]++
+				members[i].Role = x.Role + " " + itoa(seen[x.Role])
+			}
+		}
+	}
 	return groups
 }
 
@@ -65,19 +78,51 @@ func parallelCards(m *Model, key string, folds *foldSet, hold func()) {
 		}, hold)
 	})
 	ui.Show(func() bool { return !finished() || expanded.Get() }, func() {
-		components.Lanes(members.Get, components.LanesOpts{OnExpand: hold, More: folds.get("more/" + key), Tail: true, Join: func() string {
+		components.Lanes(members.Get, components.LanesOpts{OnOpen: func(id string) {
+			open := folds.get("worker/" + id)
+			open.Set(!open.Peek())
+			if hold != nil {
+				hold()
+			}
+		}, OnExpand: hold, More: folds.get("more/" + key), Tail: true, Join: func() string {
+			var stopped, failed int
+			for _, x := range members.Get() {
+				if x.Status == "已停止" {
+					stopped++
+				}
+				if x.Tone == components.ToneFailed {
+					failed++
+				}
+			}
 			text := itoa(done()) + "/" + itoa(len(members.Get())) + " 已返回"
+			if stopped+failed > 0 {
+				var parts []string
+				for i, n := range []int{done(), stopped, failed, len(members.Get()) - done() - stopped - failed} {
+					if n > 0 {
+						parts = append(parts, itoa(n)+" 个"+[]string{"已返回", "已停止", "失败", "未结束"}[i])
+					}
+				}
+				text = strings.Join(parts, " · ")
+			}
 			for _, x := range members.Get() {
 				if x.Tone == components.ToneNeedsMe {
 					return text + "，" + x.Role + " 等待审批"
 				}
 			}
-			for _, x := range members.Get() {
-				if x.Tone == components.ToneFailed {
-					return text + "，" + x.Role + " 失败"
-				}
-			}
 			return text
 		}})
+	})
+	ids := ui.NewMemoFunc(func() []string {
+		var out []string
+		for _, x := range members.Get() {
+			if x.RunID != "" {
+				out = append(out, x.RunID)
+			}
+		}
+		return out
+	}, slices.Equal[[]string])
+	ui.For(ids, func(id string) string { return id }, func(id string) {
+		open := folds.get("worker/" + id)
+		ui.Show(open, func() { workerPanel(m, id, open, folds, hold) })
 	})
 }

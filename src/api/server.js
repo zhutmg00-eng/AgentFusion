@@ -2297,6 +2297,7 @@ function sessionMessagePage(app, session, url) {
 const ROUTES = {
   session: /^\/api\/sessions\/([^/]+)$/,
   sessionMessages: /^\/api\/sessions\/([^/]+)\/messages$/,
+  sessionSteer: /^\/api\/sessions\/([^/]+)\/steer$/,
   sessionAbort: /^\/api\/sessions\/([^/]+)\/abort$/,
   sessionAccept: /^\/api\/sessions\/([^/]+)\/accept$/,
   sessionFiles: /^\/api\/sessions\/([^/]+)\/files$/,
@@ -2503,6 +2504,19 @@ async function handleApi(app, req, res, url) {
         ...(taskFileWriteInput.provided ? { taskFileWrite: taskFileWriteInput.value } : {}),
       });
       return sendJson(res, 202, { ...result, session: session.summary() });
+    } catch (err) {
+      return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });
+    }
+  }
+
+  const steerMatch = pathname.match(ROUTES.sessionSteer);
+  if (steerMatch && method === "POST") {
+    const id = safeDecode(steerMatch[1]);
+    const session = badPathId(id) ? null : getSessionObject(app, id);
+    if (!session) return notFound(res, "session not found");
+    try {
+      const body = await readJson(req);
+      return sendJson(res, 202, session.steer(body.turn_id, body.content));
     } catch (err) {
       return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });
     }

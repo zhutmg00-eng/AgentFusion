@@ -634,7 +634,12 @@ test("HarnessSession lifecycle: queued/running → ready, busy guards, subruns, 
       onEvent({ type: "tool_start", tool: "grep", args: { pattern: "x" }, toolCallId: "t1" });
       onEvent({ type: "tool_end", tool: "grep", toolCallId: "t1", error: false, ms: 12 });
       onEvent({ type: "subagent_started", run_id: "sr_00000001", tool_call_id: "t2", agent: "explore", task: "看看目录", mode: "single" });
-      onEvent({ type: "subagent_activity", run_id: "sr_00000001", tool_call_id: "t2", agent: "explore", event: { type: "tool_start", tool: "ls" } });
+      const child = (event) => onEvent({ type: "subagent_activity", run_id: "sr_00000001", tool_call_id: "t2", agent: "explore", event });
+      child({ type: "thinking_delta", delta: "核对" });
+      child({ type: "thinking_delta", delta: "文件数量" });
+      child({ type: "tool_start", tool: "ls" });
+      child({ type: "text_delta", delta: "找到了" });
+      child({ type: "text_segment", text: "找到了 3 个文件" });
       onEvent({ type: "subagent_finished", run_id: "sr_00000001", tool_call_id: "t2", agent: "explore", task: "看看目录", status: "done", result: "找到了 3 个文件", error: null, usage: { input: 5, output: 3, cacheRead: 1, cacheWrite: 0 }, model: "deepseek-flash", ms: 7, activity: [{ type: "tool_start", tool: "ls" }] });
       onEvent({ type: "tool_end", tool: "subagent", toolCallId: "t2", error: false, ms: 7 });
       if (release) await release;
@@ -714,7 +719,11 @@ test("HarnessSession lifecycle: queued/running → ready, busy guards, subruns, 
 
   // Text deltas are batched into one ephemeral stream frame; turn events are never persisted.
   const streams = ephemeral.filter((evt) => evt.payload.type === "stream");
-  assert.equal(streams.length, 1);
+  assert.equal(streams.length, 3);
+  assert.deepEqual(streams.slice(1).map(({payload:p}) => [p.run_id, p.kind, p.delta]), [
+    ["sr_00000001", "thinking", "核对文件数量"], ["sr_00000001", "text", "找到了"],
+  ]);
+  assert.deepEqual(snap.subruns[0].events.map((e) => e.type), ["thinking", "tool_start", "text_segment"]);
   assert.equal(streams[0].seq, null);
   assert.equal(streams[0].ephemeral, true);
   assert.deepEqual(streams[0].payload, { type: "stream", kind: "text", delta: "你好，世界", turn_id: assistant.meta.turn_id });
@@ -755,6 +764,7 @@ test("HarnessSession lifecycle: queued/running → ready, busy guards, subruns, 
   assert.equal(restored.busy, false);
   assert.equal(restored.messages.length, 4);
   assert.equal(restored.subruns.get("sr_00000001").result, "找到了 3 个文件");
+  assert.equal(restored.subruns.get("sr_00000001").events[0].text, "核对文件数量");
   restoredManager.dispose();
 
   assert.throws(() => manager.create({ preset: "nope" }), /请选择有效的任务方式/);

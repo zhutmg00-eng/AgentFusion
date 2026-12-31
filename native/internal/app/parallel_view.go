@@ -11,15 +11,20 @@ import (
 
 // Only use an explicit parallel call and its referenced runs. A chain also has multiple runs.
 type subrunView struct {
-	ID     string `json:"run_id"`
-	Call   string `json:"tool_call_id"`
-	Agent  string `json:"agent"`
-	Task   string `json:"task"`
-	Status string `json:"status"`
-	Result string `json:"result"`
-	Error  string `json:"error"`
-	Model  string `json:"model"`
-	MS     int    `json:"ms"`
+	ID      string             `json:"run_id"`
+	Turn    string             `json:"turn_id"`
+	Mode    string             `json:"mode"`
+	Created string             `json:"created_at"`
+	Events  []state.ChildEvent `json:"events"`
+	Trace   *views.WorkerLog   `json:"-"`
+	Call    string             `json:"tool_call_id"`
+	Agent   string             `json:"agent"`
+	Task    string             `json:"task"`
+	Status  string             `json:"status"`
+	Result  string             `json:"result"`
+	Error   string             `json:"error"`
+	Model   string             `json:"model"`
+	MS      int                `json:"ms"`
 }
 
 func indexSubruns(raw json.RawMessage) map[string]subrunView {
@@ -30,6 +35,7 @@ func indexSubruns(raw json.RawMessage) map[string]subrunView {
 	out := make(map[string]subrunView, len(rows))
 	for _, r := range rows {
 		if r.ID != "" {
+			r.traceEvents()
 			out[r.ID] = r
 		}
 	}
@@ -51,10 +57,14 @@ func subrunStatus(status string, fallback views.BlockStatus) views.BlockStatus {
 }
 
 func parallelHistory(base string, index int, e timelineEntry, runs map[string]subrunView) []views.Block {
-	if e.Mode != "parallel" || len(e.SubrunIDs) < 2 {
+	if len(e.SubrunIDs) == 0 {
 		return nil
 	}
-	group := base + "parallel:" + strconv.Itoa(index)
+	prefix := base + "parallel:" + strconv.Itoa(index)
+	group := ""
+	if e.Mode == "parallel" && len(e.SubrunIDs) > 1 {
+		group = prefix
+	}
 	var out []views.Block
 	seen := map[string]bool{}
 	for _, id := range e.SubrunIDs {
@@ -71,9 +81,9 @@ func parallelHistory(base string, index int, e timelineEntry, runs map[string]su
 			body = r.Error
 		}
 		status := subrunStatus(r.Status, views.StatusPending)
-		out = append(out, views.Block{ID: group + "/" + id, Kind: views.KindSubagent, Title: r.Agent, Target: r.Task, Body: body, Model: r.Model, Elapsed: time.Duration(r.MS) * time.Millisecond, Status: status, ParallelID: group, RunID: id})
+		out = append(out, views.Block{ID: prefix + "/" + id, Trace: r.Trace, Kind: views.KindSubagent, Title: r.Agent, Target: r.Task, Body: body, Model: r.Model, Elapsed: time.Duration(r.MS) * time.Millisecond, Status: status, ParallelID: group, RunID: id})
 	}
-	if len(out) < 2 {
+	if len(out) < len(e.SubrunIDs) {
 		return nil
 	}
 	return out

@@ -11,6 +11,9 @@ import (
 
 func sessionFeedbackBanners(m *Model, a Actions) {
 	reflectionPrompt(m, a)
+	ui.Show(func() bool { d := m.Detail.Get(); return d != nil && d.Stopping }, func() {
+		inlineMessage(func() string { return "正在停止本轮，等待主代理和子代理退出…" }, components.TonePending)
+	})
 	ui.Show(func() bool { return m.SessionError.Get() != "" }, func() {
 		inlineMessage(func() string { return m.SessionError.Get() }, components.ToneFailed)
 	})

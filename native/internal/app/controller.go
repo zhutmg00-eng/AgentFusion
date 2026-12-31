@@ -95,6 +95,7 @@ type API interface {
 	DeleteSession(ctx context.Context, sessionID string) error
 	RenameSession(ctx context.Context, sessionID, title string) (*client.Session, error)
 	SendMessage(ctx context.Context, sessionID, content, markdown, thinkingLevel string) (*client.SendMessageResult, error)
+	Steer(ctx context.Context, sessionID, turnID, content string) error
 	Abort(ctx context.Context, sessionID, turnID string) (*client.AbortResult, error)
 	Accept(ctx context.Context, sessionID string) (*client.Session, error)
 	DecideApproval(ctx context.Context, id, decision, scope, by string) (*client.ApprovalDecisionResult, error)
@@ -207,6 +208,7 @@ type Controller struct {
 	stopPreviews   context.CancelFunc
 	// Only the installed snapshot owns these child run summaries.
 	currentRuns map[string]subrunView
+	stopping    map[string]string
 	opts        Options
 	model       *views.Model
 	act         views.Actions
@@ -635,6 +637,7 @@ func (c *Controller) connect(ctx context.Context) (*Service, API, error) {
 	c.artPreviewVersions = map[string][]views.ArtifactVersionItem{}
 	c.sessions = map[string]fetchedSession{}
 	c.contexts = map[string]*client.SessionContextReport{}
+	c.stopping = map[string]string{}
 	c.approvalsRaw = map[string]client.Approval{}
 	c.approvalState = map[string]string{}
 	c.freshInstall = freshInstall{}
@@ -783,11 +786,17 @@ func (c *Controller) handleEvent(ev client.Event) {
 	}
 	if sid, ok := liveSessionID(se.Topic); ok && !durable {
 		before := c.snap.Live
-		live, idx := c.snap.MergeLive(sid, se.Payload)
+		var p state.TurnEventPayload
+		if json.Unmarshal(se.Payload, &p) != nil {
+			c.mu.Unlock()
+			return
+		}
+		live, idx := c.snap.MergeTurn(sid, p)
+		changed := sid == c.selected && !c.snap.TurnEnded(sid, p.TurnID) && c.progressLocked(sid, p)
 		if idx >= 0 {
 			c.snap.Live = live
 		}
-		if !recovered && (idx < 0 || sid != c.selected) {
+		if !recovered && !changed && (idx < 0 || sid != c.selected) {
 			c.mu.Unlock()
 			return
 		}
@@ -1205,6 +1214,7 @@ func (c *Controller) loadSession(ctx context.Context, api API, id string) {
 		return
 	}
 	tok := c.snap.LoadToken(&c.gen)
+	previousReport := c.contexts[id]
 	c.mu.Unlock()
 
 	var (
@@ -1226,13 +1236,16 @@ func (c *Controller) loadSession(ctx context.Context, api API, id string) {
 		c.mu.Unlock()
 		return
 	}
+	if report != nil && c.contexts[id] == previousReport {
+		c.contexts[id] = report
+	}
 	next, ok := c.snap.ApplyCurrentSnapshot(sessionToStateSnapshot(sess), tok, &c.gen)
 	if ok {
 		c.snap = next
-		c.currentRuns = indexSubruns(sess.Subruns)
 		c.sessions[id] = slimSession(sess)
-		if report != nil {
-			c.contexts[id] = report
+		c.installRunsLocked(id, sess.Subruns, c.sessions[id].ActiveTurnID)
+		if !sess.Busy {
+			delete(c.stopping, id)
 		}
 		// 记下「这份权威数据已安装」：代次/mark/列表行都没动过时，
 		// 紧随其后的防抖刷新可以跳过对同一会话的重复拉取。
@@ -1351,6 +1364,7 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 		detail.UpdatedAt = timeLabel(fetched.UpdatedAt, time.Now())
 	}
 	detail.State = taskState(stateText)
+	detail.Stopping = detail.Running() && c.stopping[id] != "" && c.stopping[id] == c.activeTurnLocked(id)
 
 	// 消息块：只有当前会话的 state 消息属于这个会话。
 	if c.snap.CurrentSessionID == id {
@@ -1379,9 +1393,14 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 	}
 	if rep, ok := c.contexts[id]; ok {
 		detail.Usage = contextUsage(rep)
+		for _, member := range rep.Members {
+			if member.BotID == "main" && member.Model != "" {
+				detail.Model = member.Model
+			}
+		}
 	}
 
-	// 流式正文：取主代理（run_id 为空）的 live 回合，没有就取最后一个有正文的。
+	// 子代理的输出只显示在对应的详情中。
 	live := c.snap.LiveFor(id)
 	streamIdx := -1
 	for i := len(live) - 1; i >= 0; i-- {
@@ -1390,17 +1409,13 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 			break
 		}
 	}
-	if streamIdx < 0 {
-		for i := len(live) - 1; i >= 0; i-- {
-			if live[i].Text != "" {
-				streamIdx = i
-				break
-			}
-		}
-	}
 	streamID, streamText := "", ""
 	for i, turn := range live {
 		blocks, id := liveBlocks(turn, i == streamIdx)
+		if turn.Key.RunID != "" {
+			blocks = childBlocks(blocks, c.currentRuns[turn.Key.RunID])
+			id = ""
+		}
 		detail.Blocks = append(detail.Blocks, blocks...)
 		if i == streamIdx {
 			streamID, streamText = id, turn.Text
@@ -1710,9 +1725,8 @@ func (c *Controller) actionSubmit(text, markdown string) {
 	if text == "" && markdown == "" {
 		return
 	}
-	if d := c.model.Current(); d != nil && d.Running() {
-		return
-	}
+	d := c.model.Current()
+	steering := d.Running()
 	level := thinkingLevel(c.model.Effort.Peek())
 	if !c.submitting.CompareAndSwap(false, true) {
 		return
@@ -1722,8 +1736,9 @@ func (c *Controller) actionSubmit(text, markdown string) {
 
 	c.mu.Lock()
 	api, sel, offline := c.api, c.selected, c.conn.Offline()
+	turn := c.activeTurnLocked(sel)
 	c.mu.Unlock()
-	if api == nil || offline {
+	if api == nil || offline || steering && (sel == "" || sel != d.ID) {
 		c.submitting.Store(false)
 		return
 	}
@@ -1760,6 +1775,29 @@ func (c *Controller) actionSubmit(text, markdown string) {
 			c.loadSession(ctx, api, id)
 			c.markDirty()
 			c.publish()
+			return
+		}
+		if steering {
+			var err error
+			if turn == "" {
+				err = errors.New("回合尚未就绪，请稍后再试")
+			} else {
+				err = api.Steer(ctx, sel, turn, strings.TrimSpace(text+"\n\n"+markdown))
+			}
+			c.postToMain(func() {
+				if err == nil {
+					c.model.ClearSentDraft(sel, text, markdown)
+				}
+				if c.model.Selected.Peek() != sel {
+					return
+				}
+				if err != nil {
+					c.model.SessionError.Set("插话未确认，已保留草稿。" + friendlyError(err))
+				} else {
+					c.model.SessionError.Set("")
+				}
+			})
+			c.markDirty()
 			return
 		}
 		res, err := api.SendMessage(ctx, sel, text, markdown, level)
@@ -1890,18 +1928,13 @@ func (c *Controller) actionRenameSession(id, title string) {
 	}()
 }
 
-// actionStop 停止当前回合。回合 ID 优先取内存（state 的活动回合表、已装
-// 快照的 active、流式 live 回合都拿不到时才用一次 GET /api/sessions/:id
-// 兜底确认），不盲发空 ID（DESKTOP_PROTOCOL §4）。
-func (c *Controller) actionStop() {
-	c.invalidateFreshInstall()
-	c.mu.Lock()
-	api, sel := c.api, c.selected
+func (c *Controller) activeTurnLocked(sel string) string {
 	turn := c.snap.ActiveTurns[sel]
 	if turn == "" && sel != "" {
-		if s, ok := c.sessions[sel]; ok {
-			turn = s.ActiveTurnID
-		}
+		turn = c.sessions[sel].ActiveTurnID
+	}
+	if c.snap.TurnEnded(sel, turn) {
+		turn = ""
 	}
 	if turn == "" && sel != "" {
 		// 流式 live 回合（同回合的 turn_id）也能定位正在跑的回合，
@@ -1913,6 +1946,14 @@ func (c *Controller) actionStop() {
 			}
 		}
 	}
+	return turn
+}
+
+func (c *Controller) actionStop() {
+	c.invalidateFreshInstall()
+	c.mu.Lock()
+	api, sel := c.api, c.selected
+	turn := c.activeTurnLocked(sel)
 	c.mu.Unlock()
 	if api == nil || sel == "" {
 		return
@@ -1928,20 +1969,45 @@ func (c *Controller) actionStop() {
 			}
 			if sess.ActiveTurnID == nil || *sess.ActiveTurnID == "" {
 				// 没有在跑的回合：只刷新，不发 abort，并给出明确反馈。
-				c.postToMain(func() { c.model.SessionNotice.Set("当前没有运行中的回合，已刷新最新状态。") })
+				c.postToMain(func() {
+					if c.model.Selected.Peek() == sel && !c.model.Current().Running() {
+						c.model.SessionNotice.Set("当前没有运行中的回合。")
+					}
+				})
 				c.markDirty()
 				c.publish()
 				return
 			}
 			turn = *sess.ActiveTurnID
 		}
+		c.mu.Lock()
+		if c.stopping == nil {
+			c.stopping = make(map[string]string)
+		}
+		if c.stopping[sel] == turn {
+			c.mu.Unlock()
+			return
+		}
+		c.stopping[sel] = turn
+		c.mu.Unlock()
+		c.publish()
 		res, err := api.Abort(ctx, sel, turn)
-		if err != nil {
-			c.postToMain(func() { c.model.SessionError.Set("停止失败：" + friendlyError(err)) })
-		} else if res != nil && !res.Aborted {
-			c.postToMain(func() { c.model.SessionNotice.Set("当前回合已结束或未能停止，已刷新状态。") })
-		} else {
-			c.postToMain(func() { c.model.SessionNotice.Set("已发送停止请求，等待回合收敛…") })
+		if err != nil || res == nil || !res.Aborted {
+			c.mu.Lock()
+			if c.stopping[sel] == turn {
+				delete(c.stopping, sel)
+			}
+			c.mu.Unlock()
+			c.postToMain(func() {
+				if c.model.Selected.Peek() != sel || !c.model.Current().Running() {
+					return
+				}
+				if err != nil {
+					c.model.SessionError.Set("停止失败：" + friendlyError(err))
+				} else {
+					c.model.SessionError.Set("回合已结束或停止未获确认，正在刷新状态。")
+				}
+			})
 		}
 		c.markDirty()
 		c.publish()

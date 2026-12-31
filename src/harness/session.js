@@ -15,6 +15,7 @@ import path from "node:path";
 import { createLogger } from "../log.js";
 import { normalizeRule } from "../hooks.js";
 import { detectGitBranch } from "../projects.js";
+import { restoreChildThinking } from "./kernel_backend.js";
 import { HarnessRunner } from "./runner.js";
 import { FileSpace } from "./files.js";
 import { DEFAULT_PRESET_KEY, getPreset, readOnlyDenyRule, taskFileWriteDenyRule } from "./presets.js";
@@ -25,6 +26,22 @@ const log = createLogger("harness.session");
 const DELTA_FLUSH_MS = 110;
 const DELTA_FLUSH_CHARS = 600;
 const ACTIVITY_LIMIT = 200;
+
+// Keep only the child model's display streams. Never persist provider frames,
+// signatures or tool argument deltas. A completed segment seals its live text.
+function recordChildActivity(run, event) {
+  const log = run.events;
+  const last = log.at(-1);
+  if (event.type === "tool_update") return;
+  if (last?.partial && last.type === event.type) {
+    if (event.partial) last.text += event.text;
+    else log[log.length - 1] = event;
+    return;
+  }
+  if (last?.partial) last.partial = false;
+  if (log.length < ACTIVITY_LIMIT) log.push(event);
+  else if (log.length === ACTIVITY_LIMIT) log.push({ type: "truncated", note: "后续活动未保存" });
+}
 const TERMINAL_OK = new Set(["ready", "accepted"]);
 const BUSY_STATES = new Set(["queued", "running"]);
 
@@ -125,6 +142,7 @@ export class HarnessSession {
     for (const run of options.subruns || this.store?.listHarnessSubruns?.(this.session_id) || []) {
       this.subruns.set(run.run_id, run);
     }
+    this._restoredRuns = [...this.subruns.values()];
     this.fileSpace = options.fileSpace || new FileSpace({ sessionId: this.session_id, store: this.store, events: this.events });
 
     this._runner = null;
@@ -263,11 +281,19 @@ export class HarnessSession {
       }
     }
     for (const item of merged) {
+      const run = item.run_id && this.subruns.get(item.run_id);
+      let offset;
+      if (run) {
+        const type = item.kind === "thinking" ? "thinking" : "text_segment";
+        const last = run.events.at(-1);
+        offset = last?.partial && last.type === type ? Buffer.byteLength(last.text) : 0;
+        recordChildActivity(run, { type, text: item.delta, partial: true });
+      }
       this._publishEphemeral({
         type: "stream",
         kind: item.kind,
         delta: item.delta,
-        ...(item.run_id ? { run_id: item.run_id, tool_call_id: item.tool_call_id || null, agent: item.agent || null } : {}),
+        ...(item.run_id ? { offset, run_id: item.run_id, tool_call_id: item.tool_call_id || null, agent: item.agent || null } : {}),
         turn_id: item.turn_id,
       });
     }
@@ -456,6 +482,8 @@ export class HarnessSession {
   }
 
   snapshot() {
+    for (const run of this._restoredRuns) restoreChildThinking(this.session_id, run);
+    this._restoredRuns = [];
     return {
       ...this.summary(),
       settings: {
@@ -810,6 +838,20 @@ export class HarnessSession {
     return this._queue;
   }
 
+  steer(turnId, content) {
+    const text = typeof content === "string" ? content.trim() : "";
+    if (!text) throw statusError("请输入插话内容", 400);
+    if (!turnId || turnId !== this._activeTurnId || !this._abortController ||
+        this._abortController.signal.aborted || !this._turnTimeline || !this._runner?.steer?.(text)) {
+      throw statusError("当前回合尚未就绪或已结束，插话未发送", 409);
+    }
+    // Keep the intervention next to the step it interrupted. Only the kernel's
+    // steered event confirms that the text actually entered model history.
+    this._turnTimeline.push({ type: "steering", text, delivered: false });
+    this._publishEphemeral({ type: "steering", text, turn_id: turnId });
+    return { turn_id: turnId, queued: true };
+  }
+
   abort(reason = "已手动停止") {
     if (!this.busy) return false;
     if (!this._abortController || this._abortController.signal.aborted) return false;
@@ -829,6 +871,16 @@ export class HarnessSession {
 
   _handleTurnEvent(evt, turnId, timeline) {
     if (this._disposed || !evt || !evt.type) return;
+    if (evt.type === "steered") {
+      const pending = timeline.find((e) => e.type === "steering" && !e.delivered && e.text === evt.text);
+      if (pending) pending.delivered = true;
+    }
+    // Flush pending chunks before a boundary, including abort. This keeps
+    // tool calls, thinking and visible text in the same order on replay.
+    if (evt.type === "subagent_finished" || evt.type === "text_segment" ||
+        (evt.type === "subagent_activity" && !["text_delta", "thinking_delta", "tool_update"].includes(evt.event?.type))) {
+      this._flushDeltas();
+    }
     // 1) Persisted timeline construction.
     if (evt.type === "text_segment") {
       const text = String(evt.text || "").trim();
@@ -875,6 +927,7 @@ export class HarnessSession {
         run_id: evt.run_id,
         tool_call_id: evt.tool_call_id || null,
         parent_run_id: null,
+        mode: evt.mode || "single",
         agent: evt.agent || "worker",
         task: evt.task || "",
         status: "running",
@@ -897,7 +950,7 @@ export class HarnessSession {
       const run = this.subruns.get(evt.run_id);
       const inner = evt.event;
       if (run && inner && inner.type !== "text_delta" && inner.type !== "thinking_delta") {
-        if (run.events.length < ACTIVITY_LIMIT) run.events.push(inner);
+        recordChildActivity(run, inner);
       }
     } else if (evt.type === "subagent_finished") {
       const run = this.subruns.get(evt.run_id);
@@ -908,7 +961,8 @@ export class HarnessSession {
         run.usage = evt.usage || null;
         run.model = evt.model || null;
         run.ms = Number(evt.ms) || 0;
-        run.events = Array.isArray(evt.activity) ? evt.activity.slice(0, ACTIVITY_LIMIT) : run.events;
+        if (!run.events.length && Array.isArray(evt.activity)) run.events = evt.activity.slice(0, ACTIVITY_LIMIT);
+        evt = { ...evt, activity: run.events };
         run.updated_at = nowIso();
         try {
           this.store?.upsertHarnessSubrun?.(this.session_id, run);
@@ -948,9 +1002,9 @@ export class HarnessSession {
       });
       return;
     }
-    if (evt.type === "subagent_activity" && evt.event?.type === "text_delta") {
+    if (evt.type === "subagent_activity" && ["text_delta", "thinking_delta"].includes(evt.event?.type)) {
       this._bufferDelta({
-        kind: "text",
+        kind: evt.event.type === "thinking_delta" ? "thinking" : "text",
         delta: evt.event.delta || "",
         run_id: evt.run_id,
         agent: evt.agent || null,
@@ -959,7 +1013,7 @@ export class HarnessSession {
       });
       return;
     }
-    if (evt.type === "tool_update") return;
+    if (evt.type === "tool_update" || (evt.type === "subagent_activity" && evt.event?.type === "tool_update")) return;
     const { type, ...rest } = evt;
     this._publishEphemeral({ type, ...rest, turn_id: turnId });
   }
@@ -983,6 +1037,7 @@ export class HarnessSession {
     this._abortController = controller;
     const startedAt = Date.now();
     const timeline = [];
+    this._turnTimeline = timeline;
     const subrunIds = [];
     const watchdogMs = Math.max(1000, Number(this.settings.watchdog_timeout_ms) || 120_000);
     let idleTimer = null;
@@ -1047,7 +1102,10 @@ export class HarnessSession {
       thrown = errorMessage(err);
     } finally {
       if (idleTimer) clearTimeout(idleTimer);
-      if (this._abortController === controller) this._abortController = null;
+      if (this._abortController === controller) {
+        this._abortController = null;
+        this._turnTimeline = null;
+      }
       this._flushDeltas();
       this._turnReadOnly = null;
       this._turnTaskFileWrite = null;
@@ -1064,7 +1122,7 @@ export class HarnessSession {
       return;
     }
 
-    const aborted = Boolean(result?.aborted || this._turnTimedOut);
+    const aborted = Boolean(controller.signal.aborted || result?.aborted || this._turnTimedOut);
     const userStopped = aborted && !this._turnTimedOut;
     const rawError = thrown || result?.error || null;
     const failed = Boolean(rawError) && !aborted;
@@ -1113,6 +1171,9 @@ export class HarnessSession {
       }
     }
 
+    // The subagent tool awaits the child handles. Never infer child termination
+    // from the parent's AbortSignal alone, including on exceptional exits.
+    const childStates = subrunIds.map((id) => this.subruns.get(id)?.status || "unknown");
     let message = null;
     try {
       message = this.store.appendHarnessMessage(this.session_id, {
@@ -1131,7 +1192,7 @@ export class HarnessSession {
           tools_used: Array.isArray(result?.toolsUsed) ? result.toolsUsed : [],
           timeline,
           subrun_ids: subrunIds,
-          ...(aborted ? { aborted: true } : {}),
+          ...(aborted ? { aborted: true, child_states: childStates } : {}),
           ...(errorText ? { error: errorText } : {}),
         },
       });
@@ -1171,6 +1232,7 @@ export class HarnessSession {
       state: stateAfter,
       error: userStopped ? null : errorText,
       aborted,
+      child_states: childStates,
       usage: result?.usage || null,
       ms: Number(result?.ms) || (Date.now() - startedAt),
       model: result?.model || this.model || null,

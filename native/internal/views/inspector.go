@@ -124,7 +124,7 @@ func inspectorContextPage(m *Model) func() {
 func usageBody(usage *ui.Memo[ContextUsage]) {
 	percent := ui.NewMemo(func() int { return usage.Get().Percent() })
 	ui.Show(func() bool { return !usage.Get().HasData }, func() {
-		components.Muted(noData)
+		components.Muted("等待模型上报上下文用量")
 	}, func() {
 		ui.Column().Style(s.Gap(components.SpaceSPlus), s.MinWidth(0)).Children(func() {
 			ui.Row().Style(components.HRow).Children(func() {

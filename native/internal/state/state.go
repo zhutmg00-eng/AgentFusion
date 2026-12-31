@@ -437,16 +437,36 @@ func applySessionEvent(s Snapshot, sessionID, kind string, payload json.RawMessa
 	}
 }
 
+// ChildEvent is the public activity log. Use only display events, never raw provider frames.
+type ChildEvent struct {
+	Partial bool            `json:"partial"`
+	Type    string          `json:"type"`
+	Tool    string          `json:"tool"`
+	Model   string          `json:"model"`
+	Call    string          `json:"toolCallId"`
+	Args    json.RawMessage `json:"args"`
+	Error   json.RawMessage `json:"error"`
+	Result  json.RawMessage `json:"result"`
+	Text    string          `json:"text"`
+	Note    string          `json:"note"`
+	MS      int             `json:"ms"`
+}
+
 // TurnEventPayload is the ephemeral session.<id>.turn_event payload.
 type TurnEventPayload struct {
-	Mode   string          `json:"mode"`
-	Status string          `json:"status"`
-	Model  string          `json:"model"`
-	Result json.RawMessage `json:"result"`
-	Event  struct {
-		Type string `json:"type"`
-		Tool string `json:"tool"`
-	} `json:"event"`
+	Offset   *int            `json:"offset"`
+	Mode     string          `json:"mode"`
+	Status   string          `json:"status"`
+	Model    string          `json:"model"`
+	Result   json.RawMessage `json:"result"`
+	Event    ChildEvent      `json:"event"`
+	Activity []ChildEvent    `json:"activity"`
+	Context  struct {
+		Input  int    `json:"total_prompt_tokens"`
+		Output int    `json:"output_tokens"`
+		Limit  int    `json:"context_window_tokens"`
+		Model  string `json:"model"`
+	} `json:"context"`
 
 	Type        string          `json:"type"`
 	Kind        string          `json:"kind"`
@@ -472,7 +492,15 @@ func (s Snapshot) MergeLive(sessionID string, payload json.RawMessage) ([]LiveTu
 	if json.Unmarshal(payload, &p) != nil || p.Type == "" {
 		return s.Live, -1
 	}
-	if p.TurnID != "" && s.EndedTurns[turnKey(sessionID, p.TurnID)] {
+	return s.MergeTurn(sessionID, p)
+}
+
+func (s Snapshot) TurnEnded(sessionID, turnID string) bool {
+	return turnID != "" && s.EndedTurns[turnKey(sessionID, turnID)]
+}
+
+func (s Snapshot) MergeTurn(sessionID string, p TurnEventPayload) ([]LiveTurn, int) {
+	if s.TurnEnded(sessionID, p.TurnID) {
 		// Late delta for a finished turn: ignore.
 		return s.Live, -1
 	}
@@ -485,7 +513,7 @@ func (s Snapshot) MergeLive(sessionID string, payload json.RawMessage) ([]LiveTu
 		if p.RunID == "" || p.Event.Tool == "" || p.Event.Type != "tool_start" {
 			return s.Live, -1
 		}
-	case "text_segment", "tool_start", "tool_end", "subagent_started", "subagent_finished":
+	case "steering", "steered", "text_segment", "tool_start", "tool_end", "subagent_started", "subagent_finished":
 	default:
 		return s.Live, -1
 	}
@@ -521,6 +549,17 @@ func (s Snapshot) MergeLive(sessionID string, payload json.RawMessage) ([]LiveTu
 		default:
 			live.Text += p.Delta
 		}
+	case "steering":
+		live.Timeline = append(live.Timeline, TimelineItem{Type: "steering", Text: p.Text})
+	case "steered":
+		for i := range live.Timeline {
+			item := &live.Timeline[i]
+			if item.Type == "steering" && !item.Done && item.Text == p.Text {
+				item.Done = true
+				return next, idx
+			}
+		}
+		live.Timeline = append(live.Timeline, TimelineItem{Type: "steering", Text: p.Text, Done: true})
 	case "text_segment":
 		// Seals the buffered text: the segment is authoritative, later deltas
 		// start a new buffer.

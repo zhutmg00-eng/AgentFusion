@@ -284,7 +284,7 @@ func TestSessionContextAndFiles(t *testing.T) {
 	c, f := newFake(t, func(w http.ResponseWriter, r *http.Request, _ string) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/context"):
-			writeJSON(w, 200, `{"session_id":"s1","source":"live","members":[{"bot_id":"main","context_window_tokens":128000,"input_tokens":30720,"output_tokens":900,"compactions":1}]}`)
+			writeJSON(w, 200, `{"session_id":"s1","source":"live","members":[{"bot_id":"main","context_window_tokens":128000,"input_tokens":30720,"output_tokens":900,"usage_pct":24.7,"compactions":1}]}`)
 		default:
 			writeJSON(w, 200, `{"session_id":"s1","files":[{"file_id":"f1","name":"a.md","tags":["input"]},{"file_id":"f2","name":"b.md","tags":[]}]}`)
 		}
@@ -293,7 +293,7 @@ func TestSessionContextAndFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SessionContext: %v", err)
 	}
-	if report.Source != "live" || len(report.Members) != 1 || report.Members[0].ContextWindowTokens != 128000 {
+	if report.Source != "live" || len(report.Members) != 1 || report.Members[0].ContextWindowTokens != 128000 || report.Members[0].UsagePct != 24.7 {
 		t.Fatalf("上下文报告不对: %+v", report)
 	}
 	files, err := c.SessionFiles(context.Background(), "s1")

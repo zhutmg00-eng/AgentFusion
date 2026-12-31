@@ -322,6 +322,9 @@ test("sessions API: validation, create/dedupe, live turn, files, artifacts, mess
   assert.deepEqual(afterFollowUp.json.messages.map((m) => m.speaker), ["user", "assistant", "user", "assistant"]);
   assert.equal(afterFollowUp.json.usage.turns, 2);
 
+  const steerPath = `/api/sessions/${sessionId}/steer`;
+  assert.equal((await http(steerPath, "POST", { content: "迟到", turn_id: "stale" })).status, 409);
+  assert.equal((await http(steerPath, "POST", { content: " " })).status, 400);
   assert.deepEqual((await http(`/api/sessions/${sessionId}/abort`, "POST", {})).json, { ok: true, session_id: sessionId, aborted: false });
   assert.deepEqual((await http(`/api/sessions/${sessionId}/abort`, "POST", { turn_id: "stale-turn" })).json, { ok: true, session_id: sessionId, aborted: false });
 

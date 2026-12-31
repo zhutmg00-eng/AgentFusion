@@ -703,6 +703,10 @@ export class HarnessRunner {
 
   /* --------------------------------------------------------------- turn run */
 
+  steer(text) {
+    return this.session?.steer?.(text) ?? false;
+  }
+
   async run(input = {}) {
     const previous = this._runPromise || Promise.resolve();
     let release;
@@ -923,7 +927,7 @@ export class HarnessRunner {
         return;
       case "usage_sample": {
         const stats = extractUsageCacheStats(event.stepUsage);
-        void this._publish("request_usage", {
+        const sample = {
           turn,
           model: event.model || model?.id || null,
           context_window_tokens: model?.contextWindow || null,
@@ -932,8 +936,9 @@ export class HarnessRunner {
           cache_reported: stats.cacheReported === true,
           cache_hit_tokens: stats.cacheHitTokens,
           cache_write_tokens: stats.cacheWriteTokens,
-        });
-        emit({ ...event, usage: normalizeUsage(event.usage), raw: event.stepUsage });
+        };
+        void this._publish("request_usage", sample);
+        emit({ ...event, usage: normalizeUsage(event.usage), raw: event.stepUsage, context: sample });
         return;
       }
       case "compaction_end":
