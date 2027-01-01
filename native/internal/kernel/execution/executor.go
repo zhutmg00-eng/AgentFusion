@@ -277,14 +277,9 @@ func (x *Executor) Execute(ctx context.Context, call M) (ret M) {
 	if readonly {
 		x.gate.RLock()
 		defer x.gate.RUnlock()
-	} else {
-		x.gate.Lock()
-		defer x.gate.Unlock()
-	}
-	if ctx.Err() != nil {
-		return cancelled(r)
-	}
-	if readonly {
+		if ctx.Err() != nil {
+			return cancelled(r)
+		}
 		return x.file(ctx, r)
 	}
 	if r.CallID == "" || len(r.CallID) > 512 {
@@ -293,21 +288,34 @@ func (x *Executor) Execute(ctx context.Context, call M) (ret M) {
 	if !x.authorized(ctx, r) {
 		return denied(r, "permission", "工具调用被拒绝：未获授权")
 	}
-	if x.seen[replayKey(r)] {
-		return denied(r, "loop", "此调用 ID 已开始执行，拒绝重放，请核对执行结果。")
-	}
-	if len(x.seen) >= 4096 {
-		return denied(r, "loop", "会话副作用记录已达上限，需先结算当前会话。")
-	}
 	b, _ := json.Marshal([]any{r.Name, r.Args})
 	sig := sha256.Sum256(b)
 	fg := x.cfg.Foreground[r.Name]
-	if builtin(r.Name) && x.lastSet && sig == x.last {
-		return denied(r, "loop", "同一变更已成功应用，请先核对结果。")
+	// refuse reports why this mutation may not run, given the gate state. It is
+	// evaluated before a human is asked and again once the gate is held.
+	refuse := func() M {
+		if x.seen[replayKey(r)] {
+			return denied(r, "loop", "此调用 ID 已开始执行，拒绝重放，请核对执行结果。")
+		}
+		if len(x.seen) >= 4096 {
+			return denied(r, "loop", "会话副作用记录已达上限，需先结算当前会话。")
+		}
+		if builtin(r.Name) && x.lastSet && sig == x.last {
+			return denied(r, "loop", "同一变更已成功应用，请先核对结果。")
+		}
+		return nil
 	}
 	if !builtin(r.Name) {
-		if x.deniedCount >= 2 && sig == x.deniedSig {
-			return denied(r, "loop", "相同请求连续被拒，请遵循之前的决定。")
+		// A human decision can take minutes: never hold the gate while waiting,
+		// or every other call of the session (reads included) stalls behind it.
+		x.gate.Lock()
+		out := refuse()
+		if out == nil && x.deniedCount >= 2 && sig == x.deniedSig {
+			out = denied(r, "loop", "相同请求连续被拒，请遵循之前的决定。")
+		}
+		x.gate.Unlock()
+		if out != nil {
+			return out
 		}
 		if x.cfg.Approve == nil {
 			return denied(r, "permission", "前台操作需要逐次审批。")
@@ -322,14 +330,25 @@ func (x *Executor) Execute(ctx context.Context, call M) (ret M) {
 			return cancelled(r)
 		}
 		if e != nil || !d.Allow || d.SessionID != r.SessionID || d.CallID != r.CallID || d.Nonce != r.Nonce {
+			x.gate.Lock()
 			if x.deniedSig == sig {
 				x.deniedCount++
 			} else {
 				x.deniedSig = sig
 				x.deniedCount = 1
 			}
+			x.gate.Unlock()
 			return denied(r, "permission", "前台操作未获本次授权。")
 		}
+	}
+	x.gate.Lock()
+	defer x.gate.Unlock()
+	if ctx.Err() != nil {
+		return cancelled(r)
+	}
+	// Re-check under the gate: another call may have run meanwhile.
+	if out := refuse(); out != nil {
+		return out
 	}
 	if !x.authorized(ctx, r) {
 		if ctx.Err() != nil {
