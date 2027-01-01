@@ -43,20 +43,35 @@ func openChildren(root, workspace string, g *gateway.Gateway) (*childService, er
 		return nil, errors.New("ambiguous child ledger directory")
 	}
 	f := filepath.Join(dir, "go-pilot-children.db")
-	fresh := false
-	file, e := os.OpenFile(f, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-	if e == nil {
-		fresh = true
-		if e = file.Close(); e != nil {
-			return nil, e
-		}
-	} else if !errors.Is(e, os.ErrExist) {
-		return nil, e
-	} else {
-		fi, e := os.Lstat(f)
-		if e != nil || !fi.Mode().IsRegular() {
+	// Build a new ledger under a temporary name and publish it complete
+	// (schema + format marker), so a crash never leaves an unmarked file that
+	// blocks every later start. A blank leftover of the former in-place
+	// creation carries no data and is replaced.
+	if fi, e := os.Lstat(f); e == nil {
+		if !fi.Mode().IsRegular() {
 			return nil, errors.New("invalid child ledger")
 		}
+		if _, e = persistence.ReplaceBlank(f); e != nil {
+			return nil, e
+		}
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	}
+	if _, e := os.Lstat(f); errors.Is(e, os.ErrNotExist) {
+		e = persistence.CreateFresh(f, func(db *persistence.DB) error {
+			if e := db.MigrateKernel(); e != nil {
+				return e
+			}
+			if e := db.CreateSession(childrenMarker, "", "", nil, now()); e != nil {
+				return e
+			}
+			raw, _ := json.Marshal(M{"schema": 1, "name": childrenMarker})
+			return db.AppendEntries(childrenMarker, []persistence.EntryInput{{ID: "format-v1", Kind: "pilot_format", CreatedAt: now(), Payload: raw}}, now())
+		})
+		if e != nil {
+			return nil, e
+		}
+	} else {
 		ro, e := persistence.OpenReadOnly(f)
 		if e != nil {
 			return nil, e
@@ -79,20 +94,11 @@ func openChildren(root, workspace string, g *gateway.Gateway) (*childService, er
 			db.Close()
 		}
 	}()
-	if !fresh && !markerOK(db) {
+	if !markerOK(db) {
 		return nil, errors.New("child ledger identity changed")
 	}
 	if e = db.MigrateKernel(); e != nil {
 		return nil, e
-	}
-	if fresh {
-		if e = db.CreateSession(childrenMarker, "", "", nil, now()); e != nil {
-			return nil, e
-		}
-		raw, _ := json.Marshal(M{"schema": 1, "name": childrenMarker})
-		if e = db.AppendEntries(childrenMarker, []persistence.EntryInput{{ID: "format-v1", Kind: "pilot_format", CreatedAt: now(), Payload: raw}}, now()); e != nil {
-			return nil, e
-		}
 	}
 	w := orchestration.NativeWorker{Journal: func(c context.Context, k orchestration.Child) (turn.Journal, error) {
 		if err := c.Err(); err != nil {

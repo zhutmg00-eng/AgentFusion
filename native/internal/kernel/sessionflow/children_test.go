@@ -282,3 +282,28 @@ func TestRejectUnknownChildLedgerBeforeMigration(t *testing.T) {
 		t.Fatal("foreign database changed")
 	}
 }
+
+// A zero-byte ledger left by a crash during the former in-place creation is
+// replaced by a complete, marked ledger instead of blocking every start.
+func TestBlankChildLedgerIsRecreated(t *testing.T) {
+	root := t.TempDir()
+	if e := os.Mkdir(filepath.Join(root, "data"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	f := filepath.Join(root, "data", "go-pilot-children.db")
+	if e := os.WriteFile(f, nil, 0600); e != nil {
+		t.Fatal(e)
+	}
+	gw := mockChat(t)
+	defer gw.Close()
+	for i := 0; i < 2; i++ {
+		srv, e := Open(context.Background(), root, gw.URL, nil)
+		if e != nil {
+			t.Fatal(i, e)
+		}
+		srv.Close()
+	}
+	if fi, e := os.Stat(f); e != nil || fi.Size() == 0 {
+		t.Fatal("ledger not created", e)
+	}
+}

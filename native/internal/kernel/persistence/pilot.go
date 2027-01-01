@@ -18,15 +18,25 @@ func OpenPilotBusiness(path string) (*DB, error) {
 	if !filepath.IsAbs(path) || filepath.Base(path) != "go-pilot.db" {
 		return nil, errors.New("dedicated go-pilot.db required")
 	}
-	created := false
-	f, e := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
-	if e == nil {
-		created = true
-		if e = f.Close(); e != nil {
+	// A leftover from the former non-atomic creation (empty file or schema-less
+	// database) holds no data: replace it instead of refusing every later start.
+	if _, e := os.Lstat(path); e == nil {
+		if _, e = ReplaceBlank(path); e != nil {
 			return nil, e
 		}
-	} else if !errors.Is(e, os.ErrExist) {
+	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, e
+	}
+	if _, e := os.Lstat(path); errors.Is(e, os.ErrNotExist) {
+		e = CreateFresh(path, func(d *DB) error {
+			if e := d.MigrateBusiness(); e != nil {
+				return e
+			}
+			return d.tx(func() error { _, e := d.query("INSERT INTO kv(k,v) VALUES(?,?)", pilotTag, "1"); return e })
+		})
+		if e != nil {
+			return nil, e
+		}
 	}
 	d, e := OpenExclusive(path)
 	if e != nil {
@@ -38,19 +48,11 @@ func OpenPilotBusiness(path string) (*DB, error) {
 			d.Close()
 		}
 	}()
-	if !created {
-		if e = d.checkPilot(); e != nil {
-			return nil, e
-		}
+	if e = d.checkPilot(); e != nil {
+		return nil, e
 	}
 	if e = d.MigrateBusiness(); e != nil {
 		return nil, e
-	}
-	if created {
-		e = d.tx(func() error { _, e := d.query("INSERT INTO kv(k,v) VALUES(?,?)", pilotTag, "1"); return e })
-		if e != nil {
-			return nil, e
-		}
 	}
 	ok = true
 	return d, nil

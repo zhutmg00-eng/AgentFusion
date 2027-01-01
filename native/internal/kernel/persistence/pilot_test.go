@@ -37,11 +37,17 @@ func TestPilotWriterAndReopen(t *testing.T) {
 	if len(m) != 1 || m["two"] == nil {
 		t.Fatal("wrong delete")
 	}
+	// Behaviour change (P1-3): a zero-byte file is what the former non-atomic
+	// creation left after a crash; it holds no data and is now treated as new.
+	// A non-empty foreign file is still refused and left untouched.
 	f2 := filepath.Join(t.TempDir(), "go-pilot.db")
-	require(t, os.WriteFile(f2, nil, 0600))
+	require(t, os.WriteFile(f2, []byte("foreign bytes"), 0600))
 	if unknown, e := OpenPilotBusiness(f2); e == nil {
 		unknown.Close()
 		t.Fatal("foreign db taken over")
+	}
+	if b, _ := os.ReadFile(f2); string(b) != "foreign bytes" {
+		t.Fatal("foreign db modified")
 	}
 	if other, e := OpenPilotBusiness(filepath.Join(base, "fusion.db")); e == nil {
 		other.Close()
