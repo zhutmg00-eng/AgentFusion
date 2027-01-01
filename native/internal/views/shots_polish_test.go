@@ -60,7 +60,7 @@ func TestShotsPolish(t *testing.T) {
 				scrollTimelineTop(tt)
 				if err := tt.Click("本回合步骤"); err == nil {
 					tt.Advance(time.Second)
-					if err := tt.Click("思考过程"); err == nil {
+					if err := tt.Click("已思考 12 秒"); err == nil { // ui-rich：思考行改名
 						tt.Advance(time.Second)
 					}
 				}
@@ -200,6 +200,8 @@ func TestShotsPolish(t *testing.T) {
 				shot(tt, "p28-artifacts-loading")
 				tt.Close()
 			}
+			// ui-rich：思考行、耗时分隔线、提问卡、左栏按项目与搜索、新对话首屏标志。
+			richShots(t, mode.dark, sfx)
 		})
 	}
 }
