@@ -76,6 +76,7 @@ const log = createLogger("api");
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_FILE_PREVIEW_BYTES = 200_000;
+const MAX_ASK_ANSWER_CHARS = 16_000;
 const SSE_HEARTBEAT_MS = 15_000;
 /** Backpressure guard: drop an SSE client whose pending write buffer exceeds this. */
 const SSE_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
@@ -316,17 +317,27 @@ function readBody(req, limit = MAX_BODY_BYTES) {
       if (err) reject(err);
       else resolve(value);
     };
+    let overflowed = false;
     req.on("data", (chunk) => {
+      if (overflowed) return;
       size += chunk.length;
       if (size > limit) {
+        // 不立刻销毁连接：让调用方能回 413；剩余数据丢弃，过久未结束再断开。
+        overflowed = true;
+        chunks.length = 0;
         const err = new Error("request body too large");
         err.status = 413;
         finish(err);
-        try {
-          req.destroy();
-        } catch {
-          /* ignore */
-        }
+        const timer = setTimeout(() => {
+          try {
+            req.destroy();
+          } catch {
+            /* ignore */
+          }
+        }, 5000);
+        timer.unref?.();
+        req.once("end", () => clearTimeout(timer));
+        req.once("close", () => clearTimeout(timer));
         return;
       }
       chunks.push(chunk);
@@ -2666,9 +2677,17 @@ async function handleApi(app, req, res, url) {
     const askId = safeDecode(sessionAskAnswerMatch[2]);
     const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
     if (!session) return notFound(res, "session not found");
-    const body = await readJson(req).catch(() => ({}));
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (err) {
+      // 体积超限必须如实返回 413，不能当成空回答吞掉。
+      if (err?.status === 413) return sendJson(res, 413, { error: "请求体过大。" });
+      body = {};
+    }
     const text = typeof body?.text === "string" ? body.text.trim() : "";
     if (!text) return sendJson(res, 400, { error: "回答不能为空。" });
+    if (text.length > MAX_ASK_ANSWER_CHARS && [...text].length > MAX_ASK_ANSWER_CHARS) return sendJson(res, 400, { error: `回答最多 ${MAX_ASK_ANSWER_CHARS} 个字符。`, code: "ANSWER_TOO_LONG" });
     const answered = session.answerAsk(askId, text);
     if (!answered) return sendJson(res, 409, { error: "该提问不存在、已回答或已超时。" });
     return sendJson(res, 200, { ok: true, ask: answered, session_id: sessionId });
