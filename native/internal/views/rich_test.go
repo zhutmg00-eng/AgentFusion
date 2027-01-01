@@ -115,6 +115,27 @@ func TestFilterAndGroupByProject(t *testing.T) {
 	}
 }
 
+func TestProjectGroupsIgnoreHiddenFilter(t *testing.T) {
+	m := richSidebarSample()
+	m.SelectProject("p2")
+	tt := openTester(t, m, Actions{}, 1320, 860)
+	defer tt.Close()
+	if err := tt.Click("项目"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if !tt.HasText("未绑定项目") || !tt.HasText("请完整阅读当前项目根目录中的说明") {
+		t.Fatal("项目视图仍受隐藏的项目筛选限制")
+	}
+	if err := tt.Click("状态"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if m.ProjectID.Peek() != "p2" || tt.HasText("请完整阅读当前项目根目录中的说明") {
+		t.Fatal("切回状态后应保留之前的筛选")
+	}
+}
+
 // TestSidebarRichInteractions：分段切到「按项目」、显示全部、搜索，动效在 600 ms 内静止且之后零帧
 // （减少动效同样），没有未跟踪读取。
 func TestSidebarRichInteractions(t *testing.T) {

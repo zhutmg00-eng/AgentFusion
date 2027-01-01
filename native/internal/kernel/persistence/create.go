@@ -18,18 +18,6 @@ import (
 
 func tmpPattern(path string) string { return "." + filepath.Base(path) + "-init-*.tmp" }
 
-// removeStaleInit deletes temporary files a crashed CreateFresh left behind.
-func removeStaleInit(path string) {
-	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(path), tmpPattern(path)))
-	for _, m := range matches {
-		if fi, e := os.Lstat(m); e == nil && fi.Mode().IsRegular() {
-			for _, suffix := range []string{"-wal", "-shm", "-journal", ""} {
-				_ = os.Remove(m + suffix)
-			}
-		}
-	}
-}
-
 // Blank reports whether an existing regular file is a leftover of a crashed,
 // non-atomic creation: zero bytes, or a SQLite database with no schema at all
 // (no tables and user_version 0). Such a file carries no data and may be
@@ -43,11 +31,6 @@ func Blank(path string) (bool, error) {
 		return false, errors.New("not a regular database file")
 	}
 	if fi.Size() == 0 {
-		for _, suffix := range []string{"-wal", "-journal"} {
-			if w, e := os.Lstat(path + suffix); e == nil && w.Size() > 0 {
-				return false, nil // pending journal content: not provably empty
-			}
-		}
 		return true, nil
 	}
 	db, e := OpenReadOnly(path)
@@ -59,6 +42,10 @@ func Blank(path string) (bool, error) {
 	if e != nil || len(v) != 1 || v[0][0].s != "0" {
 		return false, nil
 	}
+	v, e = db.query("PRAGMA application_id")
+	if e != nil || len(v) != 1 || v[0][0].s != "0" {
+		return false, nil
+	}
 	n, e := db.query("SELECT count(*) FROM sqlite_master")
 	if e != nil || len(n) != 1 || n[0][0].s != "0" {
 		return false, nil
@@ -66,16 +53,20 @@ func Blank(path string) (bool, error) {
 	return true, nil
 }
 
-// ReplaceBlank removes path (and its sidecars) when Blank reports true.
+// ReplaceBlank only removes a standalone blank file. A sidecar can belong
+// to a live writer or contain pending recovery data.
 func ReplaceBlank(path string) (bool, error) {
 	blank, e := Blank(path)
 	if e != nil || !blank {
 		return false, e
 	}
-	for _, suffix := range []string{"-wal", "-shm", "-journal", ""} {
-		if e := os.Remove(path + suffix); e != nil && !errors.Is(e, os.ErrNotExist) {
-			return false, e
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if _, e := os.Lstat(path + suffix); !errors.Is(e, os.ErrNotExist) {
+			return false, errors.New("cannot replace database with possible recovery files")
 		}
+	}
+	if e := os.Remove(path); e != nil {
+		return false, e
 	}
 	return true, nil
 }
@@ -88,7 +79,8 @@ func CreateFresh(path string, init func(*DB) error) (err error) {
 		return errors.New("absolute database path and initializer required")
 	}
 	dir := filepath.Dir(path)
-	removeStaleInit(path)
+	// Only clean up our own file. A matching name may be another process's
+	// live database, and the directory name can contain glob metacharacters.
 	f, err := os.CreateTemp(dir, tmpPattern(path))
 	if err != nil {
 		return err

@@ -302,10 +302,16 @@ export function evaluateEvidenceItem(ev, { store = null, projectRoot = null, wor
       }
     }
   } else if (ev.kind === GOAL_EVIDENCE_KINDS.SOURCE) {
+    if (!stale && ev.path && !ev.content_hash && ev.unverifiable_reason) {
+      // 采集时没有得到摘要，文件后来缩小也不能证明当时的内容。
+      stale = true;
+      unverifiable = true;
+      staleReason = ev.unverifiable_reason;
+    }
     if (!stale && ev.path && projectRoot && !ev.content_hash) {
       // 未记录摘要的来源：文件超限时同样无法校验，不能算作有效证据。
       const resolved = safeResolveInside(projectRoot, ev.path);
-      let tooLarge = Boolean(ev.unverifiable_reason);
+      let tooLarge = false;
       if (resolved?.abs && !resolved.missing) {
         try { tooLarge = fs.statSync(resolved.abs).size > MAX_GOAL_EVIDENCE_FILE_BYTES; } catch { /* keep */ }
       }

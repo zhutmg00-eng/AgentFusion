@@ -226,7 +226,7 @@ func (w NativeWorker) Run(ctx context.Context, c Child, meter *Meter) (turn.Resu
 			if s.SessionID != c.SessionID || s.Cwd != c.Root {
 				return nil, errors.New("child scope changed")
 			}
-			return x.ExecuteBatch(ctx, b), nil
+			return x.ExecuteBatch(execution.WithStep(ctx, s.Step), b), nil
 		}}
 	return r.Run(ctx, c.ID, c.Prompt, nil)
 }

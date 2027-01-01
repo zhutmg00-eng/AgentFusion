@@ -2703,7 +2703,11 @@ async function handleApi(app, req, res, url) {
     }
     const text = typeof body?.text === "string" ? body.text.trim() : "";
     if (!text) return sendJson(res, 400, { error: "回答不能为空。" });
-    if (text.length > MAX_ASK_ANSWER_CHARS && [...text].length > MAX_ASK_ANSWER_CHARS) return sendJson(res, 400, { error: `回答最多 ${MAX_ASK_ANSWER_CHARS} 个字符。`, code: "ANSWER_TOO_LONG" });
+    // 每个码点最多两个 UTF-16 码元，超大正文无需展开成数百万个数组元素。
+    if (text.length > 2 * MAX_ASK_ANSWER_CHARS ||
+        (text.length > MAX_ASK_ANSWER_CHARS && [...text].length > MAX_ASK_ANSWER_CHARS)) {
+      return sendJson(res, 400, { error: `回答最多 ${MAX_ASK_ANSWER_CHARS} 个字符。`, code: "ANSWER_TOO_LONG" });
+    }
     const answered = session.answerAsk(askId, text);
     if (!answered) return sendJson(res, 409, { error: "该提问不存在、已回答或已超时。" });
     return sendJson(res, 200, { ok: true, ask: answered, session_id: sessionId });

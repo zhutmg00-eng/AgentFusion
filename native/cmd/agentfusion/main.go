@@ -482,9 +482,10 @@ func parseFlagsFrom(args []string) flags {
 	if requested && (parseErr != nil || !f.nativePilot || f.pilotEndpoint == "" || f.dataRoot == "" || f.node != "" || f.pilotBrowserClose != (f.pilotToolNode != "") || (f.pilotBrowserClose && f.installDir == "") || len(fs.Args()) != 0) {
 		f.parseErr = errors.New("试用启动参数不完整或无效；不会切换为正式执行路径")
 	} else if parseErr != nil {
-		f.parseErr = fmt.Errorf("启动参数无效，拒绝启动：%v", parseErr)
+		// main 会记录此错误，flag 返回的错误可能包含完整参数值。
+		f.parseErr = errors.New("启动参数无效，请检查选项名及参数值")
 	} else if len(fs.Args()) != 0 {
-		f.parseErr = fmt.Errorf("启动参数无效，拒绝启动：多余的参数 %q", fs.Args())
+		f.parseErr = errors.New("启动参数无效，拒绝启动：存在多余的位置参数")
 	}
 	return f
 }

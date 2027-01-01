@@ -156,10 +156,21 @@ func TestAF02AtMentionDisambiguateAndCancel(t *testing.T) {
 	if err := tt.Focus("补充要求"); err != nil {
 		t.Fatalf("focus composer: %v", err)
 	}
+	// Advance 只推进 UI 虚拟时钟，搜索和解析在后台 goroutine 执行。
+	// 等待结果回到主线程，再发送按键或检查草稿。
+	waitFor := func(ready func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for !ready() && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+			tt.Advance(16 * time.Millisecond)
+		}
+	}
+	menuReady := func() bool { return tt.HasText("alpha") && tt.HasText("beta") }
 	// Type `@newtask.go` -> menu lists both disambiguated directories
 	m.SetDraft("@newtask.go")
-	tt.Advance(80 * time.Millisecond)
-	if !tt.HasText("alpha") || !tt.HasText("beta") {
+	waitFor(menuReady)
+	if !menuReady() {
 		t.Fatalf("expected both directory names in @ menu: %v", tt.Texts())
 	}
 
@@ -172,10 +183,13 @@ func TestAF02AtMentionDisambiguateAndCancel(t *testing.T) {
 
 	// Type `@newtask.go#20-45` and select second candidate (`beta/newtask.go`)
 	m.SetDraft("@newtask.go#20-45")
-	tt.Advance(80 * time.Millisecond)
+	waitFor(menuReady)
+	if !menuReady() {
+		t.Fatal("missing @ menu for line range")
+	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	tt.Advance(80 * time.Millisecond)
+	waitFor(func() bool { return len(m.DraftRefs.Peek()) > 0 })
 
 	refs := m.DraftRefs.Peek()
 	if len(refs) != 1 || refs[0].Path != "beta/newtask.go" || refs[0].StartLine != 20 || refs[0].EndLine != 45 {

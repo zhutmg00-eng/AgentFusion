@@ -24,6 +24,12 @@ test("source 证据：超限文件无法校验，上限内文件照常校验摘�
 
   // 记录时在上限内、之后长大到超限：同样记为无法校验，而不是整读比对。
   fs.writeFileSync(big, "small");
+  // 超限时未取得摘要，后来缩小文件不能使原证据自动通过。
+  for (const opts of [{ projectRoot: root }, {}]) {
+    const old = evaluateEvidenceItem(ev, opts);
+    assert.equal(old.valid_for_pass, false);
+    assert.equal(old.unverifiable, true);
+  }
   const ev2 = normalizeEvidence({ kind: "source", path: "big.log" }, { projectRoot: root });
   assert.match(ev2.content_hash, /^[0-9a-f]{64}$/);
   assert.equal(evaluateEvidenceItem(ev2, { projectRoot: root }).valid_for_pass, true);

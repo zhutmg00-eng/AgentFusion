@@ -42,8 +42,35 @@ func TestGuardBoundsWaitsNotTotal(t *testing.T) {
 	}
 }
 
+func TestSlowConsumerDoesNotExpireStream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "ok")
+	}))
+	defer srv.Close()
+	g := NewGuard(t.Context(), nil).WithLimits(time.Second, 30*time.Millisecond)
+	defer g.Close()
+	req, _ := http.NewRequestWithContext(g.Context(), http.MethodGet, srv.URL, nil)
+	resp, err := g.Do(srv.Client(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var first [1]byte
+	if _, err = io.ReadFull(resp.Body, first[:]); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(90 * time.Millisecond)
+	if g.Expired() != nil {
+		t.Fatal("consumer time counted as network idle")
+	}
+	if rest, err := io.ReadAll(resp.Body); err != nil || string(rest) != "k" {
+		t.Fatal(string(rest), err)
+	}
+}
+
 func TestEndpoint(t *testing.T) {
 	for raw, ok := range map[string]bool{
+		"https://:443":              false,
 		" https://api.example/v1/ ": true, "http://127.0.0.1:1/v1": true, "http://localhost:9": true, "http://[::1]:9": true,
 		"http://api.example": false, "ftp://x": false, "https://u:p@x": false, "https://x/?a=1": false, "https://x/#f": false, `https://x\y`: false, "": false, "/v1": false,
 	} {

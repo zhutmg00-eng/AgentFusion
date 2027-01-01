@@ -35,6 +35,14 @@
 | `GET /api/system/cdrive-audit` | 路径和环境变量隔离审计结果 |
 | `GET /api/perf`、`GET /api/stats` | 性能遥测与用量统计（按 `harness` / `subagent` 计入） |
 
+## 会话输入限制
+
+- 创建会话和发送追问时，`model` 可省略，`null` 或空白也按缺省处理。去除首尾空白后最多 256 个 UTF-16 码元，不能含 ASCII 空格、控制字符或 DEL。只接受当前目录中的模型或当前默认模型。无效值返回 400，目录外的非默认模型附带 `UNKNOWN_MODEL`。
+- `POST /api/sessions/:id/asks/:askId/answer` 的 `text` 去除首尾空白后须有 1 至 16,000 个 Unicode 码点。超长返回 400 和 `ANSWER_TOO_LONG`，请求体超过 10 MiB 返回 413，均保留待答问题。重复回答或提问失效返回 409。
+- 引用会话文本文件时最多读取 1,000,000 字节，超限返回 413 和 `REF_TOO_LARGE`。目标来源文件超过 8 MiB 时无法校验，不能用作通过依据。采集时因超限未计算摘要的证据需重新采集。
+
+## 本机请求示例
+
 ```powershell
 Invoke-RestMethod 'http://127.0.0.1:8720/api/health'
 Invoke-RestMethod 'http://127.0.0.1:8720/api/sessions'

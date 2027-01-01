@@ -3,7 +3,7 @@
 //
 // Timeout model: no total deadline. A stream may legitimately run for many
 // minutes, so the caller's context owns the overall lifetime. What is bounded
-// is waiting: for response headers, and between two successful body reads.
+// is waiting for response headers or a body read, excluding consumer work.
 package transport
 
 import (
@@ -36,7 +36,7 @@ var (
 func Endpoint(raw string) (string, error) {
 	base := strings.TrimRight(strings.TrimSpace(raw), "/")
 	u, e := url.Parse(base)
-	if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(base, "?#\\") {
+	if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(base, "?#\\") {
 		return "", ErrEndpoint
 	}
 	if u.Scheme == "http" && !Loopback(u.Hostname()) {
@@ -93,11 +93,7 @@ func (g *Guard) Expired() error { g.mu.Lock(); defer g.mu.Unlock(); return g.exp
 
 // Close releases the timer and the derived context.
 func (g *Guard) Close() {
-	g.mu.Lock()
-	if g.timer != nil {
-		g.timer.Stop()
-	}
-	g.mu.Unlock()
+	g.disarm()
 	g.cancel(nil)
 }
 
@@ -110,20 +106,26 @@ func (g *Guard) arm(d time.Duration, cause error) {
 	if g.expired != nil {
 		return
 	}
-	g.timer = time.AfterFunc(d, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(d, func() {
 		g.mu.Lock()
-		if g.expired == nil {
-			g.expired = cause
+		// Stop cannot retract a callback already waiting for the mutex.
+		if timer != g.timer {
+			g.mu.Unlock()
+			return
 		}
+		g.expired = cause
 		g.mu.Unlock()
 		g.cancel(cause)
 	})
+	g.timer = timer
 }
 
 func (g *Guard) disarm() {
 	g.mu.Lock()
 	if g.timer != nil {
 		g.timer.Stop()
+		g.timer = nil
 	}
 	g.mu.Unlock()
 }
@@ -145,14 +147,13 @@ func Client(client *http.Client) *http.Client {
 func (g *Guard) Do(client *http.Client, req *http.Request) (*http.Response, error) {
 	g.arm(g.header, ErrHeaderTimeout)
 	resp, e := Client(client).Do(req)
+	g.disarm()
 	if e != nil {
-		g.disarm()
 		if x := g.Expired(); x != nil {
 			return nil, x
 		}
 		return nil, e
 	}
-	g.arm(g.idle, ErrIdleTimeout)
 	resp.Body = &idleBody{ReadCloser: resp.Body, g: g}
 	return resp, nil
 }
@@ -163,12 +164,11 @@ type idleBody struct {
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
+	b.g.arm(b.g.idle, ErrIdleTimeout)
 	n, e := b.ReadCloser.Read(p)
+	b.g.disarm()
 	if x := b.g.Expired(); x != nil && e != nil && !errors.Is(e, io.EOF) {
 		return n, x
-	}
-	if e == nil || n > 0 {
-		b.g.arm(b.g.idle, ErrIdleTimeout)
 	}
 	return n, e
 }

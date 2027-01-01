@@ -60,7 +60,16 @@ func navPane(m *Model, a Actions, compact *ui.Signal[bool], search navSearch) {
 	ns := newNavState()
 
 	shown := ui.NewMemoFunc(func() []SessionSummary {
-		return FilterSessions(m.Sessions.Get(), m.ProjectID.Get(), search.query.Get())
+		// 按项目浏览时筛选器隐藏，切回状态分组再应用上次的选择。
+		pid := ""
+		if ns.mode.Get() == 0 {
+			pid = m.ProjectID.Get()
+		}
+		query := ""
+		if !compact.Get() && search.open.Get() {
+			query = search.query.Get()
+		}
+		return FilterSessions(m.Sessions.Get(), pid, query)
 	}, slices.Equal[[]SessionSummary])
 	projectGroups := ui.NewMemoFunc(func() []ProjectGroup {
 		return GroupByProject(shown.Get(), m.Projects.Get())

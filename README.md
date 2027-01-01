@@ -106,8 +106,8 @@ docs/                  架构设计、桌面协议、开发规范、技术调研
 
 ## 项目文档
 
-- [产品更新计划](docs/PRODUCT_UPDATE_PLAN.md)（分项见 [docs/product-update/](docs/product-update/)）· [内核重构技术路线](docs/KERNEL_REARCHITECTURE.md)
-- [MyGo 重写任务拆解](docs/MYGO_TASKS.md) · [移植保留与复用清单](docs/MYGO_REUSE.md)
+- [产品设计与功能规划](docs/product-update/) · [Go 内核与原生界面更新审查](docs/go-migration/review-20270102.md)
+- [原生前端架构](docs/FRONTEND_ARCHITECTURE.md) · [移植保留与复用清单](docs/MYGO_REUSE.md)
 - [全原生桌面架构设计](docs/MYGO_DESKTOP.md) · [原生界面与验收清单](docs/MYGO_SCREENS.md)
 - [桌面受控启动协议 v1（含 DPAPI 凭据桥）](docs/DESKTOP_PROTOCOL.md)
 - [开发规范与资源登记](docs/DEV_CONVENTIONS.md)

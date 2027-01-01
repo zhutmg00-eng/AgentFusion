@@ -38,6 +38,36 @@ func TestPilotRecoversBlankLeftovers(t *testing.T) {
 	}
 }
 
+func TestBlankRecoveryPreservesSidecars(t *testing.T) {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		path := filepath.Join(t.TempDir(), "go-pilot.db")
+		require(t, os.WriteFile(path, nil, 0600))
+		require(t, os.WriteFile(path+suffix, []byte("pending"), 0600))
+		if db, err := OpenPilotBusiness(path); err == nil {
+			db.Close()
+			t.Fatal("opened ambiguous database", suffix)
+		}
+		if len(read(t, path)) != 0 || string(read(t, path+suffix)) != "pending" {
+			t.Fatal("modified recovery files", suffix)
+		}
+	}
+}
+
+func TestCreateFreshLeavesOtherDirectoryAlone(t *testing.T) {
+	base := t.TempDir()
+	for _, dir := range []string{"[a]", "a"} {
+		require(t, os.Mkdir(filepath.Join(base, dir), 0700))
+	}
+	other := filepath.Join(base, "a", ".go-pilot.db-init-123.tmp")
+	require(t, os.WriteFile(other, []byte("other"), 0600))
+	d, err := OpenPilotBusiness(filepath.Join(base, "[a]", "go-pilot.db"))
+	require(t, err)
+	require(t, d.Close())
+	if got, err := os.ReadFile(other); err != nil || string(got) != "other" {
+		t.Fatal("unrelated file changed", err)
+	}
+}
+
 // A failed initializer publishes nothing and leaves no temporary file; a later
 // attempt succeeds. An existing file is never overwritten.
 func TestCreateFreshIsAllOrNothing(t *testing.T) {
@@ -50,15 +80,16 @@ func TestCreateFreshIsAllOrNothing(t *testing.T) {
 	if _, e := os.Lstat(f); !errors.Is(e, os.ErrNotExist) {
 		t.Fatal("partial database published", e)
 	}
-	// Simulate a stale temp left by a killed process: it is swept.
+	// A different initializer may still own this file. Its presence neither
+	// blocks creation nor gives us permission to delete it.
 	stale := filepath.Join(dir, ".go-pilot.db-init-123.tmp")
 	require(t, os.WriteFile(stale, []byte("x"), 0600))
 	d, e := OpenPilotBusiness(f)
 	require(t, e)
 	require(t, d.Close())
 	left, _ := filepath.Glob(filepath.Join(dir, ".go-pilot.db-init-*"))
-	if len(left) != 0 {
-		t.Fatal("temporary files left", left)
+	if len(left) != 1 || left[0] != stale || string(read(t, stale)) != "x" {
+		t.Fatal("temporary file ownership violated", left)
 	}
 	if e := CreateFresh(f, func(*DB) error { return nil }); e == nil {
 		t.Fatal("overwrote existing database")

@@ -1,0 +1,3 @@
+native/**/*.go text eol=lf
+# Go embeds these schemas verbatim. Node template strings use LF on every OS.
+native/internal/kernel/persistence/*.sql text eol=lf

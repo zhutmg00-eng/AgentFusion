@@ -15,9 +15,46 @@ import (
 	"testing"
 	"time"
 
+	"agentfusion/native/internal/kernel/execution"
 	"agentfusion/native/internal/kernel/persistence"
 	"agentfusion/native/internal/kernel/turn"
 )
+
+type stepJournal struct{ messages []Object }
+
+func (*stepJournal) Begin(context.Context, string) error            { return nil }
+func (*stepJournal) End(context.Context, string, turn.Result) error { return nil }
+func (j *stepJournal) Append(_ context.Context, _ string, ms []Object) error {
+	j.messages = append(j.messages, ms...)
+	return nil
+}
+func (j *stepJournal) History(context.Context) ([]Object, error) { return j.messages, nil }
+
+func TestNativeWorkerUsesChildSteps(t *testing.T) {
+	c := Child{ID: "job", SessionID: "child", Root: t.TempDir(), Prompt: "test", Allowed: []string{"write"}, MaxSteps: 3}
+	var steps []int
+	meter := &Meter{limit: 3}
+	w := NativeWorker{
+		Journal:   func(context.Context, Child) (turn.Journal, error) { return &stepJournal{}, nil },
+		Authorize: func(context.Context, Child, execution.Request) bool { return true },
+		ReserveEffect: func(_ context.Context, _ Child, req execution.Request) error {
+			steps = append(steps, req.Step)
+			return nil
+		},
+		Stream: func(_ context.Context, _ Child, _ Object, emit func(Object) error) error {
+			reason, block := "stop", Object{"type": "text", "text": "done"}
+			if n := meter.Used(); n <= 2 {
+				reason = "tool_calls"
+				block = Object{"type": "tool_call", "id": "call_0", "name": "write", "args": Object{"path": fmt.Sprintf("%d.txt", n), "content": "ok"}}
+			}
+			return emit(Object{"type": "finish", "reason": reason, "message": Object{"role": "assistant", "content": []any{block}, "stopReason": reason}})
+		},
+	}
+	res, err := w.Run(execution.WithStep(t.Context(), 7), c, meter)
+	if err != nil || res.Status != "completed" || !reflect.DeepEqual(steps, []int{1, 2}) {
+		t.Fatal(steps, res, err)
+	}
+}
 
 func openDB(t *testing.T, file string) *persistence.DB {
 	t.Helper()

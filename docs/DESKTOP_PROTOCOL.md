@@ -14,6 +14,8 @@ Go 宿主 (AgentFusion.exe)                           随包 Node 服务
 
 ## 1. 进程与管道
 
+Go 宿主在申请单实例锁和打开数据目录前检查启动参数。未知选项、缺少参数值、非法布尔值或多余位置参数都会终止启动。试用参数不完整时也会终止，避免意外启动正式服务。错误日志不回显解析失败的参数值。
+
 - 启动命令：`<node.exe> <installDir>/src/desktop/entry.js --data-root <绝对路径>`，工作目录为安装目录（只读）。**桌面模式固定 `host=127.0.0.1`、`port=0`**，不接受环境变量或参数覆盖端口/主机；`--data-root` 必填且必须是绝对路径。
 - `stdin`（宿主 → Node）：NDJSON，每行一个 UTF-8 JSON 帧，`\n` 结尾；单帧上限 **64 KiB**，超限按协议错误处理。
 - `stdout`（Node → 宿主）：**只允许** NDJSON 控制帧，单帧上限 **1 MiB**。桌面模式不打印 banner、帮助、banner 式日志（现有 `src/main.js` 的 banner 不能出现）。人类可读日志与诊断日志全部走 `stderr`。

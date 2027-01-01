@@ -1,6 +1,17 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestParseFlagsDoesNotLogValues(t *testing.T) {
+	for _, args := range [][]string{{"--packaged=private-value"}, {"private-value"}} {
+		if err := parseFlagsFrom(args).parseErr; err == nil || strings.Contains(err.Error(), "private-value") {
+			t.Fatal("expected a redacted startup error")
+		}
+	}
+}
 
 func TestParseFlagsRejectsInvalidNormalMode(t *testing.T) {
 	for _, args := range [][]string{
