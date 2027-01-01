@@ -106,11 +106,11 @@ docs/                  架构设计、桌面协议、开发规范、技术调研
 
 ## 项目文档
 
-- [功能待办](docs/product-update/07-agent-backlog.md) · [内核执行与验证](docs/KERNEL.md)
-- [Go 迁移清单及交接](docs/go-migration/README.md) · [迁移执行规范](docs/go-migration/RULES.md)
+- [产品更新计划](docs/PRODUCT_UPDATE_PLAN.md)（分项见 [docs/product-update/](docs/product-update/)）· [内核重构技术路线](docs/KERNEL_REARCHITECTURE.md)
+- [MyGo 重写任务拆解](docs/MYGO_TASKS.md) · [移植保留与复用清单](docs/MYGO_REUSE.md)
 - [全原生桌面架构设计](docs/MYGO_DESKTOP.md) · [原生界面与验收清单](docs/MYGO_SCREENS.md)
 - [桌面受控启动协议 v1（含 DPAPI 凭据桥）](docs/DESKTOP_PROTOCOL.md)
-- [Agent 开发指南](AGENTS.md) · [开发规范与资源登记](docs/DEV_CONVENTIONS.md)
+- [开发规范与资源登记](docs/DEV_CONVENTIONS.md)
 - [M0 风险验证调研报告集](docs/research/)（长 Markdown、字体长流、IME、多屏缩放、Windows 构建、`ui/syntax` 覆盖）
 - [单一 Harness 架构说明](docs/HARNESS_ARCH.md) · [本机 HTTP 与事件接口](docs/API.md)
 - [操作与部署手册](docs/OPERATIONS.md) · [安全说明](SECURITY.md) · [文档总索引](docs/INDEX.md)
