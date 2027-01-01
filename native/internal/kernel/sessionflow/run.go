@@ -45,7 +45,7 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		defer v.mu.Unlock()
 		v.quiesce(sid)
 		q := clone(v.records[sid])
-		k := tid + ":" + req.CallID
+		k := actionKey(tid, req.Step, req.CallID)
 		if c.Err() != nil || q.Active != tid || q.Actions[k] {
 			return errors.New("side effect not authorized or already reserved")
 		}
@@ -96,6 +96,7 @@ func (v *Server) launch(r record, text string, thinking string) error {
 	prepare = projectMemory(prepare, mem)
 	runner := &turn.Runner{Store: journal{v, sid, tid}, Stream: v.gw.Stream, ModelID: "pilot-chat", SessionID: sid, Cwd: v.workspace, System: sys, ThinkingLevel: thinking, Specs: specs, ValidateInput: valid, Prepare: prepare, MaxSteps: 16, MaxRetries: -1, RetryDelay: 100 * time.Millisecond, InactivityTimeout: 35 * time.Second}
 	runner.Execute = func(c context.Context, calls []M, scope turn.Scope) ([]M, error) {
+		c = execution.WithStep(c, scope.Step)
 		result := make([]M, 0, len(calls))
 		for _, call := range calls {
 			if c.Err() != nil {
@@ -313,7 +314,7 @@ func (v *Server) deliver(ctx context.Context, sid, tid string, c M) M {
 	if planning(r) && name != "计划.md" {
 		return toolResult(c, "批准计划前只允许交付计划。", true)
 	}
-	key := tid + ":" + s(c["id"])
+	key := actionKey(tid, execution.StepOf(ctx), s(c["id"]))
 	if r.Actions[key] {
 		return toolResult(c, "拒绝重复交付。", true)
 	}
@@ -457,3 +458,9 @@ func accept(v *Server, r record, body M) (M, error) {
 }
 
 var _ = fmt.Sprint
+
+// actionKey names one side-effect reservation. Call IDs repeat across steps on
+// many backends (call_0 every step), so the step is part of the identity.
+func actionKey(tid string, step int, callID string) string {
+	return fmt.Sprintf("%s:%d:%s", tid, step, callID)
+}

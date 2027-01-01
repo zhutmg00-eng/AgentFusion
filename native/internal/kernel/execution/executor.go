@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,7 +24,25 @@ type M = map[string]any
 type Request struct {
 	SessionID, CallID, Name, Nonce string
 	Args                           M
+	// Step is the model step the call belongs to (see WithStep). Call IDs are
+	// only unique within one step: many backends restart at call_0 each step.
+	Step int
 }
+
+type stepKey struct{}
+
+// WithStep tags ctx with the model step whose tool calls run under it.
+func WithStep(ctx context.Context, step int) context.Context {
+	return context.WithValue(ctx, stepKey{}, step)
+}
+
+// StepOf returns the step WithStep recorded, or 0.
+func StepOf(ctx context.Context) int { n, _ := ctx.Value(stepKey{}).(int); return n }
+
+// replayKey identifies one side effect: the same call ID in another step is a
+// different call; the same ID twice in one step is a replay.
+func replayKey(r Request) string { return fmt.Sprintf("%d\x1f%s", r.Step, r.CallID) }
+
 type Decision struct {
 	SessionID, CallID, Nonce string
 	Allow                    bool
@@ -195,7 +214,7 @@ func idof(v any) string { s, _ := v.(string); return strings.TrimSpace(s) }
 // policy and approver fields are never treated as authority.
 func (x *Executor) Execute(ctx context.Context, call M) (ret M) {
 	started := time.Now()
-	r := Request{Name: idof(call["name"]), CallID: idof(call["id"]), SessionID: x.cfg.SessionID}
+	r := Request{Name: idof(call["name"]), CallID: idof(call["id"]), SessionID: x.cfg.SessionID, Step: StepOf(ctx)}
 	if r.CallID == "" {
 		r.CallID = idof(call["callId"])
 	}
@@ -274,7 +293,7 @@ func (x *Executor) Execute(ctx context.Context, call M) (ret M) {
 	if !x.authorized(ctx, r) {
 		return denied(r, "permission", "工具调用被拒绝：未获授权")
 	}
-	if x.seen[r.CallID] {
+	if x.seen[replayKey(r)] {
 		return denied(r, "loop", "此调用 ID 已开始执行，拒绝重放，请核对执行结果。")
 	}
 	if len(x.seen) >= 4096 {
@@ -326,7 +345,7 @@ func (x *Executor) Execute(ctx context.Context, call M) (ret M) {
 	if ctx.Err() != nil {
 		return cancelled(r)
 	}
-	x.seen[r.CallID] = true
+	x.seen[replayKey(r)] = true
 	x.deniedCount = 0
 	if !builtin(r.Name) {
 		text, e := fg.Run(ctx, cloned(r))

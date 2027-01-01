@@ -149,3 +149,47 @@ func TestNoPersistenceAfterHardInputBudget(t *testing.T) {
 		t.Fatal(out, e, n)
 	}
 }
+
+// End to end through the runner: every step answers with call_0; each step's
+// write runs once and the turn completes.
+func TestRepeatedCallIDAcrossSteps(t *testing.T) {
+	dir := t.TempDir()
+	ex, e := execution.New(execution.Config{Root: dir, SessionID: "s", Allowed: []string{"write"}, Authorize: func(context.Context, execution.Request) bool { return true }})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer ex.Close()
+	j := &testJournal{}
+	n := 0
+	rr := Runner{Store: j, Specs: []any{Object{"name": "write"}}, RetryDelay: -1,
+		Stream: func(_ context.Context, q Object, send func(Object) error) error {
+			n++
+			if n <= 2 {
+				c := Object{"type": "tool_call", "id": "call_0", "name": "write", "args": Object{"path": []string{"one.txt", "two.txt"}[n-1], "content": "x"}}
+				return send(Object{"type": "finish", "reason": "tool_calls", "message": Object{"role": "assistant", "content": []any{c}, "stopReason": "tool_calls"}})
+			}
+			return send(finished("done", "stop"))
+		},
+		Execute: func(c context.Context, calls []Object, s Scope) ([]Object, error) {
+			c = execution.WithStep(c, s.Step)
+			out := []Object{}
+			for _, call := range calls {
+				out = append(out, ex.Execute(c, call))
+			}
+			return out, nil
+		}}
+	res, e := rr.Run(context.Background(), "t", "go", nil)
+	if e != nil || res.Status != "completed" {
+		t.Fatal(res, e)
+	}
+	for _, f := range []string{"one.txt", "two.txt"} {
+		if _, e := os.Stat(filepath.Join(dir, f)); e != nil {
+			t.Fatal(f, e)
+		}
+	}
+	for _, m := range j.history {
+		if m["role"] == "tool" && m["isError"] == true {
+			t.Fatal("refused as replay:", m)
+		}
+	}
+}
