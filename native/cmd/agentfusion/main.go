@@ -451,8 +451,12 @@ func parseEffort(s string) views.Effort {
 	}
 }
 
-// parseFlags 解析宿主自己的可选参数，未知参数忽略。
-func parseFlags() flags {
+// parseFlags 解析宿主自己的启动参数。
+func parseFlags() flags { return parseFlagsFrom(os.Args[1:]) }
+
+// parseFlagsFrom 解析参数。任何解析错误（未知参数、缺值、多余位置参数）都拒绝
+// 启动：flag 包遇错即停，后面的 --data-root 等会被静默丢弃，进而落到默认数据根。
+func parseFlagsFrom(args []string) flags {
 	var f flags
 	fs := flag.NewFlagSet("agentfusion", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -466,9 +470,9 @@ func parseFlags() flags {
 	fs.BoolVar(&f.pilotBrowserClose, "pilot-browser-close", false, "仅试用：允许会话再单独申请关闭隔离浏览器夹具")
 	fs.StringVar(&f.pilotToolNode, "pilot-tool-node", "", "仅供获准的外部夹具使用的 Node 绝对路径")
 	fs.StringVar(&f.pilotLegacyScope, "pilot-legacy-scope", "", "仅试用：已预置合成旧库的只读 会话ID=项目ID，可逗号分隔；不可传路径")
-	parseErr := fs.Parse(os.Args[1:])
+	parseErr := fs.Parse(args)
 	requested := false
-	for _, arg := range os.Args[1:] {
+	for _, arg := range args {
 		key := strings.SplitN(strings.TrimLeft(arg, "-"), "=", 2)[0]
 		if key == "native-pilot" || key == "pilot-endpoint" || key == "pilot-protocol" || key == "pilot-browser-close" || key == "pilot-tool-node" || key == "pilot-legacy-scope" {
 			requested = true
@@ -477,6 +481,10 @@ func parseFlags() flags {
 	}
 	if requested && (parseErr != nil || !f.nativePilot || f.pilotEndpoint == "" || f.dataRoot == "" || f.node != "" || f.pilotBrowserClose != (f.pilotToolNode != "") || (f.pilotBrowserClose && f.installDir == "") || len(fs.Args()) != 0) {
 		f.parseErr = errors.New("试用启动参数不完整或无效；不会切换为正式执行路径")
+	} else if parseErr != nil {
+		f.parseErr = fmt.Errorf("启动参数无效，拒绝启动：%v", parseErr)
+	} else if len(fs.Args()) != 0 {
+		f.parseErr = fmt.Errorf("启动参数无效，拒绝启动：多余的参数 %q", fs.Args())
 	}
 	return f
 }
