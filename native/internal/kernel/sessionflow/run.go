@@ -43,6 +43,7 @@ func (v *Server) launch(r record, text string, thinking string) error {
 	journalAction := func(c context.Context, req execution.Request) error {
 		v.mu.Lock()
 		defer v.mu.Unlock()
+		v.quiesce(sid)
 		q := clone(v.records[sid])
 		k := tid + ":" + req.CallID
 		if c.Err() != nil || q.Active != tid || q.Actions[k] {
@@ -198,6 +199,7 @@ func (v *Server) launch(r record, text string, thinking string) error {
 			}
 		})
 		v.mu.Lock()
+		v.quiesce(sid)
 		q := clone(v.records[sid])
 		if q.Active == tid {
 			// Begin can fail/cancel before a terminal request has started. Do not replay.
@@ -303,6 +305,7 @@ func (v *Server) deliver(ctx context.Context, sid, tid string, c M) M {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.quiesce(sid)
 	r := clone(v.records[sid])
 	if r.Active != tid || ctx.Err() != nil || !r.TurnWrite {
 		return toolResult(c, "没有任务文件写权限。", true)

@@ -202,16 +202,19 @@ func (j journal) Begin(ctx context.Context, tid string) error {
 	v := j.srv
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	r := clone(v.records[j.sid])
+	v.quiesce(j.sid)
+	r := v.records[j.sid]
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if tid != j.tid || r.Active != tid || r.Turns[tid] != "queued" {
 		return errors.New("turn not reserved or already begun")
 	}
-	r.Turns[tid] = "running"
-	r.State = "running"
-	return v.save(r)
+	return v.writeOutside(j.sid, func(r *record) error {
+		r.Turns[tid] = "running"
+		r.State = "running"
+		return nil
+	})
 }
 func (j journal) History(ctx context.Context) ([]M, error) {
 	v := j.srv
@@ -231,32 +234,36 @@ func (j journal) Append(ctx context.Context, tid string, messages []M) error {
 	v := j.srv
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.quiesce(j.sid)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	r := clone(v.records[j.sid])
+	r := v.records[j.sid]
 	if tid != j.tid || r.Active != tid || r.Turns[tid] != "running" {
 		return errors.New("stale turn")
 	}
-	r.History = append(r.History, messages...)
-	for _, m := range messages {
-		if m["role"] == "user" && m["synthetic"] != true {
-			visible := contentText(m["content"])
-			if r.FirstInputTurn == tid && r.FirstInputDisplay != "" {
-				visible = r.FirstInputDisplay
-				r.FirstInputDisplay = ""
-				r.FirstInputTurn = ""
+	return v.writeOutside(j.sid, func(r *record) error {
+		r.History = append(r.History, messages...)
+		for _, m := range messages {
+			if m["role"] == "user" && m["synthetic"] != true {
+				visible := contentText(m["content"])
+				if r.FirstInputTurn == tid && r.FirstInputDisplay != "" {
+					visible = r.FirstInputDisplay
+					r.FirstInputDisplay = ""
+					r.FirstInputTurn = ""
+				}
+				newMessage(r, "user", visible)
 			}
-			newMessage(&r, "user", visible)
 		}
-	}
-	r.Updated = now()
-	return v.save(r)
+		r.Updated = now()
+		return nil
+	})
 }
 func (j journal) End(ctx context.Context, tid string, result turn.Result) error {
 	v := j.srv
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.quiesce(j.sid)
 	r := clone(v.records[j.sid])
 	if tid != j.tid || r.Active != tid || r.Turns[tid] != "running" {
 		return errors.New("turn already terminal")

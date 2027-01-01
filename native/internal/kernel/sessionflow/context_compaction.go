@@ -147,6 +147,7 @@ func (v *Server) contextPolicy(sid, tid string, model M) (func(M) error, turn.Pr
 		planned := cv.Prepare(args)
 		grantedStream := func(c context.Context, raw M, emit func(M) error) error {
 			v.mu.Lock()
+			v.quiesce(sid)
 			r := clone(v.records[sid])
 			if c.Err() != nil || r.Active != tid || r.SummaryRequests >= opts.MaxSummaryRequests {
 				v.mu.Unlock()
@@ -170,6 +171,7 @@ func (v *Server) contextPolicy(sid, tid string, model M) (func(M) error, turn.Pr
 		commit := func(c context.Context, leaf string, payload M) (cv.Snapshot, error) {
 			v.mu.Lock()
 			defer v.mu.Unlock()
+			v.quiesce(sid)
 			r := clone(v.records[sid])
 			if c.Err() != nil {
 				return cv.Snapshot{}, c.Err()

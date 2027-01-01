@@ -91,6 +91,7 @@ type Server struct {
 	publish           Notify
 	closing           bool
 	wg                sync.WaitGroup
+	sw                sessionWrites
 }
 
 func s(v any) string { t, _ := v.(string); return t }
@@ -244,11 +245,15 @@ func (v *Server) Close() error {
 	return errors.Join(e, v.external.Close(), v.db.Close())
 }
 func (v *Server) save(r record) error {
+	// Callers hold v.mu and must have quiesced r.ID before reading the record.
+	if v.writes().inflight[r.ID] {
+		return errConcurrentWrite
+	}
 	raw, e := json.Marshal(r)
 	if e != nil {
 		return e
 	}
-	if len(raw) > 24*1024*1024 {
+	if len(raw) > maxSessionBytes {
 		return errors.New("pilot session size limit")
 	}
 	if e = v.db.SavePilotSession(r.ID, raw); e != nil {

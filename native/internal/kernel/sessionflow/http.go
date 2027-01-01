@@ -123,6 +123,12 @@ func (v *Server) dispatch(req *http.Request, b M) (int, any, error) {
 		return 0, nil, bad(405, "unsupported method")
 	}
 	sid := p[2]
+	// Wait for this session's in-flight journal write (releases v.mu), then
+	// re-check shutdown: every mutation below reads the settled record.
+	v.quiesce(sid)
+	if v.closing {
+		return 0, nil, bad(503, "试用服务已关闭")
+	}
 	r, ok := v.records[sid]
 	if !ok && validID.MatchString(sid) {
 		if sc := v.legacyFor(sid); sc != nil {
