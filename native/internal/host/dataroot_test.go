@@ -233,28 +233,47 @@ func TestVerifyDataRoot(t *testing.T) {
 	}
 }
 
-// ResolveDataRoot uses Windows separators even when the tests run on Linux.
-// Translate the separator at the filesystem boundary, keeping the resolver's
-// Windows path checks and the real reads of the temporary sidecar.
-type nativeTestFS struct{ OSFileSystem }
-
-func (f nativeTestFS) Stat(name string) (FileInfo, error) {
-	return f.OSFileSystem.Stat(filepath.FromSlash(strings.ReplaceAll(name, `\`, "/")))
+// Keep a Windows drive path in the sidecar and resolver on every platform.
+// Map only the expected sidecar to a real temporary file for POSIX hosts.
+type mappedSidecarFS struct {
+	OSFileSystem
+	logical, physical string
 }
 
-func (f nativeTestFS) ReadFile(name string) ([]byte, error) {
-	return f.OSFileSystem.ReadFile(filepath.FromSlash(strings.ReplaceAll(name, `\`, "/")))
+func (f mappedSidecarFS) Stat(name string) (FileInfo, error) {
+	if name != f.logical {
+		return FileInfo{}, errors.New("unexpected sidecar path")
+	}
+	return f.OSFileSystem.Stat(f.physical)
+}
+
+func (f mappedSidecarFS) ReadFile(name string) ([]byte, error) {
+	if name != f.logical {
+		return nil, errors.New("unexpected sidecar path")
+	}
+	return f.OSFileSystem.ReadFile(f.physical)
 }
 
 func TestResolveDataRootWithRealFilesystem(t *testing.T) {
+	t.Run("mapped", func(t *testing.T) { testRealSidecar(t, true) })
+	if filepath.Separator == '\\' {
+		t.Run("windows", func(t *testing.T) { testRealSidecar(t, false) })
+	}
+}
+
+func testRealSidecar(t *testing.T, mapped bool) {
 	dir := t.TempDir()
 	execPath := filepath.Join(dir, "AgentFusion.exe")
 	if err := os.WriteFile(execPath, []byte("stub"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	opts := DataRootOptions{Packaged: true, Platform: "windows", ExecPath: execPath}
-	if filepath.Separator != '\\' {
-		opts.FileSystem = nativeTestFS{}
+	installDir := dir
+	sidecar := filepath.Join(dir, DataRootConfigName)
+	if mapped {
+		installDir = `D:\Program Files\AgentFusion`
+		opts.ExecPath = installDir + `\AgentFusion.exe`
+		opts.FileSystem = mappedSidecarFS{logical: installDir + `\` + DataRootConfigName, physical: sidecar}
 	}
 
 	// No sidecar -> fallback default.
@@ -262,7 +281,6 @@ func TestResolveDataRootWithRealFilesystem(t *testing.T) {
 		t.Fatalf("no sidecar: %q %v", got, err)
 	}
 	// Write a sidecar whose data root is outside the install dir.
-	sidecar := filepath.Join(dir, DataRootConfigName)
 	if err := os.WriteFile(sidecar, encodeUTF16LE(`E:\桌面数据`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +288,7 @@ func TestResolveDataRootWithRealFilesystem(t *testing.T) {
 		t.Fatalf("sidecar: %q %v", got, err)
 	}
 	// A sidecar pointing back into the install dir is rejected.
-	if err := os.WriteFile(sidecar, []byte(dir), 0o600); err != nil {
+	if err := os.WriteFile(sidecar, []byte(installDir), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ResolveDataRoot(opts); !errors.Is(err, ErrDataRootNested) {
