@@ -226,6 +226,31 @@ export function resolveSafeProjectFile(projectRoot, rawRelPath) {
   return { absPath: realTarget, relPath: requestedRel, realRelPath: realRel, stat };
 }
 
+/** 有界读取引用文件：超过 MAX_REF_FILE_BYTES 返回 413，不整读大文件。 */
+function readBoundedRefFile(abs, displayPath) {
+  const tooLarge = () => refError(`文件过大（超过 ${Math.round(MAX_REF_FILE_BYTES / 1024)} KB），请缩小范围或拆分后引用`, 413, {
+    code: "REF_TOO_LARGE",
+    path: toPosix(displayPath),
+  });
+  const fd = fs.openSync(abs, "r");
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw refError(`只能引用普通文件：${toPosix(displayPath)}`, 400, { code: "REF_NOT_FILE", path: toPosix(displayPath) });
+    if (stat.size > MAX_REF_FILE_BYTES) throw tooLarge();
+    const buf = Buffer.alloc(MAX_REF_FILE_BYTES + 1);
+    let n = 0;
+    while (n < buf.length) {
+      const got = fs.readSync(fd, buf, n, buf.length - n, n);
+      if (!got) break;
+      n += got;
+    }
+    if (n > MAX_REF_FILE_BYTES) throw tooLarge();
+    return buf.subarray(0, n);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * Parse shorthand `@` reference strings such as:
  * - `@native/internal/views/newtask.go#20-45`
@@ -728,7 +753,7 @@ export function resolveSingleReference(rawRef, { project = null, session = null,
       throw refError(`找不到会话文件：${fileId || input.path}`, 404, { code: "REF_NOT_FOUND" });
     }
     const { abs } = session.fileSpace.absPath(rec.path);
-    const buf = fs.readFileSync(abs);
+    const buf = readBoundedRefFile(abs, rec.path);
     if (looksBinary(buf)) {
       throw refError(`首版仅支持引用文本文件和已交付产物：${rec.path}`, 400, { code: "REF_BINARY_UNSUPPORTED" });
     }
