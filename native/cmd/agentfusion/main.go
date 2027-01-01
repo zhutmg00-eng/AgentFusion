@@ -37,6 +37,7 @@ type flags struct {
 	node              string
 	packaged          bool
 	nativePilot       bool
+	modelBackend      string
 	pilotEndpoint     string
 	pilotProtocol     string
 	pilotBrowserClose bool
@@ -465,6 +466,7 @@ func parseFlagsFrom(args []string) flags {
 	fs.StringVar(&f.node, "node", "", "node 可执行文件")
 	fs.BoolVar(&f.packaged, "packaged", false, "按安装版解析数据根")
 	fs.BoolVar(&f.nativePilot, "native-pilot", false, "显式启用隔离的 Go 合成会话（不读取正式库）")
+	fs.StringVar(&f.modelBackend, "model-backend", "go", "正式桌面模型传输：go 或 node")
 	fs.StringVar(&f.pilotProtocol, "pilot-protocol", "openai-completions", "试用模型协议：openai-completions、openai-responses 或 anthropic-messages")
 	fs.StringVar(&f.pilotEndpoint, "pilot-endpoint", "", "配套合成服务的本机回环 URL")
 	fs.BoolVar(&f.pilotBrowserClose, "pilot-browser-close", false, "仅试用：允许会话再单独申请关闭隔离浏览器夹具")
@@ -481,6 +483,8 @@ func parseFlagsFrom(args []string) flags {
 	}
 	if requested && (parseErr != nil || !f.nativePilot || f.pilotEndpoint == "" || f.dataRoot == "" || f.node != "" || f.pilotBrowserClose != (f.pilotToolNode != "") || (f.pilotBrowserClose && f.installDir == "") || len(fs.Args()) != 0) {
 		f.parseErr = errors.New("试用启动参数不完整或无效；不会切换为正式执行路径")
+	} else if (f.modelBackend != "go" && f.modelBackend != "node") || (requested && f.modelBackend == "node") {
+		f.parseErr = errors.New("模型执行方无效，隔离试用只支持 Go")
 	} else if parseErr != nil {
 		// main 会记录此错误，flag 返回的错误可能包含完整参数值。
 		f.parseErr = errors.New("启动参数无效，请检查选项名及参数值")

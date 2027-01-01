@@ -65,7 +65,7 @@ export function encodeFrame(frame, { maxBytes = MAX_OUTBOUND_FRAME_BYTES } = {})
  * `stopped` frame is on its way out) never race on the control channel and
  * frames always leave in call order.
  */
-export function createFrameWriter(stream, { maxBytes = MAX_OUTBOUND_FRAME_BYTES } = {}) {
+export function createFrameWriter(stream, { maxBytes = MAX_OUTBOUND_FRAME_BYTES, capture = true } = {}) {
   const sent = [];
   let chain = Promise.resolve();
   return {
@@ -74,7 +74,7 @@ export function createFrameWriter(stream, { maxBytes = MAX_OUTBOUND_FRAME_BYTES 
     write(frame) {
       // encodeFrame throws synchronously on an oversized frame, exactly as before.
       const payload = encodeFrame(frame, { maxBytes });
-      sent.push(frame);
+      if (capture) sent.push(frame);
       const done = chain.then(
         () =>
           new Promise((resolve, reject) => {

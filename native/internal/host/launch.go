@@ -127,6 +127,8 @@ type Options struct {
 	// is answered with ok:false,error:"unavailable" and the Node side keeps
 	// provider credentials in memory only (never plaintext on disk).
 	Crypto Crypto
+	// GoModels enables the negotiated provider stream on this child's pipes.
+	GoModels bool
 }
 
 func (o Options) normalized() Options {
@@ -193,7 +195,8 @@ type Instance struct {
 	// DataRoot is the data root the child was started with.
 	DataRoot string
 
-	opts Options
+	opts   Options
+	models *modelBridge
 
 	cmd    *exec.Cmd
 	stdin  *os.File
@@ -335,11 +338,16 @@ func Launch(ctx context.Context, opts Options) (*Instance, error) {
 		log.Printf("agentfusion: host: 子进程 %d 未挂进 job 对象，进程树清理退化为 taskkill 兜底: %v", inst.PID, inst.jobErr)
 	}
 
+	init := protocol.Init{Type: protocol.TypeInit, Protocol: protocol.Version, Token: token}
+	if opts.GoModels {
+		init.ModelTransport = protocol.GoModelTransport
+		inst.models = newModelBridge(inst.writeFrame)
+	}
 	go inst.pump()
 	go inst.drainStderr()
 	go inst.wait()
 
-	if err := inst.writeFrame(protocol.Init{Type: protocol.TypeInit, Protocol: protocol.Version, Token: token}); err != nil {
+	if err := inst.writeFrame(init); err != nil {
 		return nil, inst.abort(&Error{Kind: KindExec, Err: fmt.Errorf("写入 init 帧失败: %w", err)})
 	}
 
@@ -349,6 +357,9 @@ func Launch(ctx context.Context, opts Options) (*Instance, error) {
 
 	st := inst.snapshotState()
 	ready := *st.ready
+	if ready.ModelTransport != init.ModelTransport {
+		return nil, inst.abort(&Error{Kind: KindProtocol, Err: errors.New("模型传输协议不匹配，请检查桌面程序和服务版本")})
+	}
 	if ready.PID != 0 && ready.PID != inst.PID {
 		return nil, inst.abort(&Error{
 			Kind: KindProtocol,
@@ -439,6 +450,9 @@ func (i *Instance) fatalError() error {
 // child can never block on a full stdout pipe.
 func (i *Instance) pump() {
 	defer close(i.pumpDone)
+	if i.models != nil {
+		defer i.models.close()
+	}
 	for {
 		frame, err := i.dec.ReadFrame()
 		if err != nil {
@@ -503,6 +517,14 @@ func (i *Instance) handleFrame(frame protocol.Frame) {
 		// the shared write lock. Requests are handled one by one in arrival
 		// order; ids are echoed back so Node pairs them however it likes.
 		i.handleCryptoRequest(frame.CryptoRequest)
+	case protocol.TypeModelRequest, protocol.TypeModelCancel, protocol.TypeModelPull:
+		if i.models != nil {
+			r := i.snapshotState().ready
+			if r != nil && r.ModelTransport == protocol.GoModelTransport &&
+				r.Validate() == nil && (r.PID == 0 || r.PID == i.PID) {
+				i.models.handle(frame)
+			}
+		}
 	default:
 		// Unknown frame types are ignored (DESKTOP_PROTOCOL.md §2), and a
 		// duplicate terminal frame cannot happen because the state is latched.
@@ -522,6 +544,9 @@ func (i *Instance) writeFrame(v any) error {
 // fallback). Both steps happen under the write lock: no crypto_response may
 // slip between the shutdown frame and the EOF.
 func (i *Instance) writeShutdown() {
+	if i.models != nil {
+		i.models.close()
+	}
 	i.writeMu.Lock()
 	defer i.writeMu.Unlock()
 	_ = i.enc.Encode(protocol.Shutdown{Type: protocol.TypeShutdown})
@@ -590,7 +615,9 @@ func (i *Instance) shutdown() error {
 	}
 	// Ask nicely, then close stdin: EOF is the documented fallback and also
 	// covers a child that missed the frame.
-	i.writeShutdown()
+	// A stalled child may have a full stdin pipe while streaming. Include
+	// waiting for the write lock and flushing shutdown in the deadline.
+	go i.writeShutdown()
 
 	deadline := time.NewTimer(i.opts.ShutdownTimeout)
 	defer deadline.Stop()
@@ -665,8 +692,10 @@ func (i *Instance) classifyExit() error {
 // any time and never blocks for more than defaultKillWait.
 func (i *Instance) Kill() error {
 	i.killOnce.Do(func() {
+		if i.models != nil {
+			i.models.close()
+		}
 		i.killed.Store(true)
-		_ = i.stdin.Close()
 		if i.job != nil {
 			_ = i.job.terminate()
 		} else {
@@ -675,6 +704,7 @@ func (i *Instance) Kill() error {
 		if i.cmd != nil && i.cmd.Process != nil {
 			_ = i.cmd.Process.Kill()
 		}
+		_ = i.stdin.Close()
 		i.killErr = i.waitExit(defaultKillWait)
 	})
 	return i.killErr

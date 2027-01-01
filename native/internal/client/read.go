@@ -33,10 +33,11 @@ type Health struct {
 
 // GatewayHealth is the nested gateway block of /api/health.
 type GatewayHealth struct {
-	OK     bool   `json:"ok"`
-	URL    string `json:"url"`
-	Models int    `json:"models"`
-	Error  string `json:"error"`
+	ModelTransport string `json:"model_transport"`
+	OK             bool   `json:"ok"`
+	URL            string `json:"url"`
+	Models         int    `json:"models"`
+	Error          string `json:"error"`
 }
 
 // Health performs GET /api/health. A 200 only proves the HTTP service is up:

@@ -35,6 +35,11 @@ const (
 	TypeFatal          = "fatal"
 	TypeCryptoRequest  = "crypto_request"  // Node -> host: protect/unprotect a credential
 	TypeCryptoResponse = "crypto_response" // host -> Node: the answer to one request
+	GoModelTransport   = "go-v1"
+	TypeModelRequest   = "model_request"
+	TypeModelPull      = "model_pull"
+	TypeModelCancel    = "model_cancel"
+	TypeModelEvent     = "model_event"
 )
 
 // Credential bridge operations (DESKTOP_PROTOCOL.md §8).
@@ -77,9 +82,10 @@ func ValidToken(s string) bool { return tokenRe.MatchString(s) }
 
 // Init is the first frame the host writes to the child.
 type Init struct {
-	Type     string `json:"type"`
-	Protocol int    `json:"protocol"`
-	Token    string `json:"token"`
+	Type           string `json:"type"`
+	Protocol       int    `json:"protocol"`
+	Token          string `json:"token"`
+	ModelTransport string `json:"modelTransport,omitempty"`
 }
 
 // Shutdown asks the service to close cleanly. It is idempotent.
@@ -89,12 +95,13 @@ type Shutdown struct {
 
 // Ready is sent once the service listens on 127.0.0.1 and the auth gate is up.
 type Ready struct {
-	Type       string `json:"type"`
-	Protocol   int    `json:"protocol"`
-	Port       int    `json:"port"`
-	InstanceID string `json:"instanceId"`
-	Version    string `json:"version"`
-	PID        int    `json:"pid"`
+	Type           string `json:"type"`
+	Protocol       int    `json:"protocol"`
+	Port           int    `json:"port"`
+	InstanceID     string `json:"instanceId"`
+	Version        string `json:"version"`
+	PID            int    `json:"pid"`
+	ModelTransport string `json:"modelTransport,omitempty"`
 }
 
 // Stopped is the terminal frame after a clean shutdown, followed by exit 0.
@@ -249,8 +256,8 @@ func (s Stopped) Validate() error {
 	return nil
 }
 
-// Frame is one decoded control frame. For a known Type exactly one payload
-// pointer is set; for an unknown Type only Type and Raw are populated.
+// Frame is one decoded control frame. Negotiated model frames and unknown
+// types carry only Type and Raw. The host decodes model data after negotiation.
 type Frame struct {
 	Type           string
 	Init           *Init
@@ -263,7 +270,7 @@ type Frame struct {
 	// Raw is the JSON line without its trailing newline. It never contains the
 	// host -> Node init token because the host only decodes Node -> host frames,
 	// but callers must still treat it as sensitive diagnostic data — a
-	// crypto_request carries a credential, so Raw must never be logged.
+	// crypto_request or model_request carries a credential, so Raw must never be logged.
 	Raw []byte
 }
 
@@ -271,7 +278,7 @@ type Frame struct {
 func (f Frame) Known() bool {
 	switch f.Type {
 	case TypeInit, TypeShutdown, TypeReady, TypeStopped, TypeFatal,
-		TypeCryptoRequest, TypeCryptoResponse:
+		TypeCryptoRequest, TypeCryptoResponse, TypeModelRequest, TypeModelPull, TypeModelCancel, TypeModelEvent:
 		return true
 	default:
 		return false

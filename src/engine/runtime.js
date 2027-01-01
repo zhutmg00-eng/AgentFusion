@@ -1062,6 +1062,7 @@ export async function createEngine(opts = {}) {
     });
     modelGateway = new ModelGateway({
       adapter: createEngineTransportAdapter({
+        modelBridge: opts.modelBridge,
         resolveModel: (id) => modelRef(stripProvider(id)),
         defaultModel: () => defaultModelRef(),
         getApiKey: () => config.apiKey,
@@ -1134,6 +1135,7 @@ export async function createEngine(opts = {}) {
   }
 
   const engine = {
+    modelTransport: opts.modelBridge ? "go" : "node",
     models, getModel, modelsFile: MODELS_FILE, provider: config.provider,
     gatewayUrl: config.gatewayUrl, gatewayStatus: {},
     modelGateway,

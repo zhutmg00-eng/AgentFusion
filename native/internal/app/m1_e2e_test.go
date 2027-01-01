@@ -52,6 +52,12 @@ func (e2ePlatformCrypto) Unprotect(sealed []byte) ([]byte, error) {
 //	configure model (DPAPI key -> os persistence) -> create task (preset + input)
 //	-> live streaming reply -> stop running turn -> accept -> restart -> read history.
 func TestM1EndToEndRealNodeAndMockGateway(t *testing.T) {
+	for _, backend := range []string{"node", "go"} {
+		t.Run(backend, func(t *testing.T) { testDesktopModelTransport(t, backend == "go") })
+	}
+}
+
+func testDesktopModelTransport(t *testing.T, goModels bool) {
 	if testing.Short() {
 		t.Skip("M1 end-to-end test launches real Node processes")
 	}
@@ -84,6 +90,10 @@ func TestM1EndToEndRealNodeAndMockGateway(t *testing.T) {
 	var (
 		slowTurn    atomic.Bool
 		slowStarted = make(chan struct{}, 2)
+		slowStopped = make(chan struct{}, 2)
+		wantGo      atomic.Bool
+		reject      atomic.Bool
+		rejected    atomic.Int32
 		authMu      sync.Mutex
 		seenAuths   []string
 	)
@@ -99,6 +109,14 @@ func TestM1EndToEndRealNodeAndMockGateway(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gpt-5-mock","object":"model"}]}`))
 		case "/v1/chat/completions":
+			if strings.HasPrefix(r.UserAgent(), "Go-http-client/") != wantGo.Load() || r.Header.Get("Authorization") != "Bearer "+secretKey {
+				t.Error("unexpected completion transport or authorization")
+			}
+			if reject.Load() {
+				rejected.Add(1)
+				http.Error(w, "synthetic refusal", http.StatusServiceUnavailable)
+				return
+			}
 			bodyBytes, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 			var body map[string]any
 			_ = json.Unmarshal(bodyBytes, &body)
@@ -135,6 +153,7 @@ func TestM1EndToEndRealNodeAndMockGateway(t *testing.T) {
 				// Hold the stream open until client aborts or timeout.
 				select {
 				case <-r.Context().Done():
+					slowStopped <- struct{}{}
 					return
 				case <-time.After(20 * time.Second):
 					return
@@ -163,11 +182,14 @@ func TestM1EndToEndRealNodeAndMockGateway(t *testing.T) {
 	}))
 	defer gw.Close()
 
-	startShell := func() *Controller {
+	startShell := func(useGo bool) *Controller {
+		wantGo.Store(useGo)
 		post := &serialPost{}
 		c := New(Options{
 			DataRoot: dataRoot,
 			Launch: HostLauncher(host.Options{
+				GoModels:    useGo,
+				ExtraEnv:    []string{"FUSION_GATEWAY=" + gw.URL + "/v1"},
 				EntryScript: entry,
 				InstallDir:  repoRoot,
 				DataRoot:    dataRoot,
@@ -184,11 +206,14 @@ func TestM1EndToEndRealNodeAndMockGateway(t *testing.T) {
 	}
 
 	// ---------- Phase 1: Configure model (DPAPI -> os), create task, stream, accept ----------
-	c1 := startShell()
+	c1 := startShell(goModels)
 	defer c1.Close()
 
 	c1.Actions().OnOpenSettings()
-	waitForLong(t, 15*time.Second, "加载设置", func() bool { return !c1.Model().Settings.Peek().Loading })
+	waitForLong(t, 15*time.Second, "加载设置和实际模型执行方", func() bool {
+		st := c1.Model().Settings.Peek()
+		return !st.Loading && st.ModelTransport == map[bool]string{true: "go", false: "node"}[goModels]
+	})
 
 	keyCopy := secretKey
 	c1.Actions().OnSaveConnection("custom", gw.URL+"/v1", &keyCopy)
@@ -280,18 +305,25 @@ func TestM1EndToEndRealNodeAndMockGateway(t *testing.T) {
 		return d != nil && !d.Running()
 	})
 
+	select {
+	case <-slowStopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("停止没有传到供应商")
+	}
+
 	// Graceful shutdown of first service instance.
 	c1.Close()
 
 	// ---------- Phase 3: Restart fresh service instance -> verify DPAPI key & history ----------
 	slowTurn.Store(false)
-	c2 := startShell()
+	c2 := startShell(!goModels)
 	defer c2.Close()
 
 	c2.Actions().OnOpenSettings()
 	waitForLong(t, 15*time.Second, "重启后读取 DPAPI 密钥状态", func() bool {
 		st := c2.Model().Settings.Peek()
-		return !st.Loading && st.APIKeyConfigured && st.CredentialPersistence == "os" && st.Model == "gpt-5-mock"
+		return !st.Loading && st.APIKeyConfigured && st.CredentialPersistence == "os" && st.Model == "gpt-5-mock" &&
+			st.ModelTransport == map[bool]string{true: "go", false: "node"}[!goModels]
 	})
 
 	waitForLong(t, 15*time.Second, "重启后恢复历史会话列表", func() bool {
@@ -317,6 +349,31 @@ func TestM1EndToEndRealNodeAndMockGateway(t *testing.T) {
 		}
 		return false
 	})
+
+	// Issue a new POST against the same database after fallback or upgrade.
+	// A 503 on Go must not reach the old provider transport or retry loop.
+	reject.Store(!goModels)
+	c2.Actions().OnNewTask()
+	waitForLong(t, 5*time.Second, "返回新任务", func() bool { return c2.Model().Selected.Peek() == "" })
+	c2.Actions().OnCreateTask(views.NewTaskSubmit{Prompt: "恢复后发起请求", Preset: "collaborate", Title: "恢复后请求", Effort: views.EffortDefault})
+	waitForLong(t, 15*time.Second, "恢复后新请求结束", func() bool {
+		d := c2.Model().Current()
+		if d == nil || d.ID == sessionID || d.Running() {
+			return false
+		}
+		if !goModels {
+			return rejected.Load() > 0
+		}
+		for _, b := range d.Blocks {
+			if !b.User && strings.Contains(b.Body, "已完成 W3 端到端闭环验证。") {
+				return true
+			}
+		}
+		return false
+	})
+	if !goModels && rejected.Load() != 1 {
+		t.Fatalf("Go 请求遭拒后重放，共 %d 次", rejected.Load())
+	}
 
 	// Confirm the real gateway actually received our Bearer secret key.
 	authMu.Lock()

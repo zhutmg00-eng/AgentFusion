@@ -31,7 +31,7 @@ function callable(value) {
  * @param {string|(() => string)} [options.defaultModelId] Model id announced when a request carries none.
  * @returns {{ stream: (request: ModelRequest) => AsyncGenerator<ModelStreamEvent, void, void> }}
  */
-export function createEngineTransportAdapter({ resolveModel, defaultModel, getApiKey, getFetchImpl, defaultModelId } = {}) {
+export function createEngineTransportAdapter({ resolveModel, defaultModel, getApiKey, getFetchImpl, defaultModelId, modelBridge } = {}) {
   const resolve = callable(resolveModel) || (() => undefined);
   const readDefaultModel = () => {
     const getter = callable(defaultModel);
@@ -68,7 +68,9 @@ export function createEngineTransportAdapter({ resolveModel, defaultModel, getAp
 
       const key = callable(getApiKey) ? getApiKey() : "";
       const fetchImpl = (callable(getFetchImpl) ? getFetchImpl() : undefined) || dynamicGlobalFetch;
-      const adapter = adapterForModel(model);
+      // The desktop chooses once at startup. A failed Go request must never
+      // fall through to the JavaScript provider and issue a second POST.
+      const adapter = modelBridge || adapterForModel(model);
 
       const forwarded = { ...(request || {}), modelId: String(model.id ?? "") };
       for await (const event of adapter.stream({

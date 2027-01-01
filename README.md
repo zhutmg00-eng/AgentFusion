@@ -46,7 +46,9 @@ npm run build:native
 
 ### 2. Windows x64 便携版
 
-在根目录运行 `npm run build` 生成 `dist\AgentFusion-win64`，运行 `npm run smoke` 检查包内服务启动、鉴权与退出。复制完整目录后双击 `AgentFusion.exe`。原生桌面自动启动随包的 Node 本机服务。
+在根目录运行 `npm run build` 生成 `dist\AgentFusion-win64`，运行 `npm run smoke` 检查包内服务启动、鉴权、重启后的模拟对话与退出。复制完整目录后双击 `AgentFusion.exe`。
+
+桌面会话默认由 Go 发送模型请求并处理流式响应。在 **设置 → 关于 → 模型请求** 查看执行方。模型目录、会话、工具和存储仍由随包的 Node 服务管理。需要回退时，完全退出后运行 `.\AgentFusion.exe --model-backend=node`。下次直接双击即恢复 Go。详见[迁移清单](docs/go-migration/README.md)。
 
 工作台无需连接模型即可启动与阅读历史。发起任务前，在 **设置 → 模型连接** 配置服务商、网关地址与 API Key。
 

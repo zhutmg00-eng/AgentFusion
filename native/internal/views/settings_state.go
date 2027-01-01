@@ -172,6 +172,7 @@ type SettingsState struct {
 	Version        string
 	Kernel         string
 	KernelVersion  string
+	ModelTransport string
 	DataRoot       string
 	WorkspaceRoot  string
 	Wiring         []ModuleStatus
@@ -250,6 +251,7 @@ func settingsStateEqual(a, b SettingsState) bool {
 		a.Version == b.Version &&
 		a.Kernel == b.Kernel &&
 		a.KernelVersion == b.KernelVersion &&
+		a.ModelTransport == b.ModelTransport &&
 		a.DataRoot == b.DataRoot &&
 		a.WorkspaceRoot == b.WorkspaceRoot &&
 		slices.Equal(a.Wiring, b.Wiring) &&

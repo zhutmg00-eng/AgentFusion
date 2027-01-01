@@ -671,6 +671,7 @@ func applyHealthAbout(st *views.SettingsState, h *client.Health) {
 	if h.Version != "" {
 		st.Version = h.Version
 	}
+	st.ModelTransport = h.Gateway.ModelTransport
 	if h.Kernel != "" {
 		st.Kernel = h.Kernel
 	}

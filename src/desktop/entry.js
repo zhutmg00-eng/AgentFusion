@@ -40,6 +40,7 @@ import {
   createFrameWriter,
 } from "./protocol.js";
 import { createCryptoBridge } from "./credentials.js";
+import { createModelBridge } from "./model_bridge.js";
 
 const ENTRY_FILE = fileURLToPath(import.meta.url);
 const PKG_FILE = path.resolve(path.dirname(ENTRY_FILE), "..", "..", "package.json");
@@ -94,7 +95,8 @@ function readPackageVersion() {
 
 /* ----------------------------------------------------------------- protocol */
 
-const writer = createFrameWriter(process.stdout);
+const writer = createFrameWriter(process.stdout, { capture: false });
+let modelBridge = null;
 
 /**
  * Credential bridge (contract §8). Requests go out on the same frame writer as
@@ -218,6 +220,7 @@ async function shutdown(reason, exitCode = 0) {
   // requests so nothing waits on a dead channel (the vault falls back to
   // session-only storage instead of hanging).
   cryptoBridge.dispose(new Error("desktop entry shutting down"));
+  modelBridge?.close();
   const timer = setTimeout(() => {
     logErr(`[desktop] cleanup exceeded ${SHUTDOWN_TIMEOUT_MS}ms; exiting`);
     process.exit(1);
@@ -253,11 +256,19 @@ function onFrame(frame) {
       void initFailed("init frame carries an invalid token");
       return;
     }
+    if (frame.modelTransport !== undefined) {
+      if (frame.modelTransport !== "go-v1") {
+        void initFailed("unsupported desktop model transport");
+        return;
+      }
+      modelBridge = createModelBridge((part) => writer.write(part));
+    }
     awaitingInit = false;
     initResolve(frame.token);
     return;
   }
   if (cryptoBridge.handleFrame(frame)) return;
+  if (modelBridge?.handleFrame(frame)) return;
   if (frame.type === "init") {
     // The token is accepted exactly once; a repeat is a protocol error (§2).
     void fatal("protocol_error", "duplicate init frame", 1);
@@ -369,6 +380,7 @@ async function main() {
       host: "127.0.0.1",
       port: 0,
       desktop: { token },
+      modelBridge,
       providerCrypto: cryptoBridge.providerCrypto,
     });
   } catch (err) {
@@ -380,6 +392,10 @@ async function main() {
   }
 
   /* --- 3. hand over the actual port/instance and keep reading frames --- */
+  if (modelBridge && serverInfo.app?.engine?.modelTransport !== "go") {
+    await fatal("internal_error", "desktop model transport unavailable", 1);
+    return;
+  }
   const port = Number(serverInfo.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     await fatal("listen_failed", `invalid listening port: ${String(serverInfo.port)}`, 1);
@@ -390,6 +406,7 @@ async function main() {
     protocol: PROTOCOL_VERSION,
     port,
     instanceId: randomUUID(),
+    ...(modelBridge ? { modelTransport: "go-v1" } : {}),
     version: readPackageVersion(),
     pid: process.pid,
   });

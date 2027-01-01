@@ -35,6 +35,18 @@ func settingsAboutSection(m *Model, a Actions) {
 			}
 			return cur.Kernel
 		})
+		ui.Show(func() bool { return st().ModelTransport != "" }, func() {
+			aboutRow("模型请求", func() string {
+				switch st().ModelTransport {
+				case "go":
+					return "Go"
+				case "node":
+					return "Node.js"
+				default:
+					return "—"
+				}
+			})
+		})
 		aboutRow("数据根目录", func() string { return nonEmptyOrDash(st().DataRoot) })
 		aboutRow("默认工作区", func() string { return nonEmptyOrDash(st().WorkspaceRoot) })
 	})

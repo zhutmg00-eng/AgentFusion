@@ -3,16 +3,22 @@
 package main
 
 import (
+	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"agentfusion/native/internal/client"
 	"agentfusion/native/internal/host"
 )
 
-// Exercise the real desktop launcher without opening a window or using a model.
+// Exercise the portable launcher with only a loopback provider and private data.
 func TestPortableHost(t *testing.T) {
 	root, err := filepath.Abs("../../..")
 	if err != nil {
@@ -33,10 +39,28 @@ func TestPortableHost(t *testing.T) {
 	}
 	t.Setenv("TMP", temp)
 	t.Setenv("TEMP", temp)
+	var posts atomic.Int32
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"data":[{"id":"gpt-5-mock","object":"model"}]}`)
+		case "/v1/chat/completions":
+			if !strings.HasPrefix(r.UserAgent(), "Go-http-client/") {
+				t.Error("portable model request did not use Go")
+			}
+			posts.Add(1)
+			clickReply(w, "openai-completions", 2)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer gw.Close()
+	dataRoot := t.TempDir()
 	svc, err := host.Launch(t.Context(), host.Options{
-		NodePath: node, InstallDir: dir, DataRoot: t.TempDir(),
+		NodePath: node, InstallDir: dir, DataRoot: dataRoot, GoModels: true,
 		EntryScript: filepath.Join(dir, "src", "desktop", "entry.js"),
-		Crypto:      dpapiCrypto{}, ExtraEnv: []string{"FUSION_GATEWAY=http://127.0.0.1:1/v1"},
+		Crypto:      dpapiCrypto{}, ExtraEnv: []string{"FUSION_GATEWAY=" + gw.URL + "/v1"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +70,7 @@ func TestPortableHost(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	client := http.Client{Timeout: 5 * time.Second}
+	httpClient := http.Client{Timeout: 5 * time.Second}
 	for _, check := range []struct {
 		path   string
 		token  bool
@@ -64,7 +88,7 @@ func TestPortableHost(t *testing.T) {
 		if check.token {
 			req.Header.Set("Authorization", "Bearer "+svc.Token)
 		}
-		resp, err := client.Do(req)
+		resp, err := httpClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,4 +97,62 @@ func TestPortableHost(t *testing.T) {
 			t.Errorf("%s: got %d, want %d", check.path, resp.StatusCode, check.status)
 		}
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	api, err := client.New(svc.BaseURL, svc.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, url, model := "custom", gw.URL+"/v1", "gpt-5-mock"
+	if _, err = api.UpdateSettings(ctx, client.UpdateSettingsRequest{Provider: &provider, GatewayURL: &url}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = api.UpdateSettings(ctx, client.UpdateSettingsRequest{Model: &model}); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Restart with ordinary production flags and the saved synthetic connection.
+	f := parseFlagsFrom([]string{"--install-dir", dir, "--data-root", dataRoot, "--packaged"})
+	if f.parseErr != nil {
+		t.Fatal(f.parseErr)
+	}
+	_, launch, err := backendFor(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := launch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	defer service.Shutdown()
+	api, err = client.New(service.BaseURL, service.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	health, err := api.Health(ctx)
+	if err != nil || health.Gateway.ModelTransport != "go" || health.Gateway.URL != url {
+		t.Fatal("portable model settings did not survive restart", err)
+	}
+	s, err := api.CreateSession(ctx, client.CreateSessionRequest{Prompt: "合成验证", Title: "便携包回归", ReadOnly: "session", Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ctx.Err() == nil {
+		d, err := api.Session(ctx, s.SessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !d.Busy && len(d.Messages) >= 2 && strings.Contains(d.Messages[len(d.Messages)-1].Content, "verified native click") {
+			if posts.Load() != 1 {
+				t.Fatalf("unexpected POST count: %d", posts.Load())
+			}
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatal("portable session did not finish")
 }

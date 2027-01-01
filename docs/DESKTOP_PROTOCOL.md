@@ -22,6 +22,15 @@ Go 宿主在申请单实例锁和打开数据目录前检查启动参数。未�
 - 令牌：宿主用 CSPRNG 生成 32 字节随机数，hex 小写 64 字符。只出现在 `init` 帧与 HTTP `Authorization` 头。**禁止**写入 URL、argv、环境变量、日志、磁盘、遥测。
 - 宿主负责排空 stdout/stderr 管道，防止子进程阻塞。
 
+### 桌面模型执行方（M02–M06、M15a）
+
+普通桌面默认由 Go 宿主调用 Chat Completions、Responses 和 Messages。启动时可指定 `--model-backend=node`，重启后整个进程使用旧适配器。独立 API 和未协商能力的旧宿主沿用 Node。Go 隔离试用入口保持独立。以上选择不改变会话、工具授权或数据库写入方。
+
+- 宿主在 `init` 中声明 `modelTransport:"go-v1"`，服务在 `ready` 回显。协商不一致时拒绝启动。复用现有双向管道，沿用原帧大小上限，不开放新端口。
+- Node 在模型调用开始时固定模型与凭据。把 `{model,apiKey,request}` 编成 UTF-8 JSON，去掉进程内的 `signal`，用 `model_request` 发送。每帧含递增正整数请求 `id`、从零开始的分片号 `part`、布尔 `more` 和标准 Base64 `data`。请求最多 64 MiB，同时最多 16 个。宿主完成组装和校验后才允许发出一次 POST。
+- Go 返回同样结构的 `model_event`，每个完整事件重新从分片 0 开始，最大 32 MiB。事件形状遵循内核模型事件契约。Node 消费完一个非终态事件后发送 `model_pull` 和该请求 ID。取消、提前结束消费时发送 `model_cancel`，关闭服务时取消所有在途请求。终态为一次 `finish` 或 `error`，随后丢弃迟到帧。
+- 请求与事件数据禁止写日志、诊断历史和磁盘。模型传输失败后不切换执行方，不自动重放。用量仍由原会话账本记录一次。模型目录、显式验证与凭据存储仍由原模块负责。
+
 ## 2. 帧定义
 
 宿主 → Node：

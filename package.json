@@ -14,7 +14,7 @@
     "build:native": "node scripts/build_native.mjs",
     "test": "node scripts/test_offline.mjs",
     "test:parallel": "node --test \"tests/**/*.test.mjs\"",
-    "test:migration": "node --test \"tests/migration_*.test.mjs\" && go -C native test -count=1 ./internal/kernel/... ./internal/migrationhost ./internal/migrationaccept && go -C native vet ./internal/kernel/... ./internal/migrationhost ./internal/migrationaccept",
+    "test:migration": "node --test \"tests/migration_*.test.mjs\" && go -C native test -count=1 ./internal/kernel/... ./internal/migrationhost ./internal/migrationaccept ./internal/host ./internal/protocol && go -C native vet ./internal/kernel/... ./internal/migrationhost ./internal/migrationaccept ./internal/host ./internal/protocol",
     "test:live": "node --test --test-concurrency=1 tests/live_magpie_flash_workbench.mjs tests/live_magpie_large_workbench.mjs",
     "test:live:research": "node --test tests/live_magpie_deep_research.mjs",
     "build": "node scripts/build_portable.mjs",

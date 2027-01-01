@@ -108,7 +108,11 @@ func backendWithObserver(parsed flags, observed pilotObserver) (string, app.Laun
 	if err != nil {
 		return "", nil, err
 	}
-	return dataRoot, app.HostLauncher(host.Options{NodePath: nodePath, EntryScript: filepath.Join(installDir, "src", "desktop", "entry.js"), InstallDir: installDir, DataRoot: dataRoot, Crypto: dpapiCrypto{}}), nil
+	return dataRoot, app.HostLauncher(host.Options{
+		NodePath: nodePath, EntryScript: filepath.Join(installDir, "src", "desktop", "entry.js"),
+		InstallDir: installDir, DataRoot: dataRoot, Crypto: dpapiCrypto{},
+		GoModels: parsed.modelBackend != "node",
+	}), nil
 }
 
 var scopeID = regexp.MustCompile("^[A-Za-z0-9_-]{1,80}$")

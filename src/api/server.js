@@ -484,6 +484,7 @@ export async function createApp(options = {}) {
       try {
         const storedInitSettings = readStoredSettings(app);
         app.engine = await createEngine({
+          modelBridge: app.desktop ? options.modelBridge : null,
           store: app.store,
           events: app.events,
           gatewayUrl: app.providerConnection.gatewayUrl,
@@ -3265,6 +3266,7 @@ async function handleApi(app, req, res, url) {
       data_root: DATA_ROOT,
       gateway: {
         ok: Boolean(gatewayStatus.ok),
+        model_transport: app.engine?.modelTransport || "node",
         url: app.engine?.gatewayUrl || GATEWAY_URL,
         models: catalog.models.length,
         error: gatewayStatus.error || null,

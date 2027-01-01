@@ -14,7 +14,12 @@ func TestParseFlagsDoesNotLogValues(t *testing.T) {
 }
 
 func TestParseFlagsRejectsInvalidNormalMode(t *testing.T) {
+	if parseFlagsFrom(nil).modelBackend != "go" || parseFlagsFrom([]string{"--model-backend=node"}).modelBackend != "node" {
+		t.Fatal("desktop model transport selection")
+	}
 	for _, args := range [][]string{
+		{"--model-backend=auto"},
+		{"--native-pilot", "--data-root=D:/sandbox", "--pilot-endpoint=http://localhost", "--model-backend=node"},
 		{"--data-rot", `D:\x`},             // typo: unknown flag
 		{"--bogus", "--data-root", `D:\x`}, // parse stops: data-root silently dropped before
 		{"--data-root"},                    // missing value
