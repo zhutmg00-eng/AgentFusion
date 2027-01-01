@@ -99,7 +99,7 @@ func settingsExtensionsSection(m *Model, a Actions) {
 	st := func() SettingsState { return m.Settings.Get() }
 	busy := func() bool { return st().ExtensionsBusy }
 
-	settingsPageTitle("扩展", "MCP 服务器与插件为代理增加工具；重载后新工具在下一条消息生效。")
+	settingsPageTitle("扩展")
 
 	// 就地结果 / 错误。
 	ui.Show(func() bool { return st().ExtensionsError != "" }, func() {
@@ -191,7 +191,7 @@ func settingsExtensionsSection(m *Model, a Actions) {
 	})
 
 	settingsCardWithBody(components.IconPlug, "添加 MCP 服务器",
-		"stdio 传输：填写启动命令与参数（空格分隔）；保存后自动连接并写入全局配置。", nil, func() {
+		"保存后自动连接并写入全局配置", nil, func() {
 			ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
 				ui.TextInput(m.SettingsMCPName).Placeholder("名称，例如 filesystem").Label("名称").
 					Style(s.Grow(1), s.MinWidth(0))
@@ -282,7 +282,7 @@ func settingsExtensionsSection(m *Model, a Actions) {
 	})
 
 	settingsCardWithBody(components.IconExtension, "从目录安装插件",
-		"选择一个包含 plugin.json 清单的本地目录；安装后自动激活。", nil, func() {
+		"目录里需有 plugin.json", nil, func() {
 			ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
 				ui.TextInput(m.SettingsPluginDir).Placeholder(`插件目录路径，例如 D:\plugins\my-tool`).Label("插件目录").
 					Style(s.Grow(1), s.MinWidth(0))
@@ -293,6 +293,5 @@ func settingsExtensionsSection(m *Model, a Actions) {
 				})
 				installBtn.Disabled(func() bool { return busy() || strings.TrimSpace(m.SettingsPluginDir.Get()) == "" })
 			})
-			components.Caption("粘贴本地目录路径。")
 		})
 }

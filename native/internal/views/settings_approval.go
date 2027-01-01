@@ -51,7 +51,7 @@ func radioMark(selected func() bool) {
 func settingsApprovalSection(m *Model, a Actions) {
 	st := func() SettingsState { return m.Settings.Get() }
 
-	settingsPageTitle("审批", "决定工具调用何时停下来等你确认。以服务端返回为准，硬阻断与前台接管由服务端强制执行。")
+	settingsPageTitle("审批")
 
 	ui.Show(func() bool { return st().ApprovalError != "" }, func() {
 		inlineMessage(func() string { return st().ApprovalError }, components.ToneFailed)
@@ -64,8 +64,7 @@ func settingsApprovalSection(m *Model, a Actions) {
 		ui.Show(func() bool { return st().SavingApproval }, func() {
 			components.Status("正在保存…", components.ToneRunning).Style(components.MotionAppear)
 		})
-		ui.Text(func() string { return "当前：" + approvalModeLabel(st().ApprovalMode) }).
-			Style(components.CaptionText)
+		// 「当前：…」与选中卡上的「已生效」重复，ui-rich 删去。
 	})
 
 	ui.Column().Style(s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
@@ -95,12 +94,8 @@ func settingsApprovalSection(m *Model, a Actions) {
 			})
 		}
 	})
-
-	settingsGroupHeader("说明", nil)
-	components.SettingsCard(components.IconBranch, "子代理审批", "子代理的写入、运行请求以「来源 子代理」出现在同一审批条，沿用这里的模式。", nil)
-	components.SettingsCard(components.IconLock, "永久授权与审计记录", "按项目撤销永久授权、查看审计记录将在下一阶段接入，本页不放假开关。", func() {
-		components.Status("下一阶段", components.TonePending)
-	})
+	// ui-rich：删掉只有说明文字的「说明」分组（子代理审批沿用本页模式、永久授权下一阶段接入），
+	// 那是给开发者看的交代，不是用户要操作的设置。
 }
 
 func approvalModeLabel(mode string) string {

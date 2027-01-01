@@ -66,7 +66,7 @@ func settingsMemorySection(m *Model, a Actions) {
 	st := func() SettingsState { return m.Settings.Get() }
 	editing := func(id string) bool { return m.SettingsMemoryEditID.Get() == id }
 
-	settingsPageTitle("记忆", "跨会话保留的持久记忆；置顶条目会优先注入上下文。")
+	settingsPageTitle("记忆")
 
 	ui.Show(func() bool { return st().MemoryError != "" }, func() {
 		inlineMessage(func() string { return st().MemoryError }, components.ToneFailed)
@@ -94,7 +94,7 @@ func settingsMemorySection(m *Model, a Actions) {
 	})
 
 	// ---- 搜索 ----
-	settingsCardWithBody(components.IconSearch, "搜索记忆", "按关键词检索全部作用域；清空后回到完整列表。", nil, func() {
+	settingsCardWithBody(components.IconSearch, "搜索记忆", "", nil, func() {
 		ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
 			ui.TextInput(m.SettingsMemorySearch).
 				Placeholder("输入关键词后回车搜索…").
@@ -115,7 +115,7 @@ func settingsMemorySection(m *Model, a Actions) {
 	})
 
 	// ---- 新增记忆 ----
-	settingsCardWithBody(components.IconMemory, "新增记忆", "保存后立即可被检索与注入；勾选置顶可优先注入。", func() {
+	settingsCardWithBody(components.IconMemory, "新增记忆", "", func() {
 		// 置顶开关：与 shell.go 的检查器切换同一做法——Selected 语义 + s.Checked 覆盖默认强调色。
 		ui.Button("置顶").Selected(func() bool { return m.SettingsMemoryPinDraft.Get() }).OnClick(func() {
 			m.SettingsMemoryPinDraft.Set(!m.SettingsMemoryPinDraft.Peek())
