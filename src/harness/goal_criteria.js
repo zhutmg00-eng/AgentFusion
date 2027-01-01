@@ -29,9 +29,35 @@ function makeId(prefix) {
   return `${prefix}_${crypto.randomBytes(4).toString("hex")}`;
 }
 
+/** 来源证据文件的大小上限：超过即记为无法校验，不读取内容。 */
+export const MAX_GOAL_EVIDENCE_FILE_BYTES = 8 * 1024 * 1024;
+const TOO_LARGE = Symbol("too_large");
+
+function tooLargeReason(relPath) {
+  return `来源文件过大（超过 ${Math.round(MAX_GOAL_EVIDENCE_FILE_BYTES / 1024 / 1024)} MB，${relPath}），无法校验`;
+}
+
+/** 分块计算摘要；超过上限返回 TOO_LARGE（不整读进内存）。 */
 function sha256File(absPath) {
-  const buf = fs.readFileSync(absPath);
-  return crypto.createHash("sha256").update(buf).digest("hex");
+  const fd = fs.openSync(absPath, "r");
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw new Error("not a regular file");
+    if (stat.size > MAX_GOAL_EVIDENCE_FILE_BYTES) return TOO_LARGE;
+    const hash = crypto.createHash("sha256");
+    const chunk = Buffer.alloc(Math.min(1024 * 1024, MAX_GOAL_EVIDENCE_FILE_BYTES + 1));
+    let total = 0;
+    for (;;) {
+      const n = fs.readSync(fd, chunk, 0, chunk.length, null);
+      if (!n) break;
+      total += n;
+      if (total > MAX_GOAL_EVIDENCE_FILE_BYTES) return TOO_LARGE;
+      hash.update(chunk.subarray(0, n));
+    }
+    return hash.digest("hex");
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function safeResolveInside(rootDir, relPath) {
@@ -133,10 +159,15 @@ export function normalizeEvidence(raw, { workspaceRevision = 0, turnId = null, p
     throw goalError("source 证据需要提供 path、url 或 summary", 400, { code: "INVALID_EVIDENCE" });
   }
   let contentHash = typeof raw.content_hash === "string" && raw.content_hash.trim() ? raw.content_hash.trim() : null;
+  let unverifiable = null;
   if (!contentHash && srcPath && projectRoot) {
     const resolved = safeResolveInside(projectRoot, srcPath);
     if (resolved && !resolved.missing) {
-      try { contentHash = sha256File(resolved.abs); } catch { /* ignore */ }
+      try {
+        const h = sha256File(resolved.abs);
+        if (h === TOO_LARGE) unverifiable = tooLargeReason(srcPath);
+        else contentHash = h;
+      } catch { /* ignore */ }
     }
   }
   return {
@@ -146,6 +177,7 @@ export function normalizeEvidence(raw, { workspaceRevision = 0, turnId = null, p
     url: srcUrl,
     line_range: lineRange,
     content_hash: contentHash,
+    ...(unverifiable ? { unverifiable_reason: unverifiable } : {}),
     summary: summary || srcPath || srcUrl || "来源核对",
     captured_at: capturedAt,
     turn_id: raw.turn_id || turnId || null,
@@ -239,6 +271,7 @@ export function evaluateEvidenceItem(ev, { store = null, projectRoot = null, wor
   let stale = Boolean(ev.invalidated_at);
   let staleReason = ev.stale_reason || (stale ? "已标记过期，需重新验证" : "");
   let validForPass = true;
+  let unverifiable = false;
 
   if (!stale && Number.isFinite(Number(ev.expires_at)) && Number(ev.expires_at) <= now) {
     stale = true;
@@ -269,6 +302,19 @@ export function evaluateEvidenceItem(ev, { store = null, projectRoot = null, wor
       }
     }
   } else if (ev.kind === GOAL_EVIDENCE_KINDS.SOURCE) {
+    if (!stale && ev.path && projectRoot && !ev.content_hash) {
+      // 未记录摘要的来源：文件超限时同样无法校验，不能算作有效证据。
+      const resolved = safeResolveInside(projectRoot, ev.path);
+      let tooLarge = Boolean(ev.unverifiable_reason);
+      if (resolved?.abs && !resolved.missing) {
+        try { tooLarge = fs.statSync(resolved.abs).size > MAX_GOAL_EVIDENCE_FILE_BYTES; } catch { /* keep */ }
+      }
+      if (tooLarge) {
+        stale = true;
+        unverifiable = true;
+        staleReason = tooLargeReason(ev.path);
+      }
+    }
     if (!stale && ev.path && ev.content_hash && projectRoot) {
       const resolved = safeResolveInside(projectRoot, ev.path);
       if (resolved?.missing) {
@@ -277,7 +323,11 @@ export function evaluateEvidenceItem(ev, { store = null, projectRoot = null, wor
       } else if (resolved?.abs) {
         try {
           const curHash = sha256File(resolved.abs);
-          if (curHash !== ev.content_hash) {
+          if (curHash === TOO_LARGE) {
+            stale = true;
+            unverifiable = true;
+            staleReason = tooLargeReason(ev.path);
+          } else if (curHash !== ev.content_hash) {
             stale = true;
             staleReason = `来源文件已变更（${ev.path}），需重新验证`;
           }
@@ -290,6 +340,7 @@ export function evaluateEvidenceItem(ev, { store = null, projectRoot = null, wor
     ...ev,
     stale,
     stale_reason: stale ? staleReason : "",
+    ...(unverifiable ? { unverifiable: true } : {}),
     valid_for_pass: validForPass && !stale,
   };
 }
