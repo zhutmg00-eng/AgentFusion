@@ -198,9 +198,67 @@
     ]
   },
   {
-    "name": "sse-unknown-ends-with-usage",
+    "name": "sse-content-filter-is-unknown",
     "format": "sse",
     "body": "data: {\"choices\":[{\"delta\":{\"content\":\"one\"},\"finish_reason\":\"content_filter\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":100}}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "text_delta",
+        "delta": "one"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 3,
+          "output": 2,
+          "cacheRead": 0,
+          "cacheMiss": 3,
+          "cacheWrite": 0,
+          "totalPromptTokens": 3,
+          "total": 5,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "unknown",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            }
+          ],
+          "stopReason": "unknown",
+          "usage": {
+            "input": 3,
+            "output": 2,
+            "cacheRead": 0,
+            "cacheMiss": 3,
+            "cacheWrite": 0,
+            "totalPromptTokens": 3,
+            "total": 5,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          },
+          "model": "fixture",
+          "timestamp": "<clock>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "sse-unrecognized-reason-falls-back-to-stop",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"one\"},\"finish_reason\":\"eos\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":100}}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n",
     "expected": [
       {
         "type": "start",

@@ -487,6 +487,19 @@ function finishReasonToStopReason(reason) {
   }
 }
 
+/**
+ * A provider that names an unrecognized finish reason usually just spells
+ * "done" differently, so it falls back to stop/tool_calls. `content_filter` is
+ * the exception: the output was cut by a filter and must not read as a normal
+ * completion (same as the Responses adapter's incomplete content_filter).
+ */
+function resolveStopReason(finishReason, hasToolCalls) {
+  if (finishReason === "content_filter") return STOP_REASONS.UNKNOWN;
+  const mapped = finishReason ? finishReasonToStopReason(finishReason) : STOP_REASONS.UNKNOWN;
+  if (mapped !== STOP_REASONS.UNKNOWN) return mapped;
+  return hasToolCalls ? STOP_REASONS.TOOL_CALLS : STOP_REASONS.STOP;
+}
+
 /* --------------------------------------------------------------- the adapter */
 
 /**
@@ -625,9 +638,7 @@ export function createOpenAiChatAdapter() {
             state.ended = true;
             yield withArgumentsError({ type: "tool_call_end", id: placeholderId(state), name: state.name, args }, argumentsError);
           }
-          const stopReason = finishReasonToStopReason(choice.finish_reason) === STOP_REASONS.UNKNOWN
-            ? (toolCalls.size ? STOP_REASONS.TOOL_CALLS : STOP_REASONS.STOP)
-            : finishReasonToStopReason(choice.finish_reason);
+          const stopReason = resolveStopReason(choice.finish_reason, toolCalls.size > 0);
           const finalMessage = buildMessage(stopReason);
           yield { type: "usage", usage: finalMessage.usage };
           yield { type: "finish", reason: stopReason, message: finalMessage };
@@ -749,10 +760,7 @@ export function createOpenAiChatAdapter() {
         yield withArgumentsError({ type: "tool_call_end", id: finalId, name: state.name, args }, argumentsError);
       }
 
-      let stopReason = finishReason ? finishReasonToStopReason(finishReason) : STOP_REASONS.UNKNOWN;
-      if (!finishReason || stopReason === STOP_REASONS.UNKNOWN) {
-        stopReason = toolCalls.size ? STOP_REASONS.TOOL_CALLS : STOP_REASONS.STOP;
-      }
+      const stopReason = resolveStopReason(finishReason, toolCalls.size > 0);
       const finalMessage = buildMessage(stopReason);
       yield { type: "usage", usage: finalMessage.usage };
       yield { type: "finish", reason: stopReason, message: finalMessage };

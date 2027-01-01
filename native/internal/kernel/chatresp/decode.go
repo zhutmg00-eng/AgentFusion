@@ -371,6 +371,9 @@ func (s *stream) finish(closeTools bool) error {
 	case "length", "stop", "tool_calls":
 	case "function_call":
 		reason = "tool_calls"
+	case "content_filter":
+		// Filtered output is not a normal completion (Responses maps it the same).
+		reason = "unknown"
 	default:
 		if len(s.tools) > 0 {
 			reason = "tool_calls"
