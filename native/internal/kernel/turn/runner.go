@@ -36,6 +36,7 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 	r.mu.Lock()
 	r.abort = cancel
 	r.steer = nil
+	r.steerClosed = false
 	r.mu.Unlock()
 	defer func() { r.mu.Lock(); r.abort = nil; r.steer = nil; r.mu.Unlock() }()
 	if emit == nil {
@@ -46,6 +47,7 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 	start := r.clock()
 	res = Result{TurnID: turnID, Status: "error", Model: r.ModelID, Segments: []string{}, ToolsUsed: []string{}, ToolCalls: []Object{}}
 	defer func() {
+		res.UnconsumedSteer = r.closeSteer()
 		if err := context.Cause(c); err != nil {
 			res.Status = "aborted"
 			res.Aborted = true
@@ -299,6 +301,9 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 					return res, e
 				}
 				continue
+			}
+			if !r.closeSteerIfIdle() {
+				continue // a steer arrived after the check above: deliver it
 			}
 			res.Status = "completed"
 			return res, nil

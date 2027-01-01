@@ -48,6 +48,9 @@ type Result struct {
 	UsageRaw    any         `json:"usageRaw,omitempty"`
 	Model       string      `json:"model"`
 	MS          int64       `json:"ms"`
+	// UnconsumedSteer holds steering text accepted while the turn ran but never
+	// delivered to the model because the turn ended first (error, stop, limit).
+	UnconsumedSteer []string `json:"unconsumedSteer,omitempty"`
 }
 type Runner struct {
 	Store   Journal
@@ -67,6 +70,7 @@ type Runner struct {
 	mu                                                           sync.Mutex
 	abort                                                        context.CancelCauseFunc
 	steer                                                        []string
+	steerClosed                                                  bool
 }
 
 func (r *Runner) clock() time.Time {
@@ -90,11 +94,34 @@ func (r *Runner) Abort(reason string) bool {
 func (r *Runner) Steer(s string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.abort == nil || strings.TrimSpace(s) == "" {
+	if r.abort == nil || r.steerClosed || strings.TrimSpace(s) == "" {
 		return false
 	}
 	r.steer = append(r.steer, s)
 	return true
+}
+
+// closeSteerIfIdle closes the steering window unless text is waiting, in one
+// critical section with Steer: a steer either lands before the close (and the
+// turn continues to deliver it) or is refused. It never silently disappears.
+func (r *Runner) closeSteerIfIdle() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.steer) > 0 {
+		return false
+	}
+	r.steerClosed = true
+	return true
+}
+
+// closeSteer closes the window and returns what was accepted but not delivered.
+func (r *Runner) closeSteer() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.steerClosed = true
+	q := r.steer
+	r.steer = nil
+	return q
 }
 func (r *Runner) drain() []string {
 	r.mu.Lock()
