@@ -4,14 +4,19 @@ import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const PACKED_APP = path.resolve("dist/AgentFusion-win64/resources/app");
+const PACKED_APP = path.resolve("dist/AgentFusion-win64");
 const browserModPath = path.join(PACKED_APP, "src", "automation", "browser.js");
 const cdriveModPath = path.join(PACKED_APP, "src", "cdrive_guard.js");
 assert.ok(fs.existsSync(browserModPath), `packaged browser.js exists: ${browserModPath}`);
 
 // Isolate data root strictly off C: and strip PATH to verify zero global playwright-cli dependency
-const sandboxRoot = path.join("D:\\能力测试\\temp\\fusion-browser-verify", `run-${process.pid}-${Date.now().toString(36)}`);
-fs.mkdirSync(sandboxRoot, { recursive: true });
+const workParent = path.resolve(process.env.FUSION_TEST_ROOT || "D:\\能力测试\\temp\\fusion-browser-verify");
+assert.ok(path.isAbsolute(workParent) && !/^[cC]:/.test(workParent) &&
+  path.parse(workParent).root !== workParent, "browser test root must be an explicit non-system-drive subdirectory");
+fs.mkdirSync(workParent, { recursive: true });
+const realParent = fs.realpathSync.native(workParent);
+assert.equal(realParent.toLowerCase(), workParent.toLowerCase(), "refuse a redirected browser test root");
+const sandboxRoot = fs.mkdtempSync(path.join(realParent, "packaged-browser-fixture-"));
 process.env.FUSION_DATA_ROOT = sandboxRoot;
 const originalPath = process.env.PATH;
 const sysRoot = process.env.SystemRoot || process.env.WINDIR || "";
@@ -132,5 +137,8 @@ try {
   await manager.killAll().catch(() => {});
   server.closeAllConnections?.();
   await new Promise((resolve) => server.close(resolve));
+  assert.equal(path.dirname(sandboxRoot).toLowerCase(), realParent.toLowerCase());
+  assert.equal(fs.realpathSync.native(sandboxRoot).toLowerCase(), sandboxRoot.toLowerCase());
+  assert.match(path.basename(sandboxRoot), /^packaged-browser-fixture-[a-zA-Z0-9]+$/);
   fs.rmSync(sandboxRoot, { recursive: true, force: true });
 }

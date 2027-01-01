@@ -1,7 +1,7 @@
 /**
  * Kernel P3 — TaskRunner: runs one task (one lane profile) for one turn.
  *
- * Contract: docs/KERNEL_P2_P3_CONTRACT.md §P3 I3. The runner owns everything a
+ * Contract: docs/KERNEL.md. The runner owns everything a
  * task needs to become a self-contained kernel turn:
  *
  *   task record  ->  KernelSession (created on first run, reused on resume)

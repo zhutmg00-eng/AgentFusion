@@ -187,7 +187,7 @@ func firstParagraphLine(chunk string) string {
 
 // TestTimelineChunking25KBAnd100KBMetrics records node counts and live heap
 // delta for 25 KB and 100 KB samples in views.Workbench compared against an
-// unchunked single markdown.View baseline (evidence for MYGO_NEXT_PROMPT §2.D).
+// unchunked single markdown.View baseline.
 func TestTimelineChunking25KBAnd100KBMetrics(t *testing.T) {
 	measureHeap := func() uint64 {
 		runtime.GC()

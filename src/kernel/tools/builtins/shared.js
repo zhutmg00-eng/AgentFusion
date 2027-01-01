@@ -1,7 +1,7 @@
 /**
  * Shared plumbing for the AgentFusion builtin tool set (P6).
  *
- * Contract: docs/KERNEL_P6_CONTRACT.md §M. Native ESM + JSDoc, Node builtins
+ * Contract: docs/KERNEL.md. Native ESM + JSDoc, Node builtins
  * only: no ripgrep, no fd, no third-party dependency. Everything here is
  * synchronous-or-promise plumbing shared by the eight tool definitions.
  *

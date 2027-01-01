@@ -1,6 +1,6 @@
 /**
  * AgentFusion Kernel — P2 context: compaction decision, summarisation and the
- * compaction entry write (contract docs/KERNEL_P2_P3_CONTRACT.md §P2-A.3).
+ * compaction entry write (contract docs/KERNEL.md).
  *
  * Division of labour:
  *   - {@link createGatewaySummarizer} turns a transcript into a summary text by

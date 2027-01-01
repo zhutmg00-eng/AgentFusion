@@ -1,0 +1,55 @@
+{
+  "files": {
+    "src/a.txt": "before\nNEEDLE\nAfter\nout\nNEEDLE\n",
+    "notes/b.md": "note\n",
+    "node_modules/lib.txt": "NEEDLE"
+  },
+  "cases": [
+    {
+      "name": "grep",
+      "args": {
+        "pattern": "needle",
+        "ignoreCase": true,
+        "literal": true,
+        "context": 1,
+        "glob": "**/*.txt"
+      },
+      "text": "src/a.txt-1: before\nsrc/a.txt:2: NEEDLE\nsrc/a.txt-3: After\nsrc/a.txt-4: out\nsrc/a.txt:5: NEEDLE\nsrc/a.txt-6: ",
+      "matches": 2
+    },
+    {
+      "name": "grep",
+      "args": {
+        "pattern": "NEEDLE",
+        "limit": 1
+      },
+      "text": "src/a.txt:2: NEEDLE\n\n[已返回前 1 条匹配，结果被截断：可提高 limit 或缩小 path/glob]",
+      "matches": 1
+    },
+    {
+      "name": "find",
+      "args": {
+        "pattern": "**/*.{md,txt}"
+      },
+      "text": "notes/b.md\nsrc/a.txt",
+      "count": 2
+    },
+    {
+      "name": "find",
+      "args": {
+        "pattern": "nothing*"
+      },
+      "text": "未找到匹配的文件：nothing*",
+      "count": 0
+    },
+    {
+      "name": "grep",
+      "args": {
+        "pattern": "NONE",
+        "path": "notes/b.md"
+      },
+      "text": "未找到匹配：NONE",
+      "matches": 0
+    }
+  ]
+}

@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createWorkspaceDirectory, validateProjectDir } from "../src/projects.js";
-import registerPicker from "../desktop/workspace-picker.cjs";
 import { startServer } from "../src/api/server.js";
 
 test("workspace names cannot change the parent, collide silently, or name a device", () => {
@@ -25,21 +24,6 @@ test("workspace names cannot change the parent, collide silently, or name a devi
     assert.throws(() => createWorkspaceDirectory(name, parent), e => e.status === 409);
     assert.equal(fs.readFileSync(path.join(created.root_path, "notes.txt"), "utf8"), "keep");
   }
-});
-
-test("folder picker is cancellable and only opens from the workspace top frame", async () => {
-  let pick; let count = 0;
-  const mainFrame = { url: "http://127.0.0.1:9091/" }, sender = { mainFrame };
-  const win = { webContents: sender, isDestroyed: () => false };
-  registerPicker({ getWindow: () => win, getUrl: () => mainFrame.url, defaultPath: () => TEST_TEMP_DIR,
-    ipcMain: { handle(channel, fn) { assert.equal(channel, "workspace:pick-folder"); pick = fn; } },
-    dialog: { async showOpenDialog(owner, options) {
-      assert.equal(owner, win); assert.deepEqual(options.properties, ["openDirectory"]); count++;
-      return { canceled: true, filePaths: [] };
-    } } });
-  assert.equal(await pick({ sender, senderFrame: mainFrame }), null);
-  await assert.rejects(pick({ sender, senderFrame: { url: mainFrame.url } }));
-  assert.equal(count, 1);
 });
 
 test("real HTTP create, open, file access, restart, missing-folder switch and unlink", async () => {

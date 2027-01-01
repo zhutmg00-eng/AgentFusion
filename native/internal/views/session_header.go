@@ -22,10 +22,26 @@ func sessionFeedbackBanners(m *Model, a Actions) {
 	})
 }
 
+// workbenchFeedbackBanner 是工作台级操作的就地反馈条（非阻塞）：添加项目的中性结果
+// （已添加 / 已存在 / 嵌套说明）与新对话切换默认模型的失败原因各一条，都带「知道了」；
+// 反馈不打断输入。与 projectUnavailableBanner 同一模式：ui.Dynamic 里读信号，文字变了就地重建。
+func workbenchFeedbackBanner(m *Model) {
+	ui.Dynamic(func() {
+		if text := m.WorkbenchError.Get(); text != "" {
+			banner(text, components.ToneFailed, "知道了", func() { m.SetWorkbenchError("") })
+		}
+	})
+	ui.Dynamic(func() {
+		if text := m.WorkbenchNotice.Get(); text != "" {
+			banner(text, components.TonePending, "知道了", func() { m.SetWorkbenchNotice("") })
+		}
+	})
+}
+
 // Plain chats can place their only actions next to the inspector in the title bar.
 func titleBarActions(m *Model) bool {
 	d := m.Detail.Get()
-	return d != nil && d.State == StateIdle && serverReadOnlyLabel(d.ReadOnly) == "" && len(d.Approvals) == 0 && IsPlainConversation(d)
+	return d != nil && d.State == StateIdle && !d.PlanMode && !d.GoalMode && serverReadOnlyLabel(d.ReadOnly) == "" && len(d.Approvals) == 0 && IsPlainConversation(d)
 }
 
 func sessionEditButtons(m *Model) {
@@ -76,9 +92,29 @@ func sessionHeader(m *Model, a Actions) {
 					components.Chevron(stages)
 				})
 			})
+			ui.Show(func() bool { return detail() != nil && detail().PlanMode }, func() { ui.Text("Plan").Style(components.MetaText) })
+			ui.Show(func() bool { return detail() != nil && detail().GoalMode }, func() {
+				ui.Text(func() string {
+					d := detail()
+					if d == nil || d.GoalChecklist == nil || d.GoalChecklist.Total == 0 {
+						return "Goal"
+					}
+					if d.GoalChecklist.PlanDraftOnly {
+						return "Goal 草稿"
+					}
+					return "Goal " + d.GoalChecklist.Label
+				}).Style(components.MetaText)
+			})
 			sessionReadOnlyMarker(m) // 顶部状态统一反映服务端已生效只读策略（预设 / 会话 / 本轮）
 			ui.Spacer()
-			ui.Show(ready, func() {
+			ui.Show(func() bool { return ready() && detail().PlanPending }, func() {
+				components.ButtonOf(components.ButtonAccent, "按计划执行", components.IconCheck, func() {
+					if a.OnApprovePlan != nil {
+						a.OnApprovePlan()
+					}
+				}).Tooltip(func() string { return planApprovalHint(detail()) })
+			})
+			ui.Show(func() bool { return ready() && !detail().PlanPending }, func() {
 				components.ButtonOf(components.ButtonAccent, "验收", components.IconCheck, func() {
 					if a.OnAccept != nil {
 						a.OnAccept()
@@ -101,6 +137,13 @@ func sessionHeader(m *Model, a Actions) {
 			taskStepper(m) // 六阶段步进条（timeline.go）
 		})
 	})
+}
+
+func planApprovalHint(d *SessionDetail) string {
+	if d == nil {
+		return ""
+	}
+	return "批准《计划.md》v" + itoa(d.PendingArtifactVersion) + " 并开始执行"
 }
 
 // IsPlainConversation 报告一个会话是否自始至终只有对话（用户消息 + 助手正文，

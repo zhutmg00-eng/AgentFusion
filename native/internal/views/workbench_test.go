@@ -13,13 +13,16 @@ import (
 // recorder 记录视图上抛的动作：测试断言「点了什么被上抛出去」，
 // 而不是断言视图自己改了状态。
 type recorder struct {
-	submits   []string
-	stops     int
-	accepts   int
-	approvals []string
-	selected  []string
-	opened    []string
-	newTasks  int
+	submits     []string
+	stops       int
+	accepts     int
+	approvals   []string
+	selected    []string
+	opened      []string
+	newTasks    int
+	addProjects int
+	models      []string
+	creates     []NewTaskSubmit
 }
 
 func (r *recorder) actions() Actions {
@@ -31,6 +34,9 @@ func (r *recorder) actions() Actions {
 		OnSelectSession: func(id string) { r.selected = append(r.selected, id) },
 		OnOpenFile:      func(id string) { r.opened = append(r.opened, id) },
 		OnNewTask:       func() { r.newTasks++ },
+		OnAddProject:    func() { r.addProjects++ },
+		OnSelectModel:   func(id string) { r.models = append(r.models, id) },
+		OnCreateTask:    func(req NewTaskSubmit) { r.creates = append(r.creates, req) },
 	}
 }
 

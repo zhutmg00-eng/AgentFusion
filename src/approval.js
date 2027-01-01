@@ -102,15 +102,17 @@ const WRITE_TOOL_RE = new RegExp(`^(?:${WRITE_TOOLS})$`, "i");
 const MOVE_TOOL_RE = /^(?:move|rename|copy|mkdir|create_directory|touch|room_file_move)$/i;
 const DELETE_TOOL_RE = /^(?:delete|delete_file|remove|remove_file|rm|rmdir|unlink|trash)$/i;
 const READONLY_TOOL_RE = /^(?:read|read_file|readfile|view|glob|list|list_dir|ls|stat|grep|search|search_files|find|head|tail)$/i;
-const BROWSER_READONLY_TOOL_RE = /^(?:browser_snapshot|browser_screenshot|browser_tab_list|browser_table_rows|browser_close)$/i;
+const BROWSER_READONLY_TOOL_RE = /^(?:browser_snapshot|browser_find|browser_wait|browser_screenshot|browser_tab_list|browser_table_rows|browser_close)$/i;
+// ask_user 的效果就是「等人」，无副作用：任何档位放行（06-interactive-paradigms.md §1）。
+const INTERACTIVE_TOOL_RE = /^ask_user$/i;
 const COMPUTER_READONLY_TOOL_RE = /^(?:computer_list_windows|computer_screenshot|computer_wait|computer_uia_list|computer_uia_inspect)$/i;
 const COMPUTER_CONTROL_TOOL_RE = /^(?:computer_focus_window|computer_click|computer_drag|computer_type|computer_fill_table|computer_uia_set_value|computer_hotkey|computer_scroll)$/i;
 const NETWORK_TOOL_RE = /^(?:web_fetch|webfetch|fetch|http|http_request|web_search|curl|wget|browser_\w+)$/i;
 const ROOM_READONLY_TOOL_RE = /^(?:room_list_members|room_file_list|room_file_read|task_file_list|task_file_read|skill_list)$/;
 const ROOM_PRIVILEGED_TOOL_RE = /^(?:room_grant_permission|room_revoke_permission)$/;
 const ROOM_TOOL_RE = /^room_/;
-// 单一 harness 自有工具：任务文件空间 / 记忆 / 原生子代理委派，属于产品主流程（smart 放行）。
-const HARNESS_SELF_TOOL_RE = /^(?:task_file_(?:save|move)|memory|subagent)$/i;
+// 单一 harness 自有工具：任务文件空间 / 记忆 / 目标验收清单 / 原生子代理委派，属于产品主流程（smart 放行）。
+const HARNESS_SELF_TOOL_RE = /^(?:task_file_(?:save|move)|memory|goal_criteria|subagent)$/i;
 // 只读 shell 命令白名单：smart 放行，ask 仍要问（ask 把一切「执行」交给人）。
 const SHELL_READONLY_RE = /^(?:ls|dir|pwd|cd|cat|type|head|tail|echo|where|which|whoami|hostname|date|tree|wc|findstr|rg)\b|^git\s+(?:status|diff|log|show|branch|remote|rev-parse)\b|^node\s+(?:--version|-v)\b|^npm\s+--version\b/;
 // 构建 / 测试类命令白名单（Hermes smart 由辅助模型判定，我们只能用白名单 + 危险符过滤）：
@@ -350,6 +352,10 @@ function classify(toolName, input, toolMeta = null) {
     if (SHELL_READONLY_RE.test(lower)) return { kind: "read", readOnly: true, passive: false, why: "只读命令" };
     return { kind: "exec", readOnly: false, passive: false, why: "执行命令" };
   }
+  if (INTERACTIVE_TOOL_RE.test(toolName)) {
+    // ask_user 的效果就是「等人」，无副作用：任何档位放行（06-interactive-paradigms.md §1）。
+    return { kind: "read", readOnly: true, passive: true, why: "向用户提问（无副作用）" };
+  }
   if (BROWSER_READONLY_TOOL_RE.test(toolName)) {
     return { kind: "read", readOnly: true, passive: false, why: "浏览器只读观察 / 清理会话" };
   }
@@ -406,9 +412,21 @@ function classify(toolName, input, toolMeta = null) {
   return { kind: "unknown", readOnly: false, passive: false, why: "未知工具" };
 }
 
+/** 任何档位都不能静默放行的浏览器工具：browser_eval 在页面里执行任意 JS，官方定性
+ *  非沙箱（Playwright SECURITY_MODEL），是唯一能绕过工具边界的能力（05-browser-use.md
+ *  §3）。yolo 的零打扰只为浏览动作保留；用户仍可对具体请求手动「允许」。 */
+const FORCE_ASK_TOOL_RE = /^browser_eval$/i;
+
+function requiresSingleApproval(tool) {
+  return isDesktopForegroundTool(tool) || FORCE_ASK_TOOL_RE.test(tool);
+}
+
 /** 模式 → 决策：yolo 仍受地板约束；ask 只放行被动只读；smart 额外放行只读/构建测试/工作区内写入。 */
 function decideByMode(mode, toolName, input, toolMeta = null) {
   const cls = classify(toolName, input, toolMeta);
+  if (FORCE_ASK_TOOL_RE.test(toolName)) {
+    return { decision: "ask", reason: "browser_eval 在页面执行任意代码：任何审批档位都需要逐项确认" };
+  }
   if (mode === "yolo") return { decision: "allow", reason: `yolo 模式：${toolName} 直接放行（地板仍然生效）` };
   if (mode === "ask") {
     return cls.passive
@@ -459,14 +477,14 @@ function mapRequest(row) {
   out.input = parseJson(out.input_json, {});
   delete out.input_json;
   out.ttl_ms = Number(out.ttl_ms || 0);
-  if (isDesktopForegroundTool(out.tool)) out.once_only = true;
+  if (requiresSingleApproval(out.tool)) out.once_only = true;
   return out;
 }
 
 /* ------------------------------------------------------------------ 工厂函数 */
 /**
  * @param {{store:object, now?:() => number, log?:object, denialThreshold?: number}} [options]
- * @returns {object} Approval（接口见 docs/hermes/CONTRACT.md §3.1 + waitFor 扩展）
+ * @returns {object} Approval
  */
 export function createApproval({ store, now = () => Date.now(), log: loggerOverride = null, denialThreshold = DEFAULT_DENIAL_THRESHOLD } = {}) {
   if (!store || !store.db) throw new Error("createApproval 需要 { store }（打开状态下的 Store 实例）");
@@ -697,7 +715,7 @@ export function createApproval({ store, now = () => Date.now(), log: loggerOverr
     // Foreground input never inherits a persistent approval or Yolo mode.
     const foreground = isDesktopForegroundTool(toolName);
     // 2) 缓存三态：always（跨重启）> session（roomId+botId）> once（消费即失效）。
-    const hit = foreground ? null : lookupCache(patternKey, roomId, botId);
+    const hit = requiresSingleApproval(toolName) ? null : lookupCache(patternKey, roomId, botId);
     if (hit) {
       const label = hit.scope === "always" ? "永久批准" : hit.scope === "session" ? "本会话批准" : "一次性批准";
       recordAudit({ ...base, decision: "allow", scope: hit.scope, by: hit.by, reason: `${label}自动放行` });
@@ -749,7 +767,7 @@ export function createApproval({ store, now = () => Date.now(), log: loggerOverr
     expireStale();
     const stamp = nowMs();
     const ttl = Math.max(1000, Number(ttlMs) || DEFAULT_TTL_MS);
-    const existing = isDesktopForegroundTool(toolName) ? null : S.findPending.get(key, roomId, botId, isoOf(stamp));
+    const existing = requiresSingleApproval(toolName) ? null : S.findPending.get(key, roomId, botId, isoOf(stamp));
     if (existing) return { id: existing.id, status: "already_pending", approval: mapRequest(existing) };
 
     const id = makeId();
@@ -770,8 +788,9 @@ export function createApproval({ store, now = () => Date.now(), log: loggerOverr
     // 幂等契约（Lead）：重复裁决 / 过期后裁决统一返回 already_resolved。
     if (row.status !== "pending") return { ok: false, error: "already_resolved", status: row.status };
 
-    const foreground = isDesktopForegroundTool(row.tool);
-    if (foreground && scope !== "once") return { ok: false, error: "桌面接管只允许批准一次" };
+    const single = requiresSingleApproval(row.tool);
+    if (single && scope !== "once") return { ok: false, error: FORCE_ASK_TOOL_RE.test(row.tool)
+      ? "browser_eval 只允许批准一次" : "桌面接管只允许批准一次" };
     const actor = String(by || "user");
     const sessionKey = sessionKeyOf(row.room_id, row.bot_id);
     const mode = getMode(row.room_id || GLOBAL_SCOPE);
@@ -779,7 +798,7 @@ export function createApproval({ store, now = () => Date.now(), log: loggerOverr
 
     if (decision === "allow") {
       S.decide.run("approved", "allow", scope, actor, reason ? String(reason) : null, stamp, requestId);
-      if (!foreground) grantCache({ patternKey: row.pattern_key, scope, roomId: row.room_id, botId: row.bot_id, by: actor });
+      if (!single) grantCache({ patternKey: row.pattern_key, scope, roomId: row.room_id, botId: row.bot_id, by: actor });
       // 一次人工批准就清零熔断计数（Hermes _user_approved -> _reset_denials，approval.py:590-593）。
       denialTally.delete(sessionKey);
       breakerNotified.delete(sessionKey);

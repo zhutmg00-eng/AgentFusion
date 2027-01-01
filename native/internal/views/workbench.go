@@ -48,12 +48,13 @@ func workbench(m *Model, a Actions, panels panelLayout) {
 			mainLayer(m, a, panels)
 		})
 
-		// 原生弹层：设置、产物预览、删除会话确认、重命名会话、退出确认（永久审批改为行内确认，见 approval.go）。
+		// 原生弹层：设置、产物预览、删除会话确认、重命名会话、退出确认、图片/视觉/引用/差异弹窗。
 		settingsDialog(m, a)
 		artifactPreviewDialog(m, a)
 		deleteSessionAlert(m, a)
 		renameSessionDialog(m, a)
 		exitConfirmAlert(m, a)
+		afDialogs(m, a)
 	})
 }
 
@@ -120,6 +121,7 @@ func center(m *Model, a Actions, compact *ui.Signal[bool]) {
 		).Children(func() {
 			connectionBanners(m, a)
 			projectUnavailableBanner(m)
+			workbenchFeedbackBanner(m)
 			ui.Show(hasSession, func() {
 				// 会话列限宽到阅读宽度（正文列 = ReadingMaxWidth，DESIGN_TOKENS §13.5）：宽窗口两侧留白，
 				// 不把行拉长；页头、审批条与输入区跟正文同宽，左右边缘对齐。新对话面板不受此限。
@@ -134,6 +136,7 @@ func center(m *Model, a Actions, compact *ui.Signal[bool]) {
 					sessionFeedbackBanners(m, a)
 					chatTimeline(m, a)
 					sessionRecapCard(m, a) // 会话回顾：最近消息与输入框之间（审批与失败提示在下方审批条之前优先）
+					askBar(m, a)           // 等用户回答（06-interactive-paradigms.md §1）：模型在等，置于审批条上方
 					approvalBar(m, a)
 					composer(m, a)
 				})

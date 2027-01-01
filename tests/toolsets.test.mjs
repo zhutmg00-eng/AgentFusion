@@ -1,7 +1,7 @@
 /**
  * Toolset 单测（node:test）。
  *
- * 契约：docs/hermes/CONTRACT.md §3.2 —— includes 复用、disabled 末端严格减除、
+ * 工具集契约：includes 复用、disabled 末端严格减除、
  * posture 裁剪、输出去重且顺序稳定、未知名字可查询。
  *
  * 本模块是纯常量 + 纯函数，不碰 store/磁盘/网络；这里额外验证「声明序」这一

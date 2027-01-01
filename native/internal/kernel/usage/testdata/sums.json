@@ -1,0 +1,14 @@
+[
+  {
+    "name": "weighted-hit-rate",
+    "a": {"input":80,"cacheMiss":80,"output":12,"cacheRead":20,"totalPromptTokens":100,"total":112,"cacheHitRatePct":20,"cost":0.25,"reasoning":2},
+    "b": {"input":10,"cacheMiss":10,"output":4,"cacheRead":10,"cacheWrite":5,"totalPromptTokens":25,"total":30,"cacheHitRatePct":40,"cost":0.5,"reasoning":1},
+    "want": {"input":90,"output":16,"cacheRead":30,"cacheMiss":90,"cacheWrite":5,"totalPromptTokens":125,"total":142,"cost":0.75,"cacheHitRatePct":24,"reasoning":3}
+  },
+  {
+    "name": "partial-no-prompt",
+    "a": null,
+    "b": {"output":3,"reasoning":2,"total":3,"cacheHitRatePct":80},
+    "want": {"input":0,"output":3,"cacheRead":0,"cacheMiss":0,"cacheWrite":0,"totalPromptTokens":0,"total":3,"cost":0,"cacheHitRatePct":0,"reasoning":2}
+  }
+]

@@ -709,3 +709,6 @@ export function createAnthropicAdapter() {
     },
   };
 }
+
+// Expose the exact provider framer to the migration parity suite.
+export { sseFrames as providerFrames };

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strings"
 )
 
 // Project is one bound project from GET /api/projects.
@@ -35,6 +36,60 @@ func (c *Client) Projects(ctx context.Context) (*ProjectList, error) {
 		return nil, &Error{Kind: KindDecode, Op: "GET /api/projects", Err: err}
 	}
 	return &out, nil
+}
+
+// CreateProjectRequest is the POST /api/projects body when binding an existing
+// local folder as a project. The service validates the folder (absolute path,
+// existing directory, readable and writable), reuses an already-registered
+// root_path (200 + existed) or registers a new one (201), and activates it.
+type CreateProjectRequest struct {
+	RootPath string `json:"root_path"`
+	// Activate defaults to true server-side when omitted; send it explicitly.
+	Activate bool `json:"activate"`
+}
+
+// CreateProjectResult is the POST /api/projects response: 201 for a newly
+// registered project, 200 with Existed=true when the same folder was already
+// a project (the existing project is returned and activated instead).
+type CreateProjectResult struct {
+	Project         Project `json:"project"`
+	ActiveProjectID *string `json:"active_project_id"`
+	Existed         bool    `json:"existed"`
+}
+
+// CreateProject performs POST /api/projects {root_path, activate} to bind an
+// existing local folder as a project. The caller opens the folder picker; the
+// service rejects invalid or unreadable folders with a clear message.
+func (c *Client) CreateProject(ctx context.Context, rootPath string) (*CreateProjectResult, error) {
+	if strings.TrimSpace(rootPath) == "" {
+		return nil, &Error{Kind: KindInvalidRequest, Op: "POST /api/projects", Err: errors.New("文件夹路径不能为空")}
+	}
+	body, err := c.Do(ctx, "POST", "/api/projects", CreateProjectRequest{RootPath: rootPath, Activate: true})
+	if err != nil {
+		return nil, err
+	}
+	var out CreateProjectResult
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, &Error{Kind: KindDecode, Op: "POST /api/projects", Err: err}
+	}
+	return &out, nil
+}
+
+// AnswerAsk performs POST /api/sessions/:id/asks/:askId/answer: injects the
+// user's reply into the suspended turn (06-interactive-paradigms.md §1).
+func (c *Client) AnswerAsk(ctx context.Context, sessionID, askID, text string) error {
+	if sessionID == "" {
+		return &Error{Kind: KindInvalidRequest, Op: "POST /asks/answer", Err: errEmptySessionID}
+	}
+	if askID == "" {
+		return &Error{Kind: KindInvalidRequest, Op: "POST /asks/answer", Err: errors.New("提问 id 不能为空")}
+	}
+	if strings.TrimSpace(text) == "" {
+		return &Error{Kind: KindInvalidRequest, Op: "POST /asks/answer", Err: errors.New("回答不能为空")}
+	}
+	path := "/api/sessions/" + url.PathEscape(sessionID) + "/asks/" + url.PathEscape(askID) + "/answer"
+	_, err := c.Do(ctx, "POST", path, map[string]string{"text": text})
+	return err
 }
 
 // ProjectRef is the project_id field of a create request.
@@ -80,6 +135,12 @@ type CreateSessionRequest struct {
 	SessionID  string  `json:"session_id,omitempty"`
 	AllowEmpty bool    `json:"allow_empty,omitempty"`
 	Inputs     []Input `json:"inputs,omitempty"`
+	// AF01 / AF02: image attachments, text-only model policy, model override, and `@` references.
+	Images       []ImageInput     `json:"images,omitempty"`
+	ImagePolicy  string           `json:"image_policy,omitempty"`
+	Model        string           `json:"model,omitempty"`
+	References   []ReferenceInput `json:"references,omitempty"`
+	ConfirmStale bool             `json:"confirm_stale,omitempty"`
 	// ReadOnly 是创建时的只读范围：""（省略，保持默认）、"turn"（仅首轮只读）或
 	// "session"（会话只读持久化）。服务端对 turn 仅作用于首轮，不持久化到 settings。
 	ReadOnly string `json:"read_only,omitempty"`
@@ -91,6 +152,8 @@ type CreateSessionRequest struct {
 // The service normalizes read_only: "session" persists into the session
 // settings and is enforced server-side for the whole conversation.
 type CreateSessionSettings struct {
+	PlanMode bool   `json:"plan_mode,omitempty"`
+	GoalMode bool   `json:"goal_mode,omitempty"`
 	ReadOnly string `json:"read_only,omitempty"`
 }
 
@@ -151,6 +214,21 @@ func (c *Client) SendMessageScoped(ctx context.Context, sessionID, content, mark
 	if readOnly != nil {
 		payload["read_only"] = readOnly
 	}
+	return c.postMessage(ctx, sessionID, payload)
+}
+
+// ApprovePlan binds the execution request to the plan version actually reviewed.
+func (c *Client) ApprovePlan(ctx context.Context, sessionID string, binding ReviewBinding) (*SendMessageResult, error) {
+	if sessionID == "" || binding.ArtifactID == "" || binding.Version < 1 {
+		return nil, &Error{Kind: KindInvalidRequest, Op: "approve_plan", Err: errors.New("缺少待批准计划或版本")}
+	}
+	return c.postMessage(ctx, sessionID, map[string]any{
+		"content":      "已批准《计划.md》，请按计划执行。",
+		"approve_plan": binding,
+	})
+}
+
+func (c *Client) postMessage(ctx context.Context, sessionID string, payload map[string]any) (*SendMessageResult, error) {
 	path := "/api/sessions/" + url.PathEscape(sessionID) + "/messages"
 	body, err := c.Do(ctx, "POST", path, payload)
 	if err != nil {

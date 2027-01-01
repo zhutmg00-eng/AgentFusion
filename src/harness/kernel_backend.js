@@ -1,18 +1,18 @@
 /**
- * Kernel backend (P1, default since P6) — the bridge between {@link HarnessRunner}
+ * Kernel backend — the bridge between {@link HarnessRunner}
  * and the kernel modules in `src/kernel/*`.
  *
- * P6 made this the one and only session backend: pi is gone, the builtin tool
+ * The builtin tool
  * surface comes from `src/kernel/tools/builtins/*` (`createBuiltinTools(cwd)`)
  * and the model transport from `engine.modelGateway` (built-in protocol
  * adapters). The backend forwards native TurnEvents and returns the kernel's
  * TurnResult unchanged. HarnessRunner owns public SSE and persisted metrics.
  *
- * Known P1 limits (deliberate, documented in the handoff):
- *  - pi-style `onUpdate` partial tool results are dropped (`() => {}`);
+ * Tool and model settings:
+ *  - `onUpdate` partial tool results are dropped (`() => {}`);
  *  - `thinkingLevel` is honoured per turn but never persisted to kernel.db.
  *
- * P6 (§N.4) adds the legacy session import: a brand-new / still-empty kernel
+ * Session import: a brand-new / still-empty kernel
  * session seeded from a harness session that already has history
  * (`store.listHarnessMessages`) gets the most recent user/assistant texts once,
  * and is flagged `seededFromHarness` so a reopen never duplicates them.
@@ -353,12 +353,7 @@ export function closeKernelStores() {
 }
 
 /**
- * True when the kernel backend is switched on.
- *
- * P6 turned the kernel into the one and only session backend, so this now always
- * answers `true`; the export and the `FUSION_KERNEL` variable are kept only so
- * existing call sites and tests keep working (the variable is inert).
- * @returns {boolean}
+ * @returns {boolean} The kernel is always enabled.
  */
 export function kernelEnabled() {
   return true;
@@ -382,9 +377,9 @@ function toolParameters(value) {
 }
 
 /**
- * Wrap a pi-style tool (`execute(toolCallId, params, signal, onUpdate)`) into a
+ * Wrap a harness tool (`execute(toolCallId, params, signal, onUpdate)`) into a
  * {@link KernelToolDef} (`execute(args, ctx)`).
- * @param {any} tool pi AgentTool (builtin or custom)
+ * @param {any} tool AgentTool (builtin or custom)
  * @param {{ readOnly: boolean }} options
  * @returns {KernelToolDef}
  */
@@ -410,7 +405,7 @@ function adaptCustomTool(tool, { readOnly, perCallConsent }) {
 }
 
 /**
- * Mirror the historic pi path's desktop consent: a foreground tool may only run
+ * A foreground tool may only run
  * when the approval gate just granted exactly this call.
  * @param {any} tool
  * @param {{ consume: (id: string, tool: string, input: any, signal: AbortSignal) => boolean }} grants
@@ -548,12 +543,13 @@ class KernelBackend {
   /**
    * Run one prompt through a fresh TurnRunner. Concurrent calls queue up.
    * @param {string} text
+   * @param {{ signal?: AbortSignal, images?: Array<{type:"image",data:string,mimeType:string,width?:number,height?:number}> }} [options]
    * @returns {Promise<import("../kernel/contracts.js").TurnResult>}
    */
-  prompt(text, { signal } = {}) {
+  prompt(text, { signal, images } = {}) {
     if (this._disposed) return Promise.reject(new Error("内核会话已释放"));
     this._busy += 1;
-    const run = () => this._runPrompt(text, signal);
+    const run = () => this._runPrompt(text, signal, images);
     const pending = this._queue.then(run, run);
     this._queue = pending.then(() => undefined, () => undefined);
     return pending.finally(() => {
@@ -664,7 +660,7 @@ class KernelBackend {
   }
 
   /**
-   * Narrow the tool surface (mirrors pi `AgentSession.setActiveToolsByName`).
+   * Narrow the tool surface.
    * @param {string[]} names
    */
   setActiveToolsByName(names) {
@@ -689,8 +685,8 @@ class KernelBackend {
   }
 
   /**
-   * Hot-swap the model (mirrors pi `AgentSession.setModel`).
-   * @param {any} model pi model object
+   * Hot-swap the model.
+   * @param {any} model Model object
    */
   async setModel(model) {
     if (!model || typeof model !== "object") return false;
@@ -705,7 +701,7 @@ class KernelBackend {
 
   /**
    * @param {string} level
-   * @param {{ persist?: boolean }} [_opts] accepted for pi parity; P1 never persists
+   * @param {{ persist?: boolean }} [_opts] accepted for compatibility; this method never persists
    */
   setThinkingLevel(level, _opts) {
     this._thinkingLevel = normalizeThinkingLevel(level);
@@ -816,10 +812,7 @@ class KernelBackend {
    * `subagent` / `task` tools), then the kernel `subagent` tool itself — so the
    * manager can never delegate to itself.
    *
-   * P6: the eight builtin tools are the self-owned kernel tools
-   * (`createBuiltinTools(cwd)`), no longer pi's `create*Tool` factories. Their
-   * names, JSON schemas and `readOnly`/`concurrency` marks match what the pi
-   * path exposed, so the tool surface is unchanged.
+   * createBuiltinTools(cwd) supplies schemas and read-only and concurrency flags.
    *
    * @param {string} cwd
    * @param {any} gateway model gateway of the current prompt
@@ -1209,7 +1202,7 @@ class KernelBackend {
     const lanes = this._availableAgents().map((agent) => {
       // Same prompt scaffold as HarnessRunner.buildSystemPrompt() for a subagent:
       // preamble + role body + shared guide + runtime block. Without it the task
-      // lanes drift from the pi subagent prompt (and lose the "you are a subagent"
+      // lanes drift from the subagent prompt (and lose the "you are a subagent"
       // contract the model relies on).
       let runtimeBlock = "";
       try {
@@ -1320,10 +1313,40 @@ class KernelBackend {
       gate: this._gate(task?.id),
       onMetric: (metric) => this._publishToolMetric({ ...metric, runner: runnerKey }),
     });
-    return new ToolExecutor({ registry, guard: guards.guard, clamp: guards.clamp });
+    const hooks = () => {
+      const ctx = this.runner?._activeTurnContext;
+      const tracker = ctx?.changeTracker || null;
+      const onMutate = typeof ctx?.onWorkspaceMutated === "function" ? ctx.onWorkspaceMutated : null;
+      if (!tracker && !onMutate) return null;
+      return {
+        onBeforeFileWrite: (info) => {
+          try {
+            tracker?.beforeControlledWrite?.({ ...info, actor: runnerKey });
+          } catch { /* never break tool execution */ }
+        },
+        onAfterFileWrite: (info) => {
+          try {
+            tracker?.afterControlledWrite?.({ ...info, actor: runnerKey });
+          } catch { /* never break tool execution */ }
+          try {
+            if (info?.ok !== false) onMutate?.({ tool: info?.tool || "write", path: info?.path || null, actor: runnerKey });
+          } catch { /* ignore */ }
+        },
+        onToolExecuted: ({ tool, result }) => {
+          const name = String(tool?.name || "");
+          if (name === "bash" || name === "powershell") {
+            try { tracker?.noteUncontrolledTool?.(name); } catch { /* ignore */ }
+            if (!result?.isError) {
+              try { onMutate?.({ tool: name, actor: runnerKey }); } catch { /* ignore */ }
+            }
+          }
+        },
+      };
+    };
+    return new ToolExecutor({ registry, guard: guards.guard, clamp: guards.clamp, hooks });
   }
 
-  /** Tool-accuracy metric sink (same topic the pi path publishes). */
+  /** Tool-accuracy metric sink. */
   _publishToolMetric(metric) {
     const runner = this.runner;
     try {
@@ -1389,7 +1412,7 @@ class KernelBackend {
     });
   }
 
-  async _runPrompt(text, signal) {
+  async _runPrompt(text, signal, images = null) {
     this._lastAssistantText = "";
     signal?.throwIfAborted();
     if (this._disposed) throw new Error("内核会话已释放");
@@ -1435,9 +1458,26 @@ class KernelBackend {
     });
     const controller = new AbortController();
     this._activeTurn = { turnRunner, controller };
+    const imageBlocks = Array.isArray(images)
+      ? images.filter((b) => b && b.type === "image" && typeof b.data === "string" && b.data.length > 0)
+      : [];
+    const turnInput = imageBlocks.length > 0
+      ? {
+          role: "user",
+          content: [
+            ...(String(text ?? "").length > 0 ? [{ type: "text", text: String(text) }] : []),
+            ...imageBlocks.map((b) => ({
+              type: "image",
+              data: b.data,
+              mimeType: b.mimeType || "image/png",
+              ...(b.width > 0 && b.height > 0 ? { width: b.width, height: b.height } : {}),
+            })),
+          ],
+        }
+      : String(text ?? "");
     try {
       const result = await turnRunner.run({
-        input: String(text ?? ""),
+        input: turnInput,
         signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
         onEvent: (event) => {
           this._noteNamedToolFromEvent(event);

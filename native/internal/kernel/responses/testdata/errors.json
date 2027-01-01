@@ -1,0 +1,294 @@
+[
+  {
+    "name": "DONE without terminal",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 200,
+    "contentType": "text/event-stream",
+    "wire": "data: [DONE]\n\n",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "error",
+        "message": "模型流在 response.completed 前中断",
+        "retryable": true
+      }
+    ]
+  },
+  {
+    "name": "stream failed; following completion ignored",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 200,
+    "contentType": "text/event-stream",
+    "wire": "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"overloaded\",\"message\":\"Synthetic api-key-offline\"}}}\n\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "error",
+        "message": "Synthetic ***",
+        "retryable": true,
+        "code": "overloaded"
+      }
+    ]
+  },
+  {
+    "name": "JSON fallback: map args",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 200,
+    "contentType": "application/json; charset=UTF-8",
+    "wire": "{\"object\":\"response\",\"output\":[{\"type\":\"function_call\",\"id\":\"f\",\"name\":\"read\",\"arguments\":{\"q\":1}}]}",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "tool_calls",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "id": "f",
+              "name": "read",
+              "args": {
+                "q": 1
+              }
+            }
+          ],
+          "stopReason": "tool_calls",
+          "model": "offline",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "JSON invalid",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 200,
+    "contentType": "application/json",
+    "wire": "{broken",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "error",
+        "message": "模型响应格式无法解析",
+        "retryable": true
+      }
+    ]
+  },
+  {
+    "name": "JSON failure code",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 200,
+    "contentType": "application/json",
+    "wire": "{\"error\":{\"type\":\"invalid_request\",\"message\":\"bad\"}}",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "error",
+        "message": "bad",
+        "retryable": false,
+        "code": "invalid_request"
+      }
+    ]
+  },
+  {
+    "name": "HTTP 400",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 400,
+    "contentType": "text/event-stream",
+    "wire": "bad api-key-offline",
+    "want": [
+      {
+        "type": "error",
+        "message": "模型请求失败（HTTP 400）：bad ***",
+        "retryable": false,
+        "code": 400
+      }
+    ]
+  },
+  {
+    "name": "HTTP 408",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 408,
+    "contentType": "text/event-stream",
+    "wire": "bad api-key-offline",
+    "want": [
+      {
+        "type": "error",
+        "message": "模型请求失败（HTTP 408）：bad ***",
+        "retryable": true,
+        "code": 408
+      }
+    ]
+  },
+  {
+    "name": "HTTP 429",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 429,
+    "contentType": "text/event-stream",
+    "wire": "bad api-key-offline",
+    "want": [
+      {
+        "type": "error",
+        "message": "模型请求失败（HTTP 429）：bad ***",
+        "retryable": true,
+        "code": 429
+      }
+    ]
+  },
+  {
+    "name": "HTTP 503",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 503,
+    "contentType": "text/event-stream",
+    "wire": "bad api-key-offline",
+    "want": [
+      {
+        "type": "error",
+        "message": "模型请求失败（HTTP 503）：bad ***",
+        "retryable": true,
+        "code": 503
+      }
+    ]
+  }
+]

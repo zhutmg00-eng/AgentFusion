@@ -10,10 +10,8 @@
  *     and cache directories strictly off C:.
  *  4. src/automation/browser.js and src/automation/computer.js fix DIRS.dataRoot,
  *     enforce assertNotC, and propagate isolated child environments.
- *  5. desktop/main.cjs configures all Electron paths & Chromium switches under
- *     DATA_ROOT/electron before app.whenReady().
- *  6. Pre/post C: drive filesystem snapshot diff asserts 0 bytes written to C:.
- *  7. scripts/audit_cdrive.mjs --json runs end-to-end and passes.
+ *  5. Pre/post C: drive filesystem snapshot diff asserts 0 bytes written to C:.
+ *  6. scripts/audit_cdrive.mjs --json runs end-to-end and passes.
  */
 import { TEST_DATA_ROOT, onCleanup } from "./_helpers/env.mjs";
 import { describe, it } from "node:test";
@@ -135,8 +133,6 @@ describe("2. src/config.js DIRS, bootstrapEnv(), buildIsolatedChildEnv() & audit
       "mcp",
       "playwright",
       "playwrightProfiles",
-      "electron",
-      "electronUserData",
       "npmCache",
       "xdgConfig",
       "xdgState",
@@ -183,11 +179,10 @@ describe("2. src/config.js DIRS, bootstrapEnv(), buildIsolatedChildEnv() & audit
     bootstrapEnv();
     const childEnv = buildIsolatedChildEnv(
       { CUSTOM_FLAG: "1" },
-      { isolateAppData: true, stripElectronRunAsNode: true },
+      { isolateAppData: true },
     );
 
     assert.equal(childEnv.CUSTOM_FLAG, "1");
-    assert.equal("ELECTRON_RUN_AS_NODE" in childEnv, false);
     for (const key of [...ISOLATED_ENV_KEYS, "APPDATA", "LOCALAPPDATA"]) {
       assert.ok(childEnv[key], `childEnv.${key} must be populated`);
       assert.equal(isCDrivePath(childEnv[key]), false, `childEnv.${key} must not point to C: (${childEnv[key]})`);
@@ -273,24 +268,7 @@ describe("3. Browser Use & Computer Use C:-drive fixes", () => {
   });
 });
 
-describe("4. desktop/main.cjs Electron & Chromium switch hardening", () => {
-  it("sets all Electron app paths and Chromium cache switches under DATA_ROOT/electron before app.whenReady()", () => {
-    const src = fs.readFileSync(path.resolve("desktop/main.cjs"), "utf8");
-    const readyIdx = src.indexOf("app.whenReady()");
-    assert.ok(readyIdx > 0, "desktop/main.cjs must contain app.whenReady()");
-    const beforeReady = src.slice(0, readyIdx);
-
-    for (const p of ["'userData'", "'sessionData'", "'temp'", "'crashDumps'", "'logs'", "'cache'"]) {
-      assert.ok(beforeReady.includes(p), `Missing app.setPath(${p}) before app.whenReady()`);
-    }
-    for (const sw of ["'user-data-dir'", "'disk-cache-dir'", "'media-cache-dir'", "'shader-disk-cache-dir'"]) {
-      assert.ok(beforeReady.includes(sw), `Missing Chromium switch ${sw} before app.whenReady()`);
-    }
-    assert.ok(beforeReady.includes("path.join(root, 'electron')"), "Electron dirs should live under DATA_ROOT/electron");
-  });
-});
-
-describe("5. Pre/post C: filesystem snapshot diff & audit script e2e", () => {
+describe("4. Pre/post C: filesystem snapshot diff & audit script e2e", () => {
   it("writes 0 bytes and creates 0 new/modified files on C: during runtime bootstrap & isolated child execution", () => {
     const pre = captureCDriveSnapshot({ maxTempDepth: 2 });
     bootstrapEnv();

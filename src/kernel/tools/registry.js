@@ -2,7 +2,7 @@
  * Kernel tool registry (P1) — the single place where {@link KernelToolDef}
  * objects live.
  *
- * Contract: docs/KERNEL_P1_CONTRACT.md §C. Shapes come from ../contracts.js.
+ * Contract: docs/KERNEL.md. Shapes come from ../contracts.js.
  * Registration validates the definition eagerly so a malformed tool fails at
  * wiring time (a programming error -> throw) instead of at call time.
  *

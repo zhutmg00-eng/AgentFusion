@@ -4,7 +4,7 @@
  * The evaluator is an LLM: its report is *evidence*, never the verdict. Every
  * criterion is re-scored here against its own threshold, and the report's
  * `overallPassed` field is only honoured as a **negative** vote (a `false` can
- * fail the sprint, a `true` never passes it). Contract: docs/KERNEL_P4_P5_CONTRACT.md §5.1.
+ * fail the sprint, a `true` never passes it). Contract: docs/KERNEL.md.
  *
  * Pure functions, no I/O, no side effects.
  */

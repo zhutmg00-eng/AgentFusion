@@ -31,6 +31,12 @@ func (m *Model) pasteMarkdown(text string) bool {
 	if !isLongText(text) || strings.TrimSpace(text) == "" {
 		return false
 	}
+	if strings.TrimSpace(m.Draft.Peek()) == "" {
+		if cmd := parseCommands(text); cmd.hasMode() {
+			m.Draft.Set(cmd.prefix())
+			text = cmd.body
+		}
+	}
 	m.Markdown.Set(joinMarkdown(m.Markdown.Peek(), text))
 	return true
 }
@@ -40,7 +46,7 @@ type messageDraft struct {
 }
 
 func (d messageDraft) valid() bool {
-	return (d.text != "" || d.markdown != "") && len(d.markdown) <= maxMarkdownBytes
+	return (parseCommands(d.text).body != "" || d.markdown != "") && len(d.markdown) <= maxMarkdownBytes
 }
 
 // 分次输入越过阈值时保持文字可编辑，发送时与粘贴的长文一起交给服务端。
@@ -53,6 +59,9 @@ func (m *Model) messageDraft() *ui.Memo[messageDraft] {
 func prepareMessage(raw, md string) messageDraft {
 	text := strings.TrimSpace(raw)
 	if text != "" && isLongText(raw) {
+		if cmd := parseCommands(raw); cmd.hasMode() {
+			return messageDraft{text: strings.TrimSpace(cmd.prefix()), markdown: joinMarkdown(md, cmd.body)}
+		}
 		return messageDraft{markdown: joinMarkdown(md, raw)}
 	}
 	return messageDraft{text: text, markdown: md}
@@ -71,6 +80,8 @@ func (m *Model) ClearSentDraft(id, text, markdown string) {
 	if prepareMessage(m.Drafts.Get(key), m.markdownDrafts.Get(key)) == sent {
 		m.Drafts.Clear(key)
 		m.markdownDrafts.Clear(key)
+		delete(m.draftImages, key)
+		delete(m.draftRefs, key)
 	}
 }
 

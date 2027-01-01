@@ -53,7 +53,7 @@ test("Browser URL validation & session sanitization", () => {
   assert.equal(sanitizeSessionName(""), "af-default");
 });
 
-test("Browser tools enforce manual permission and kill switch", async () => {
+test("Browser tools enforce session permission and kill switch", async () => {
   const dir = mkTmpArtifacts();
   const calls = [];
   const execImpl = async (bin, args) => {
@@ -84,13 +84,13 @@ test("Browser tools enforce manual permission and kill switch", async () => {
 
   const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
 
-  // Denied when not manually granted
+  // Denied when disabled
   await assert.rejects(
     () => byName.browser_open.execute("c1", { url: "https://example.com" }),
-    /Browser Use 手动授权/,
+    /禁用浏览器/,
   );
 
-  // Manually grant -> all 9 tools work
+  // Enable for this session
   granted = true;
   const openRes = await byName.browser_open.execute("c2", { url: "example.com" });
   assert.match(openRes.content[0].text, /https:\/\/example\.com\//);
@@ -121,7 +121,7 @@ test("Browser tools enforce manual permission and kill switch", async () => {
   granted = false;
   await assert.rejects(
     () => byName.browser_snapshot.execute("c12", {}),
-    /Browser Use 手动授权/,
+    /禁用浏览器/,
   );
 
   fs.rmSync(dir, { recursive: true, force: true });
@@ -246,7 +246,7 @@ test("Approval classifier distinguishes read-only vs mutating automation tools",
   assert.equal(appr.evaluate({ tool: "computer_click", input: { x: 10, y: 20 }, ...ctx }).decision, "ask");
 });
 
-test("Automation tools are mounted only for the operate preset main harness (opt-in), never for other presets or subagents", async () => {
+test("Writable main sessions have browser tools on demand, desktop control stays opt-in", async () => {
   const dir = mkTmpArtifacts();
   try {
     const browser = new BrowserManager({
@@ -261,10 +261,10 @@ test("Automation tools are mounted only for the operate preset main harness (opt
     const automation = { browser, computer };
     const namesFor = (options) => new HarnessRunner({ sessionId: "auto-test", automation, ...options }).activeToolNames();
 
-    // Default presets do not expose desktop automation even when the managers exist.
-    for (const presetKey of ["collaborate", "document", "review", "research"]) {
+    // No CLI invocation is needed to register tools.
+    for (const presetKey of ["collaborate", "document", "goal", "review", "research"]) {
       const names = namesFor({ preset: getPreset(presetKey) });
-      assert.equal(names.some((n) => n.startsWith("browser_")), false, `${presetKey} should not expose browser tools`);
+      assert.equal(names.includes("browser_open"), !getPreset(presetKey).readOnly, presetKey);
       assert.equal(names.some((n) => n.startsWith("computer_")), false, `${presetKey} should not expose computer tools`);
     }
 
@@ -349,7 +349,7 @@ test("Browser table extraction treats keys as data and uses only the current DOM
   };
   let allowed=false;
   const tool = createBrowserTools({manager,sessionKey:"table-test",canUse:()=>allowed}).find(t=>t.name==="browser_table_rows");
-  await assert.rejects(()=>tool.execute("no",{keys:["404"]}),/手动授权/);
+  await assert.rejects(()=>tool.execute("no",{keys:["404"]}),/禁用浏览器/);
   allowed=true;
   for (const keys of [[],[" "],[7],["x".repeat(81)],Array(13).fill("404")]) {
     await assert.rejects(()=>tool.execute("invalid",{keys}));
@@ -509,4 +509,48 @@ test("Windows UIA wrapper uses only the bounded semantic bridge and refuses unsu
   assert.deepEqual(calls.map(x=>x.action),["list","inspect","set_value"]);
   driver.setEmergencyStop(true);
   await assert.rejects(()=>tools.computer_uia_list.execute("stopped",target),/急停/);
+});
+
+test("Browser find/wait return refs, stop at timeout and honor cancellation", async () => {
+  let attempts = 0;
+  const manager = new BrowserManager({ binary: "fake", execImpl: async (_, args) => {
+    assert.deepEqual(args, ["-s=af-search", "find", "Continue"]);
+    attempts++;
+    return { stdout: attempts === 3 ? '### Result\nFound 1 match for "Continue":\n- button "Continue" [ref=e15]' :
+      '### Result\nNo matches found for "Continue".' };
+  } });
+  const tools = Object.fromEntries(createBrowserTools({ manager, sessionKey: "search", canUse: () => true }).map(t => [t.name,t]));
+  const find = tools.browser_find.execute;
+  const wait = tools.browser_wait.execute;
+  await assert.rejects(find("a", { text: "--filename=bad" }), /查找文本/);
+  await assert.rejects(wait("b", { text: "Continue", timeout_ms: 21000 }), /等待时间/);
+  assert.equal((await find("c", { text: "Continue" })).details.found, false);
+  const result = await wait("d", { text: "Continue", timeout_ms: 3000 });
+  assert.equal(result.details.found, true);
+  assert.match(result.content[0].text, /ref=e15/);
+  const timeout = await wait("e", { text: "Continue", timeout_ms: 500 });
+  assert.equal(timeout.details.found, false);
+  assert.match(timeout.content[0].text, /超时/);
+  const ctrl = new AbortController();
+  const pending = wait("f", { text: "Continue" }, ctrl.signal);
+  ctrl.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+});
+
+test("Browser shutdown during launch waits for daemon and closes exactly once", async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  const calls = [];
+  const manager = new BrowserManager({ binary: "fake", execImpl: async (_, args) => {
+    calls.push(args[1]);
+    if (args[1] === "open") await promise;
+    return { stdout: "ok" };
+  } });
+  const opened = manager.open("af-test", "https://example.org");
+  const killed = manager.killAll();
+  const closed = manager.close("af-test");
+  resolve();
+  await assert.rejects(opened, /停止/);
+  await Promise.all([killed, closed]);
+  assert.deepEqual(calls, ["open", "close"]);
+  assert.equal(manager.sessions.size, 0);
 });

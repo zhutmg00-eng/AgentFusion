@@ -3,7 +3,7 @@
  *
  * Every case spawns the real `src/desktop/entry.js` against a throw-away data
  * root, on an ephemeral port (port 0 → actual port comes from the `ready`
- * frame), and never touches Electron or the network.
+ * frame), and needs no external network.
  */
 import { TEST_DATA_ROOT } from "./_helpers/env.mjs";
 import assert from "node:assert/strict";

@@ -182,7 +182,7 @@ test("02dffd4: gitignore ignores runtime data directories while preserving track
       return false;
     }
   };
-  for (const tracked of ["src/api/server.js", "src/harness/runner.js", "web/js/app.js", "desktop/main.cjs", "tests/harness_core.test.mjs", "scripts/build_portable.mjs"]) {
+  for (const tracked of ["src/api/server.js", "src/harness/runner.js", "native/cmd/agentfusion/main.go", "src/desktop/entry.js", "tests/harness_core.test.mjs", "scripts/build_portable.mjs"]) {
     assert.equal(checkIgnored(tracked), false, `source file must not be ignored: ${tracked}`);
   }
   for (const runtimeDir of ["data/fusion.db", "sessions/run.jsonl", "logs/app.log"]) {

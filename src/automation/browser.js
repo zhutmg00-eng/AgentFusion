@@ -3,13 +3,14 @@
  *
  * Driven by `playwright-cli` (zero npm overhead, isolated per-room/per-member
  * browser sessions, works across Linux, macOS, and Windows). Every tool enforces
- * the member's explicit manual permission grant (`can_use_browser`) and respects
+ * the current session policy and respects
  * the global emergency kill switch.
  */
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import { DATA_ROOT, DIRS, assertNotC, buildIsolatedChildEnv } from "../config.js";
@@ -37,6 +38,8 @@ const log = createLogger("automation.browser");
 export const BROWSER_TOOL_NAMES = Object.freeze([
   "browser_open",
   "browser_snapshot",
+  "browser_find",
+  "browser_wait",
   "browser_tab_list",
   "browser_tab_select",
   "browser_screenshot",
@@ -61,12 +64,16 @@ export function artifactsDir() {
   return dir;
 }
 
-export function playwrightProfileDir(sessionName = "default") {
+function profilePath(sessionName) {
   const base = assertNotC(
     DIRS.playwrightProfiles || path.join(DATA_ROOT, "cache", "playwright-profiles"),
     "playwright profiles",
   );
-  const dir = assertNotC(path.join(base, sanitizeSessionName(sessionName)), "playwright session profile");
+  return assertNotC(path.join(base, sanitizeSessionName(sessionName)), "playwright session profile");
+}
+
+export function playwrightProfileDir(sessionName = "default") {
+  const dir = profilePath(sessionName);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -122,6 +129,7 @@ function buildBrowserExecOpts(opts = {}, sessionName = null) {
     timeout: opts.timeout || DEFAULT_TIMEOUT_MS,
     maxBuffer: 12 * 1024 * 1024,
     windowsHide: true,
+    signal: opts.signal,
     cwd: opts.cwd ? assertNotC(opts.cwd, "browser cwd") : tempCwd,
     env: buildIsolatedChildEnv(extraEnv, { isolateAppData: true }),
   };
@@ -159,6 +167,8 @@ export class BrowserManager {
     this.artifactsRoot = opts.artifactsRoot ? assertNotC(opts.artifactsRoot, "browser artifactsRoot") : null;
     this.emergencyStopped = false;
     this.sessions = new Map(); // sessionName -> { url, updatedAt, botId, roomId }
+    this.opening = new Map();
+    this.closing = new Map();
     this._detected = null;
   }
 
@@ -173,13 +183,7 @@ export class BrowserManager {
 
   _invoke(args, options) {
     if (!this.entry) return this.execImpl(this.binary, args, options);
-    const env = { ...options.env };
-    const argv = [this.entry, ...args];
-    if (process.versions.electron) {
-      env.ELECTRON_RUN_AS_NODE = "1";
-      argv.unshift(require.resolve("./playwright-electron.cjs"));
-    }
-    return this.execImpl(process.execPath, argv, { ...options, env });
+    return this.execImpl(process.execPath, [this.entry, ...args], options);
   }
 
   async detect(force = false) {
@@ -214,12 +218,18 @@ export class BrowserManager {
     if (this.emergencyStopped) {
       fail("自动化急停开关已启用：所有 Browser Use 操作已被暂停，请在设置中恢复后再试。");
     }
+    if (this.closing.has(sessionName)) fail("浏览器会话正在关闭。");
+    opts.signal?.throwIfAborted();
     const fullArgs = [`-s=${sessionName}`, ...args];
     const execOpts = buildBrowserExecOpts(opts, sessionName);
     try {
       const { stdout, stderr } = await this._invoke(fullArgs, execOpts);
       return { stdout: String(stdout || ""), stderr: String(stderr || "") };
     } catch (err) {
+      opts.signal?.throwIfAborted();
+      if (opts.timeout && err?.killed && args[0] === "find") {
+        throw Object.assign(new Error("页面查找超时"), { code: "BROWSER_FIND_TIMEOUT" });
+      }
       const detail = err?.stderr || err?.stdout || err?.message || String(err);
       if (/Ref e\d+ not found in the current page snapshot/i.test(detail)) {
         fail("该元素引用已失效。请调用 browser_snapshot 读取当前页面，使用最新 ref 重试。");
@@ -230,9 +240,17 @@ export class BrowserManager {
 
   async open(sessionName, rawUrl, meta = {}) {
     const url = validateBrowserUrl(rawUrl);
-    const { stdout } = await this.runCli(sessionName, ["open", url, ...(this.channel ? ["--browser=" + this.channel] : [])]);
-    this.sessions.set(sessionName, { url, updatedAt: new Date().toISOString(), ...meta });
-    return { url, output: clipText(stdout) };
+    if (this.opening.has(sessionName)) fail("浏览器会话正在打开，请稍后重试。");
+    const request = this.runCli(sessionName, ["open", url, ...(this.channel ? ["--browser=" + this.channel] : [])]);
+    this.opening.set(sessionName, request);
+    try {
+      const { stdout } = await request;
+      if (this.closing.has(sessionName) || this.emergencyStopped) fail("浏览器会话已停止。");
+      this.sessions.set(sessionName, { url, updatedAt: new Date().toISOString(), ...meta });
+      return { url, output: clipText(stdout) };
+    } finally {
+      this.opening.delete(sessionName);
+    }
   }
 
   async snapshot(sessionName, { ref, depth, boxes } = {}) {
@@ -248,6 +266,41 @@ export class BrowserManager {
     if (boxes) args.push("--boxes");
     const { stdout } = await this.runCli(sessionName, args);
     return { output: clipText(stdout) };
+  }
+
+  async find(sessionName, text, { timeoutMs = 0, signal, guard } = {}) {
+    const query = typeof text === "string" ? text.trim() : "";
+    if (!query || query.length > 200 || query.startsWith("-") || /[\r\n\0]/.test(query)) {
+      fail("查找文本须为 1–200 字符的单行文本，不能以 - 开头。");
+    }
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 20_000) {
+      fail("等待时间须为 0–20000 的整数毫秒。");
+    }
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      guard?.();
+      signal?.throwIfAborted();
+      const remaining = deadline - Date.now();
+      if (timeoutMs && remaining <= 0) break;
+      let stdout;
+      try {
+        ({ stdout } = await this.runCli(sessionName, ["find", query], {
+          timeout: timeoutMs ? remaining : DEFAULT_TIMEOUT_MS, signal,
+        }));
+      } catch (err) {
+        if (timeoutMs && err.code === "BROWSER_FIND_TIMEOUT") break;
+        throw err;
+      }
+      if (!/^(?:### Result\s+)?No matches found for /i.test(stdout.trim())) {
+        if (!/^(?:### Result\s+)?Found [1-9]\d* match/i.test(stdout.trim())) {
+          fail("无法识别页面查找结果，请改用 browser_snapshot。");
+        }
+        return { found: true, output: clipText(stdout) };
+      }
+      if (!timeoutMs) return { found: false, output: clipText(stdout) };
+      await delay(Math.max(0, Math.min(500, deadline - Date.now())), undefined, { signal });
+    }
+    return { found: false, output: "等待超时，页面中尚未找到指定文本。请检查当前标签页和快照。" };
   }
 
   async screenshot(sessionName, { fullPage = false } = {}) {
@@ -337,6 +390,19 @@ export class BrowserManager {
   }
 
   async close(sessionName) {
+    // 仅注册工具的普通对话不启动 CLI。保留重启前已用过的会话的清理能力。
+    if (!this.sessions.has(sessionName) && !this.opening.has(sessionName) && !fs.existsSync(profilePath(sessionName))) {
+      return { closed: true };
+    }
+    if (this.closing.has(sessionName)) return this.closing.get(sessionName);
+    const closing = this._close(sessionName).finally(() => this.closing.delete(sessionName));
+    this.closing.set(sessionName, closing);
+    return closing;
+  }
+
+  async _close(sessionName) {
+    // 删除或急停可能早于 Playwright 启动完成。等启动命令退出后再关，避免遗留进程。
+    await this.opening.get(sessionName)?.catch(() => {});
     try {
       await this._invoke([`-s=${sessionName}`, "close"], buildBrowserExecOpts({ timeout: 10_000 }, sessionName));
     } catch {
@@ -348,7 +414,7 @@ export class BrowserManager {
 
   async killAll() {
     this.emergencyStopped = true;
-    const names = [...this.sessions.keys()];
+    const names = [...new Set([...this.sessions.keys(), ...this.opening.keys()])];
     await Promise.allSettled(names.map((name) => this.close(name)));
     this.sessions.clear();
     return { closedSessions: names.length, emergencyStopped: true };
@@ -357,15 +423,15 @@ export class BrowserManager {
 
 /**
  * Build pi ToolDefinition[] for Browser Use bound to one (room, bot) member.
- * Every execute() double-checks live manual permission (`canUse()`) so revoking
+ * Every execute() double-checks the session policy (`canUse()`) so revoking
  * permission takes effect instantaneously even mid-round.
  */
 export function createBrowserTools({ manager, sessionKey, canUse, botId, roomId } = {}) {
   if (!manager) return [];
   const sessionName = sanitizeSessionName(sessionKey || `${roomId || "solo"}-${botId || "bot"}`);
   const guard = () => {
-    if (typeof canUse === "function" && !canUse()) {
-      fail(`权限不足：成员 ${botId || ""} 尚未获得 Browser Use 手动授权，请在右侧「群信息 → 成员」点击开启。`);
+    if (typeof canUse !== "function" || !canUse()) {
+      fail(`权限不足，当前会话已禁用浏览器，或本回合处于只读状态。`);
     }
   };
   const ok = (text, details = {}, imageBase64 = null) => {
@@ -380,7 +446,7 @@ export function createBrowserTools({ manager, sessionKey, canUse, botId, roomId 
     {
       name: "browser_open",
       label: "打开网页",
-      description: "使用无头浏览器打开指定 http/https 网页，建立本成员专属的隔离浏览会话。打开后建议紧接调用 browser_snapshot 获取可交互元素 ref。",
+      description: "按需打开指定 http/https 网页，建立本任务的隔离浏览会话。打开后建议紧接调用 browser_snapshot 获取可交互元素 ref。",
       parameters: obj({ url: str("目标网页 URL（仅支持 http/https）") }, ["url"]),
       execute: async (_id, params = {}) => {
         guard();
@@ -401,6 +467,32 @@ export function createBrowserTools({ manager, sessionKey, canUse, botId, roomId 
         guard();
         const res = await manager.snapshot(sessionName, params);
         return ok(res.output || "（空页面快照）", res);
+      },
+    },
+    {
+      name: "browser_find",
+      label: "查找网页内容",
+      description: "在当前页面的完整可访问性快照中按文字查找，返回匹配内容、上下文和可操作的 ref。适合长页面。",
+      parameters: obj({ text: str("要查找的单行文本，最多 200 字符") }, ["text"]),
+      execute: async (_id, { text } = {}, signal) => {
+        guard();
+        const res = await manager.find(sessionName, text, { signal });
+        return ok(res.output, { found: res.found });
+      },
+    },
+    {
+      name: "browser_wait",
+      label: "等待网页内容",
+      description: "等待页面出现指定文字，出现后返回匹配内容和 ref。默认 5 秒，最多 20 秒。超时后请检查页面状态。",
+      parameters: obj({
+        text: str("等待出现的单行文本，最多 200 字符"),
+        timeout_ms: { type: "integer", minimum: 500, maximum: 20000, description: "等待毫秒数，默认 5000" },
+      }, ["text"]),
+      execute: async (_id, { text, timeout_ms = 5000 } = {}, signal) => {
+        guard();
+        if (!Number.isInteger(timeout_ms) || timeout_ms < 500) fail("等待时间至少 500 毫秒。");
+        const res = await manager.find(sessionName, text, { timeoutMs: timeout_ms, signal, guard });
+        return ok(res.output, { found: res.found });
       },
     },
     {
@@ -509,8 +601,8 @@ export function createBrowserTools({ manager, sessionKey, canUse, botId, roomId 
     },
     {
       name: "browser_eval",
-      label: "读取页面信息（JS）",
-      description: "在当前网页上下文执行一段只读检查函数（如 () => document.title 或提取表格数据）。",
+      label: "执行网页脚本（需单次批准）",
+      description: "在当前网页执行 JavaScript，可能改变页面或提交数据，每次都需要人工批准。优先使用 browser_snapshot、browser_find 或 browser_table_rows。",
       parameters: obj({ expression: str("JS 函数表达式，例如 () => document.title") }, ["expression"]),
       execute: async (_id, params = {}) => {
         guard();

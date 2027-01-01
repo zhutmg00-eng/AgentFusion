@@ -49,7 +49,7 @@ func (e Effort) Hint() string {
 	}
 }
 
-// InspectorTab 是检查器的标签页：文件与上下文。
+// InspectorTab 是检查器的标签页：文件、上下文与改动。
 type InspectorTab int
 
 const (
@@ -57,14 +57,20 @@ const (
 	InspectorFiles InspectorTab = iota
 	// InspectorContext 显示上下文水位与用量。
 	InspectorContext
+	// InspectorChanges 显示本轮项目改动与逐行对比（AF03）。
+	InspectorChanges
 )
 
 // String 是标签页标题。
 func (t InspectorTab) String() string {
-	if t == InspectorContext {
+	switch t {
+	case InspectorContext:
 		return "上下文"
+	case InspectorChanges:
+		return "改动"
+	default:
+		return "文件"
 	}
-	return "文件"
 }
 
 // Live 是最后一条流式正文的目标与文本。字段可比，因此用普通信号即可。

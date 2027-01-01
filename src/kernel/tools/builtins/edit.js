@@ -1,7 +1,7 @@
 /**
  * Builtin `edit` tool (P6) — exact-text replacements in one file.
  *
- * Semantics (docs/KERNEL_P6_CONTRACT.md §M):
+ * Semantics (docs/KERNEL.md):
  *  - every `edits[].oldText` is matched against the ORIGINAL file content
  *    (not incrementally), so independent edits in one call cannot interfere;
  *  - each `oldText` must occur exactly once (0 -> "未找到匹配", >1 -> "不唯一");
@@ -237,7 +237,9 @@ export function createEditTool(cwd) {
     }
     if (isAborted(signal)) return abortedResult();
 
+    await ctx?.onBeforeFileWrite?.({ tool: "edit", path: abs });
     await fsp.writeFile(abs, bom + restoreLineEndings(updated, ending), "utf8");
+    await ctx?.onAfterFileWrite?.({ tool: "edit", path: abs, ok: true });
 
     return textResult(`已替换 ${edits.length} 处内容：${shown}`, {
       details: { path: abs, replacements: edits.length },

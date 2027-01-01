@@ -316,18 +316,27 @@ func (c *Controller) actionVerifyModel(modelID string) {
 }
 
 // actionSelectModel sets the default model via PUT /api/settings {model}.
+// 发起来源决定失败提示落点：设置页里点选就地显示在设置分区；新对话工具条里
+// 切换（设置未打开）时镜像到中栏反馈条，否则用户什么都看不到。成功时两种来源
+// 都不需要横幅——下拉标签自己换掉了（SettingsState.Model 由响应更新）。
 func (c *Controller) actionSelectModel(modelID string) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
 		return
 	}
+	// 动作从视图事件进入（主线程），这里 Peek 是安全的。
+	fromSettings := c.model.SettingsOpen.Peek()
 	c.mu.Lock()
 	api := c.api
 	c.mu.Unlock()
 	if api == nil {
+		msg := "服务未连接，无法切换模型。"
 		c.updateSettingsState(func(st *views.SettingsState) {
-			st.ModelError = "服务未连接，无法切换模型。"
+			st.ModelError = msg
 		}, false)
+		if !fromSettings {
+			c.postToMain(func() { c.model.SetWorkbenchError(msg) })
+		}
 		return
 	}
 	c.updateSettingsState(func(st *views.SettingsState) {
@@ -341,10 +350,14 @@ func (c *Controller) actionSelectModel(modelID string) {
 		defer cancel()
 		updated, err := api.UpdateSettings(ctx, client.UpdateSettingsRequest{Model: &modelID})
 		if err != nil {
+			reason := friendlyError(err)
 			c.updateSettingsState(func(st *views.SettingsState) {
 				st.Saving = false
-				st.ModelError = friendlyError(err)
+				st.ModelError = reason
 			}, false)
+			if !fromSettings {
+				c.postToMain(func() { c.model.SetWorkbenchError("切换模型失败：" + reason) })
+			}
 			return
 		}
 		hResp, _ := api.Health(ctx)
@@ -637,7 +650,11 @@ func applyServerModels(st *views.SettingsState, m *client.ModelsResponse) {
 		if d.ID == "" {
 			continue
 		}
-		opts = append(opts, views.ModelOption{ID: d.ID, Name: d.Name, Source: d.Source})
+		name := d.Name
+		if name == "" {
+			name = d.DisplayName
+		}
+		opts = append(opts, views.ModelOption{ID: d.ID, Name: name, Source: d.Source, Vision: d.HasVision()})
 	}
 	st.Models = opts
 	st.GatewayOK = m.GatewayOK

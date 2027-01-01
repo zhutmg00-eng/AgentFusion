@@ -1,7 +1,7 @@
 /**
  * Store round-trip tests (node:test).
  *
- * Contract: docs/FUSION_SPEC.md §3 (`Store` interface) + §4 (schema).
+ * Covers the `Store` interface and schema.
  * Everything is exercised against a real node:sqlite database in a throw-away
  * data root on D:, so a green run also proves persistence across close/reopen.
  */

@@ -100,6 +100,7 @@ type ModelOption struct {
 	ID     string
 	Name   string
 	Source string
+	Vision bool
 }
 
 // ModuleStatus is one entry of /api/health wiring status shown in About.

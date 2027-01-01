@@ -18,7 +18,4 @@ git -C oh-my-hermes fetch --depth 1 origin 1727425 && git -C oh-my-hermes checko
 | `NousResearch/hermes-agent` | `ca43606` | MIT | 审批地板/熔断/溯源、工具集、技能守卫与策展、记忆、上下文压缩、委派、review 三态模板 |
 | `rlaope/oh-my-hermes` | `1727425` | MIT | 契约层：fanout 任务单元与依赖前沿、证据阶梯（observed/prepared/mismatch）、房间级工具面裁剪、插件 fail-closed |
 
-> 我们的实现是**按语义重写**的 JS（不是复制源码），逐条对照证据见
-> [`../docs/hermes/ADOPTION_MATRIX.md`](../docs/hermes/ADOPTION_MATRIX.md) 与
-> [`../docs/hermes/HERMES_ARCH.md`](../docs/hermes/HERMES_ARCH.md)。
-> 如果同事要做二次对照，请用上表里的**固定提交**，避免上游漂移导致行号对不上。
+> 对照上游源码时请使用表内提交。项目自身的运行规则见 [Harness 架构](../docs/HARNESS_ARCH.md)。

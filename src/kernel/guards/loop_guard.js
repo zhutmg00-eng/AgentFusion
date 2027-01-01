@@ -1,7 +1,7 @@
 /**
  * Kernel P2-B — the pre-execution decision stage (loop guard + approval gate).
  *
- * Contract: docs/KERNEL_P2_P3_CONTRACT.md §P2-B. Order is fixed:
+ * Contract: docs/KERNEL.md. Order is fixed:
  *
  *   1. loop guards    → `loopGuard.check(toolName, args, ctx)` for the legacy
  *                       single guard, then every entry of `extraGuards`

@@ -1,0 +1,211 @@
+[
+  {
+    "name": "single",
+    "args": {
+      "task": "read A",
+      "handoff": {
+        "goal": "check A",
+        "context": "one",
+        "constraints": [
+          "stay local"
+        ],
+        "deliverable": "answer",
+        "acceptanceCriteria": [
+          "A exists"
+        ],
+        "artifactRefs": [
+          "A.txt"
+        ],
+        "writeBack": "decision"
+      }
+    },
+    "want": {
+      "mode": "single",
+      "status": [
+        "done"
+      ],
+      "errors": false,
+      "starts": 1
+    }
+  },
+  {
+    "name": "parallel",
+    "args": {
+      "tasks": [
+        {
+          "agent": "worker",
+          "task": "build A"
+        },
+        {
+          "agent": "reviewer",
+          "task": "check B"
+        },
+        {
+          "agent": "explore",
+          "task": "read C"
+        }
+      ]
+    },
+    "want": {
+      "mode": "parallel",
+      "status": [
+        "done",
+        "done",
+        "done"
+      ],
+      "errors": false,
+      "starts": 3
+    }
+  },
+  {
+    "name": "parallel-isolates-failure",
+    "args": {
+      "tasks": [
+        {
+          "agent": "worker",
+          "task": "fail"
+        },
+        {
+          "agent": "reviewer",
+          "task": "check"
+        }
+      ]
+    },
+    "want": {
+      "mode": "parallel",
+      "status": [
+        "error",
+        "done"
+      ],
+      "errors": true,
+      "starts": 2
+    }
+  },
+  {
+    "name": "chain",
+    "args": {
+      "chain": [
+        {
+          "agent": "worker",
+          "task": "first"
+        },
+        {
+          "agent": "reviewer",
+          "task": "inspect {previous}"
+        },
+        {
+          "agent": "explore",
+          "task": "finish"
+        }
+      ]
+    },
+    "want": {
+      "mode": "chain",
+      "status": [
+        "done",
+        "done",
+        "done"
+      ],
+      "errors": false,
+      "starts": 3
+    }
+  },
+  {
+    "name": "chain-stops",
+    "args": {
+      "chain": [
+        {
+          "agent": "worker",
+          "task": "ok"
+        },
+        {
+          "agent": "reviewer",
+          "task": "fail"
+        },
+        {
+          "agent": "worker",
+          "task": "never"
+        }
+      ]
+    },
+    "want": {
+      "mode": "chain",
+      "status": [
+        "done",
+        "error",
+        "skipped"
+      ],
+      "errors": true,
+      "starts": 2
+    }
+  },
+  {
+    "name": "invalid-last-role-blocks-whole-batch",
+    "args": {
+      "tasks": [
+        {
+          "task": "ok"
+        },
+        {
+          "agent": "admin",
+          "task": "bad"
+        }
+      ]
+    },
+    "invalid": true
+  },
+  {
+    "name": "ambiguous",
+    "args": {
+      "task": "a",
+      "tasks": [
+        {
+          "task": "b"
+        }
+      ]
+    },
+    "invalid": true
+  },
+  {
+    "name": "empty",
+    "args": {
+      "task": "   "
+    },
+    "invalid": true
+  },
+  {
+    "name": "too-many",
+    "args": {
+      "tasks": [
+        {
+          "task": "ok"
+        },
+        {
+          "task": "ok"
+        },
+        {
+          "task": "ok"
+        },
+        {
+          "task": "ok"
+        },
+        {
+          "task": "ok"
+        },
+        {
+          "task": "ok"
+        },
+        {
+          "task": "ok"
+        },
+        {
+          "task": "ok"
+        },
+        {
+          "task": "ok"
+        }
+      ]
+    },
+    "invalid": true
+  }
+]

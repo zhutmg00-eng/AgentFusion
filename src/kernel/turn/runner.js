@@ -7,7 +7,7 @@
  * `KernelSession.appendMessage()`; all model traffic through
  * `ModelGateway.stream()`; all tool calls through `ToolExecutor.executeBatch()`.
  *
- * Contract: docs/KERNEL_P1_CONTRACT.md §D. Shared shapes: src/kernel/contracts.js.
+ * Contract: docs/KERNEL.md. Shared shapes: src/kernel/contracts.js.
  */
 import {
   KERNEL_DEFAULTS,
@@ -140,7 +140,7 @@ const ANNOUNCE_EXCLUDE_RE =
 
 /**
  * True when an assistant reply *announces* a next step it never actually took
- * (because it stopped without a tool call). See docs/KERNEL_P1_CONTRACT.md §D 2d.
+ * (because it stopped without a tool call). See docs/KERNEL.md.
  *
  * @param {string} text
  * @returns {boolean}

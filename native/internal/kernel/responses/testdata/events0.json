@@ -1,0 +1,205 @@
+[
+  {
+    "name": "reasoning, duplicate done, authoritative message and usage",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 200,
+    "contentType": "text/event-stream",
+    "wire": "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"思\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"你\",\"item_id\":\"m\"}\n\ndata: {\"type\":\"response.output_text.done\",\"text\":\"你好\",\"item_id\":\"m\"}\n\ndata: {\"type\":\"response.output_text.done\",\"text\":\"！\",\"item_id\":\"m2\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"reasoning\",\"summary\":[{\"text\":\"思考\"}]},{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"你好！\"},{\"type\":\"refusal\",\"refusal\":\"拒绝\"}]}],\"usage\":{\"input_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":4,\"cache_write_tokens\":1},\"output_tokens\":3,\"total_tokens\":13,\"output_tokens_details\":{\"reasoning_tokens\":1}}}}\n\n",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "thinking_delta",
+        "delta": "思"
+      },
+      {
+        "type": "text_delta",
+        "delta": "你"
+      },
+      {
+        "type": "text_delta",
+        "delta": "！"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 5,
+          "output": 3,
+          "cacheRead": 4,
+          "cacheMiss": 5,
+          "cacheWrite": 1,
+          "totalPromptTokens": 10,
+          "total": 13,
+          "cost": 0,
+          "cacheHitRatePct": 40,
+          "reasoning": 1
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "text": "思考"
+            },
+            {
+              "type": "text",
+              "text": "你好！"
+            },
+            {
+              "type": "text",
+              "text": "拒绝"
+            }
+          ],
+          "stopReason": "stop",
+          "model": "offline",
+          "usage": {
+            "input": 5,
+            "output": 3,
+            "cacheRead": 4,
+            "cacheMiss": 5,
+            "cacheWrite": 1,
+            "totalPromptTokens": 10,
+            "total": 13,
+            "cost": 0,
+            "cacheHitRatePct": 40,
+            "reasoning": 1
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "interleaved calls close once with fallback",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 200,
+    "contentType": "text/event-stream",
+    "wire": "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i0\",\"call_id\":\"c0\",\"name\":\"one\",\"arguments\":\"\"}}\n\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"id\":\"i1\",\"call_id\":\"c1\",\"name\":\"two\",\"arguments\":\"\"}}\n\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"i0\",\"delta\":\"{\\\"n\\\":\"}\n\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"[]\"}\n\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"i0\",\"delta\":\"12}\"}\n\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i0\",\"call_id\":\"c0\",\"name\":\"one\",\"arguments\":\"{\\\"n\\\":12}\"}}\n\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i0\",\"call_id\":\"c0\",\"name\":\"one\",\"arguments\":\"{\\\"n\\\":12}\"}}\n\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "tool_call_start",
+        "id": "c0",
+        "name": "one"
+      },
+      {
+        "type": "tool_call_start",
+        "id": "c1",
+        "name": "two"
+      },
+      {
+        "type": "tool_call_delta",
+        "id": "c0",
+        "delta": "{\"n\":"
+      },
+      {
+        "type": "tool_call_delta",
+        "id": "c1",
+        "delta": "[]"
+      },
+      {
+        "type": "tool_call_delta",
+        "id": "c0",
+        "delta": "12}"
+      },
+      {
+        "type": "tool_call_end",
+        "id": "c0",
+        "name": "one",
+        "args": {
+          "n": 12
+        }
+      },
+      {
+        "type": "tool_call_end",
+        "id": "c1",
+        "name": "two",
+        "args": {},
+        "argumentsError": "工具参数不是 JSON 对象"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "tool_calls",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "id": "c0",
+              "name": "one",
+              "args": {
+                "n": 12
+              }
+            },
+            {
+              "type": "tool_call",
+              "id": "c1",
+              "name": "two",
+              "args": {},
+              "argumentsError": "工具参数不是 JSON 对象"
+            }
+          ],
+          "stopReason": "tool_calls",
+          "model": "offline",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        }
+      }
+    ]
+  }
+]

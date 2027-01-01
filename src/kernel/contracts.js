@@ -5,7 +5,7 @@
  * the kernel modules (session / model / tools / turn). It is plain ESM JS with
  * JSDoc typedefs: no runtime dependencies, no side effects.
  *
- * Module map (see docs/KERNEL_P1_CONTRACT.md for the full contract):
+ * Module map (see docs/KERNEL.md for the execution flow):
  *   src/kernel/session/  SessionStore, KernelSession
  *   src/kernel/model/    ModelGateway + provider adapters
  *   src/kernel/tools/    ToolRegistry, ToolExecutor
@@ -356,7 +356,7 @@ export function previewText(value, max = KERNEL_DEFAULTS.previewChars) {
 
 /* ------------------------------------------------- P2: context & compaction */
 
-/** Defaults of the context / compaction engine (docs/KERNEL_P2_P3_CONTRACT.md §P2-A). */
+/** Defaults of the context / compaction engine (docs/KERNEL.md). */
 export const COMPACTION_DEFAULTS = Object.freeze({
   /** Compact when effectiveTokens / availableInputTokens reaches this ratio. */
   threshold: 0.8,
@@ -574,6 +574,21 @@ export const SPRINT_STATUS = Object.freeze({
 });
 
 export const CONTRACT_STATUS = Object.freeze({ DRAFT: "draft", AGREED: "agreed", SUPERSEDED: "superseded" });
+
+/* ------------------------------------------- AF04: main-session goal criteria */
+
+export const GOAL_CRITERION_STATUS = Object.freeze({
+  PENDING: "pending",
+  PASSED: "passed",
+  FAILED: "failed",
+  BLOCKED: "blocked",
+});
+
+export const GOAL_EVIDENCE_KINDS = Object.freeze({
+  TEST_RESULT: "test_result",
+  ARTIFACT_VERSION: "artifact_version",
+  SOURCE: "source",
+});
 
 export const HARNESS_PHASES = Object.freeze({
   PLANNING: "planning",

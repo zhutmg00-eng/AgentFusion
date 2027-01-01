@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import desktopData from "../desktop/data-root.cjs";
+import desktopData from "../src/desktop/data-root.cjs";
 const { CONFIG_NAME, decodeInstalledDataRoot, resolveDesktopDataRoot } = desktopData;
 
 test("installer config accepts UTF-8 and Unicode NSIS sidecar without losing Chinese paths", () => {

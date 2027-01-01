@@ -8,7 +8,8 @@ import (
 	"agentfusion/native/internal/components"
 )
 
-// Project 是一个可协作的项目。项目管理弹层（选目录、激活、解绑）在 W2 接线，
+// Project 是一个可协作的项目。添加现有项目（系统文件夹选择 → POST /api/projects）
+// 由 Actions.OnAddProject 上抛给入口，反馈写入 Model.WorkbenchNotice / WorkbenchError；
 // 这里只呈现筛选与显示名。
 type Project struct {
 	ID   string
@@ -166,6 +167,33 @@ type Block struct {
 	Model string
 	// Decision 是历史审批块的裁决结果（一次性允许 / 本会话 / 永久 / 拒绝）。
 	Decision string
+	// AF01 / AF02: 用户消息附带的持久图片与显式材料引用。
+	Images     []MessageImage
+	References []MessageReference
+}
+
+// Equal 比较两个 Block 是否完全一致（含切片字段 Images 与 References）。
+func (b Block) Equal(o Block) bool {
+	if b.ParallelID != o.ParallelID || b.RunID != o.RunID || b.Trace != o.Trace ||
+		b.ID != o.ID || b.Kind != o.Kind || b.Status != o.Status || b.Elapsed != o.Elapsed ||
+		b.Title != o.Title || b.Target != o.Target || b.Body != o.Body ||
+		b.User != o.User || b.Model != o.Model || b.Decision != o.Decision {
+		return false
+	}
+	if len(b.Images) != len(o.Images) || len(b.References) != len(o.References) {
+		return false
+	}
+	for i := range b.Images {
+		if b.Images[i] != o.Images[i] {
+			return false
+		}
+	}
+	for i := range b.References {
+		if b.References[i] != o.References[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // ElapsedLabel 把耗时写成 18 ms / 1.2 s 这样的短标签。

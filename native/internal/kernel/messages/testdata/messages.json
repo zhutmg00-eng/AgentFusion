@@ -1,0 +1,1126 @@
+{
+  "requests": [
+    {
+      "name": "direct-cache-signed-roundtrip",
+      "model": {
+        "id": "m",
+        "baseUrl": "https://api.anthropic.com",
+        "reasoning": true,
+        "maxTokens": 3072
+      },
+      "request": {
+        "system": "instructions",
+        "thinkingLevel": "high",
+        "messages": [
+          {
+            "role": "system",
+            "content": [
+              {
+                "type": "text",
+                "text": "policy"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "model": "other",
+            "content": [
+              {
+                "type": "thinking",
+                "text": "omit",
+                "signature": "bad"
+              },
+              {
+                "type": "text",
+                "text": "prior"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "a"
+          },
+          {
+            "role": "user",
+            "content": "b"
+          },
+          {
+            "role": "assistant",
+            "model": "m",
+            "content": [
+              {
+                "type": "thinking",
+                "text": "ok",
+                "signature": "sig"
+              },
+              {
+                "type": "tool_call",
+                "id": "c",
+                "name": "lookup",
+                "args": {
+                  "n": 2
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "toolCallId": "c",
+            "isError": true,
+            "content": [
+              {
+                "type": "text",
+                "text": "not "
+              },
+              {
+                "type": "text",
+                "text": "found"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "name": "lookup"
+          }
+        ]
+      },
+      "want": {
+        "model": "m",
+        "max_tokens": 9216,
+        "stream": true,
+        "system": [
+          {
+            "type": "text",
+            "text": "instructions\n\npolicy",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "(continue)"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "prior"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              },
+              {
+                "type": "text",
+                "text": "b",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "ok",
+                "signature": "sig"
+              },
+              {
+                "type": "tool_use",
+                "id": "c",
+                "name": "lookup",
+                "input": {
+                  "n": 2
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "c",
+                "content": "not found",
+                "is_error": true,
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "name": "lookup",
+            "description": "",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            },
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 8192
+        }
+      }
+    },
+    {
+      "name": "proxy-default-no-markers-small-budget",
+      "model": {
+        "id": "m",
+        "baseUrl": "https://gateway.example/v1/",
+        "reasoning": true
+      },
+      "request": {
+        "maxOutputTokens": 1000,
+        "thinkingLevel": "max",
+        "system": "s",
+        "messages": [
+          {
+            "role": "user",
+            "content": "a"
+          }
+        ]
+      },
+      "want": {
+        "model": "m",
+        "max_tokens": 1000,
+        "stream": true,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          }
+        ],
+        "system": "s",
+        "thinking": {
+          "type": "disabled"
+        }
+      }
+    },
+    {
+      "name": "proxy-opt-in-image-cache",
+      "model": {
+        "id": "m",
+        "baseUrl": "https://gateway.example",
+        "cacheControl": true,
+        "input": [
+          "text",
+          "image"
+        ]
+      },
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "image",
+                "data": "QQ==",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "toolCallId": "r",
+            "content": [
+              {
+                "type": "image",
+                "data": "Qw==",
+                "mimeType": "image/jpeg"
+              }
+            ]
+          }
+        ]
+      },
+      "want": {
+        "model": "m",
+        "max_tokens": 8192,
+        "stream": true,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "QQ=="
+                }
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "r",
+                "content": [
+                  {
+                    "type": "image",
+                    "source": {
+                      "type": "base64",
+                      "media_type": "image/jpeg",
+                      "data": "Qw=="
+                    }
+                  }
+                ],
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "direct-opt-out-no-thinking-field",
+      "model": {
+        "id": "m",
+        "baseUrl": "https://api.anthropic.com",
+        "cacheControl": false,
+        "reasoning": true,
+        "thinkingLevelMap": {
+          "off": null
+        },
+        "maxTokens": 50000
+      },
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "q"
+          }
+        ]
+      },
+      "want": {
+        "model": "m",
+        "stream": true,
+        "max_tokens": 8192,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "q"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "streams": [
+    {
+      "name": "interleaved-blocks-usage-patches",
+      "frames": [
+        {
+          "type": "message_start",
+          "message": {
+            "usage": {
+              "input_tokens": 4,
+              "cache_read_input_tokens": 3,
+              "cache_creation_input_tokens": 1
+            }
+          }
+        },
+        {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "thinking",
+            "thinking": "思"
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "signature_delta",
+            "signature": "s"
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "signature_delta",
+            "signature": "ig"
+          }
+        },
+        {
+          "type": "content_block_start",
+          "index": 3,
+          "content_block": {
+            "type": "tool_use",
+            "id": "b",
+            "name": "sum",
+            "input": {}
+          }
+        },
+        {
+          "type": "content_block_start",
+          "index": 2,
+          "content_block": {
+            "type": "tool_use",
+            "id": "a",
+            "name": "read",
+            "input": {}
+          }
+        },
+        {
+          "type": "content_block_start",
+          "index": 1,
+          "content_block": {
+            "type": "text",
+            "text": "文"
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 3,
+          "delta": {
+            "type": "input_json_delta",
+            "partial_json": "{\"x\":"
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 2,
+          "delta": {
+            "type": "input_json_delta",
+            "partial_json": "{}"
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 3,
+          "delta": {
+            "type": "input_json_delta",
+            "partial_json": "2}"
+          }
+        },
+        {
+          "type": "content_block_stop",
+          "index": 3
+        },
+        {
+          "type": "content_block_stop",
+          "index": 3
+        },
+        {
+          "type": "message_delta",
+          "delta": {
+            "stop_reason": "tool_use"
+          },
+          "usage": {
+            "output_tokens": 7,
+            "output_tokens_details": {
+              "thinking_tokens": 2
+            }
+          }
+        },
+        {
+          "type": "message_stop"
+        }
+      ],
+      "want": [
+        {
+          "type": "start",
+          "model": "m"
+        },
+        {
+          "type": "thinking_delta",
+          "delta": "思"
+        },
+        {
+          "type": "tool_call_start",
+          "id": "b",
+          "name": "sum"
+        },
+        {
+          "type": "tool_call_start",
+          "id": "a",
+          "name": "read"
+        },
+        {
+          "type": "text_delta",
+          "delta": "文"
+        },
+        {
+          "type": "tool_call_delta",
+          "id": "b",
+          "delta": "{\"x\":"
+        },
+        {
+          "type": "tool_call_delta",
+          "id": "a",
+          "delta": "{}"
+        },
+        {
+          "type": "tool_call_delta",
+          "id": "b",
+          "delta": "2}"
+        },
+        {
+          "type": "tool_call_end",
+          "id": "b",
+          "name": "sum",
+          "args": {
+            "x": 2
+          }
+        },
+        {
+          "type": "tool_call_end",
+          "id": "a",
+          "name": "read",
+          "args": {}
+        },
+        {
+          "type": "usage",
+          "usage": {
+            "input": 4,
+            "output": 7,
+            "cacheRead": 3,
+            "cacheMiss": 4,
+            "cacheWrite": 1,
+            "totalPromptTokens": 8,
+            "total": 15,
+            "cost": 0,
+            "cacheHitRatePct": 37.5,
+            "reasoning": 2
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "tool_calls",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "thinking",
+                "text": "思",
+                "signature": "sig"
+              },
+              {
+                "type": "text",
+                "text": "文"
+              },
+              {
+                "type": "tool_call",
+                "id": "a",
+                "name": "read",
+                "args": {}
+              },
+              {
+                "type": "tool_call",
+                "id": "b",
+                "name": "sum",
+                "args": {
+                  "x": 2
+                }
+              }
+            ],
+            "stopReason": "tool_calls",
+            "usage": {
+              "input": 4,
+              "output": 7,
+              "cacheRead": 3,
+              "cacheMiss": 4,
+              "cacheWrite": 1,
+              "totalPromptTokens": 8,
+              "total": 15,
+              "cost": 0,
+              "cacheHitRatePct": 37.5,
+              "reasoning": 2
+            },
+            "model": "m"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bad-arguments-nonobject",
+      "frames": [
+        {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "tool_use",
+            "id": "t",
+            "name": "f",
+            "input": {}
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "input_json_delta",
+            "partial_json": "[]"
+          }
+        },
+        {
+          "type": "message_stop"
+        }
+      ],
+      "want": [
+        {
+          "type": "start",
+          "model": "m"
+        },
+        {
+          "type": "tool_call_start",
+          "id": "t",
+          "name": "f"
+        },
+        {
+          "type": "tool_call_delta",
+          "id": "t",
+          "delta": "[]"
+        },
+        {
+          "type": "tool_call_end",
+          "id": "t",
+          "name": "f",
+          "args": {},
+          "argumentsError": "工具参数不是 JSON 对象"
+        },
+        {
+          "type": "usage",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "tool_calls",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_call",
+                "id": "t",
+                "name": "f",
+                "args": {},
+                "argumentsError": "工具参数不是 JSON 对象"
+              }
+            ],
+            "stopReason": "tool_calls",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheMiss": 0,
+              "cacheWrite": 0,
+              "totalPromptTokens": 0,
+              "total": 0,
+              "cost": 0,
+              "cacheHitRatePct": 0,
+              "reasoning": 0
+            },
+            "model": "m"
+          }
+        }
+      ]
+    },
+    {
+      "name": "json-fallback-content",
+      "json": {
+        "type": "message",
+        "usage": {
+          "input_tokens": 5,
+          "output_tokens": 3
+        },
+        "stop_reason": "max_tokens",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "why",
+            "signature": "test"
+          },
+          {
+            "type": "text",
+            "text": "done"
+          },
+          {
+            "type": "tool_use",
+            "id": "c",
+            "name": "read",
+            "input": {
+              "path": "sample"
+            }
+          }
+        ]
+      },
+      "want": [
+        {
+          "type": "start",
+          "model": "m"
+        },
+        {
+          "type": "thinking_delta",
+          "delta": "why"
+        },
+        {
+          "type": "text_delta",
+          "delta": "done"
+        },
+        {
+          "type": "tool_call_start",
+          "id": "c",
+          "name": "read"
+        },
+        {
+          "type": "tool_call_end",
+          "id": "c",
+          "name": "read",
+          "args": {
+            "path": "sample"
+          }
+        },
+        {
+          "type": "usage",
+          "usage": {
+            "input": 5,
+            "output": 3,
+            "cacheRead": 0,
+            "cacheMiss": 5,
+            "cacheWrite": 0,
+            "totalPromptTokens": 5,
+            "total": 8,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "length",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "thinking",
+                "text": "why",
+                "signature": "test"
+              },
+              {
+                "type": "text",
+                "text": "done"
+              },
+              {
+                "type": "tool_call",
+                "id": "c",
+                "name": "read",
+                "args": {
+                  "path": "sample"
+                }
+              }
+            ],
+            "stopReason": "length",
+            "usage": {
+              "input": 5,
+              "output": 3,
+              "cacheRead": 0,
+              "cacheMiss": 5,
+              "cacheWrite": 0,
+              "totalPromptTokens": 5,
+              "total": 8,
+              "cost": 0,
+              "cacheHitRatePct": 0,
+              "reasoning": 0
+            },
+            "model": "m"
+          }
+        }
+      ]
+    },
+    {
+      "name": "truncated-does-not-yield-finish",
+      "frames": [
+        {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "text_delta",
+            "text": "part"
+          }
+        }
+      ],
+      "want": [
+        {
+          "type": "start",
+          "model": "m"
+        },
+        {
+          "type": "text_delta",
+          "delta": "part"
+        },
+        {
+          "type": "error",
+          "message": "模型流在 message_stop 前中断",
+          "retryable": true
+        }
+      ]
+    },
+    {
+      "name": "provider-error-secret-redacted",
+      "frames": [
+        {
+          "type": "error",
+          "error": {
+            "type": "rate_limit_error",
+            "message": "Wait   synthetic-key"
+          }
+        },
+        {
+          "type": "message_stop"
+        }
+      ],
+      "want": [
+        {
+          "type": "start",
+          "model": "m"
+        },
+        {
+          "type": "error",
+          "message": "Wait ***",
+          "retryable": true,
+          "code": "rate_limit_error"
+        }
+      ]
+    },
+    {
+      "name": "usage-explicit-null-and-absent",
+      "frames": [
+        {
+          "type": "message_start",
+          "message": {
+            "usage": {
+              "input_tokens": 4,
+              "cache_read_input_tokens": 3,
+              "cache_creation_input_tokens": 1
+            }
+          }
+        },
+        {
+          "type": "message_delta",
+          "usage": {
+            "cache_read_input_tokens": null,
+            "output_tokens": 2
+          }
+        },
+        {
+          "type": "message_stop"
+        }
+      ],
+      "want": [
+        {
+          "type": "start",
+          "model": "m"
+        },
+        {
+          "type": "usage",
+          "usage": {
+            "input": 4,
+            "output": 2,
+            "cacheRead": 0,
+            "cacheMiss": 4,
+            "cacheWrite": 1,
+            "totalPromptTokens": 5,
+            "total": 7,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [],
+            "stopReason": "stop",
+            "usage": {
+              "input": 4,
+              "output": 2,
+              "cacheRead": 0,
+              "cacheMiss": 4,
+              "cacheWrite": 1,
+              "totalPromptTokens": 5,
+              "total": 7,
+              "cost": 0,
+              "cacheHitRatePct": 0,
+              "reasoning": 0
+            },
+            "model": "m"
+          }
+        }
+      ]
+    },
+    {
+      "name": "nonretryable-http",
+      "status": 401,
+      "raw": "invalid synthetic-key",
+      "want": [
+        {
+          "type": "error",
+          "message": "模型请求失败（HTTP 401）：invalid ***",
+          "retryable": false,
+          "code": 401
+        }
+      ]
+    },
+    {
+      "name": "http-overload",
+      "status": 529,
+      "raw": "unavailable",
+      "want": [
+        {
+          "type": "error",
+          "message": "模型请求失败（HTTP 529）：unavailable",
+          "retryable": true,
+          "code": 529
+        }
+      ]
+    },
+    {
+      "name": "stop-in-event-not-type",
+      "raw": "event: message_stop\ndata: {}\n\n",
+      "want": [
+        {
+          "type": "start",
+          "model": "m"
+        },
+        {
+          "type": "usage",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [],
+            "stopReason": "stop",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheMiss": 0,
+              "cacheWrite": 0,
+              "totalPromptTokens": 0,
+              "total": 0,
+              "cost": 0,
+              "cacheHitRatePct": 0,
+              "reasoning": 0
+            },
+            "model": "m"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bad-json-response",
+      "json": {
+        "error": {
+          "message": "bad synthetic-key"
+        }
+      },
+      "want": [
+        {
+          "type": "start",
+          "model": "m"
+        },
+        {
+          "type": "error",
+          "message": "模型请求失败：bad ***",
+          "retryable": true
+        }
+      ]
+    },
+    {
+      "name": "ignore-keepalives-and-unknown",
+      "raw": ": ping\r\n\r\ndata: malformed\r\n\r\ndata: {\"type\":\"junk\"}\r\n\r\ndata: {\"type\":\"message_stop\"}",
+      "want": [
+        {
+          "type": "start",
+          "model": "m"
+        },
+        {
+          "type": "usage",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [],
+            "stopReason": "stop",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheMiss": 0,
+              "cacheWrite": 0,
+              "totalPromptTokens": 0,
+              "total": 0,
+              "cost": 0,
+              "cacheHitRatePct": 0,
+              "reasoning": 0
+            },
+            "model": "m"
+          }
+        }
+      ]
+    },
+    {
+      "name": "explicit-stop-even-with-tool",
+      "frames": [
+        {
+          "type": "content_block_start",
+          "index": 1,
+          "content_block": {
+            "type": "tool_use",
+            "id": "t",
+            "name": "noop",
+            "input": {}
+          }
+        },
+        {
+          "type": "content_block_stop",
+          "index": 1
+        },
+        {
+          "type": "message_delta",
+          "delta": {
+            "stop_reason": "end_turn"
+          }
+        },
+        {
+          "type": "message_stop"
+        }
+      ],
+      "want": [
+        {
+          "type": "start",
+          "model": "m"
+        },
+        {
+          "type": "tool_call_start",
+          "id": "t",
+          "name": "noop"
+        },
+        {
+          "type": "tool_call_end",
+          "id": "t",
+          "name": "noop",
+          "args": {}
+        },
+        {
+          "type": "usage",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_call",
+                "id": "t",
+                "name": "noop",
+                "args": {}
+              }
+            ],
+            "stopReason": "stop",
+            "usage": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheMiss": 0,
+              "cacheWrite": 0,
+              "totalPromptTokens": 0,
+              "total": 0,
+              "cost": 0,
+              "cacheHitRatePct": 0,
+              "reasoning": 0
+            },
+            "model": "m"
+          }
+        }
+      ]
+    }
+  ]
+}

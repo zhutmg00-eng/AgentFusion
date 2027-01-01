@@ -5,6 +5,9 @@
  */
 import "./_helpers/env.mjs";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
 
 import { AUX_PURPOSES } from "../src/kernel/model/gateway.js";
@@ -174,16 +177,50 @@ test("延迟任务：到点入队；新消息到达取消尚未开始的任务�
   assert.deepEqual(ran, [], "取消后永不再运行");
 });
 
-test("延迟任务：replace 用同 taskId 重新武装（每轮重置空闲窗口）", async () => {
+test("延迟任务：replace 用同 taskId 重新武装（每轮重置空闲窗口）", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const scheduler = new AuxScheduler();
   const ran = [];
   const run = () => { ran.push("check"); return Promise.resolve(null); };
   scheduler.enqueue({ taskId: "recap:s1", purpose: AUX_PURPOSES.SESSION_SUMMARY, delayMs: 80, run });
-  await sleep(20);
-  scheduler.enqueue({ taskId: "recap:s1", purpose: AUX_PURPOSES.SESSION_SUMMARY, delayMs: 60, replace: true, run });
+  t.mock.timers.tick(20);
+  scheduler.enqueue({ taskId: "recap:s1", purpose: AUX_PURPOSES.SESSION_SUMMARY, delayMs: 80, replace: true, run });
   assert.equal(scheduler.pending(), 1, "旧任务被替换而非叠加");
+  t.mock.timers.tick(60); // the original timer would fire now
+  await nextTurn();
+  assert.deepEqual(ran, []);
+  assert.equal(scheduler.pending(), 1);
+  t.mock.timers.tick(20);
   await scheduler.drain();
   assert.deepEqual(ran, ["check"], "只触发最后一次武装的检查");
+});
+
+// Real clocks, no test-runner/IPC host in the child. The parent timeout only
+// fails the test if production accidentally starts keeping the child alive.
+test("pending recap and silent credential bridge do not keep a hostless process alive", () => {
+  const program = `
+    import { AuxScheduler } from "./src/auxmodel/scheduler.js";
+    import { createCryptoBridge } from "./src/desktop/credentials.js";
+    const scheduler = new AuxScheduler();
+    let ran = false;
+    let sent = 0;
+    scheduler.enqueue({ taskId: "pending", delayMs: 60_000, run: () => { ran = true; } });
+    const bridge = createCryptoBridge({ send: () => { sent++; }, timeoutMs: 60_000 });
+    void bridge.providerCrypto.encrypt("test-only").catch(() => {});
+    // Registering a pending drain must not silently ref the background timer.
+    void scheduler.drain();
+    process.once("beforeExit", () => console.log(JSON.stringify({
+      queued: scheduler.pending(), ran, sent, pending: bridge.pending,
+    })));
+  `;
+  const proc = spawnSync(process.execPath, ["--input-type=module", "--eval", program], {
+    cwd: fileURLToPath(new URL("../", import.meta.url)),
+    windowsHide: true, encoding: "utf8", timeout: 10_000,
+  });
+  assert.ifError(proc.error);
+  assert.equal(proc.signal, null);
+  assert.equal(proc.status, 0, proc.stderr);
+  assert.deepEqual(JSON.parse(proc.stdout), { queued: 1, ran: false, sent: 1, pending: 1 });
 });
 
 test("取消运行中的任务：abortRunning:true 通过 AbortSignal 中止；false 则放行", async () => {

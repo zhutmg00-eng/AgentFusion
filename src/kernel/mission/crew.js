@@ -1,7 +1,7 @@
 /**
  * Kernel P4 — the crew ledger service: one function per delegation event.
  *
- * Contract: docs/KERNEL_P4_P5_CONTRACT.md §4.3. These helpers are the only
+ * Contract: docs/KERNEL.md. These helpers are the only
  * writers the task runtime needs:
  *
  *   registerTask()        a delegated task → mission + run + handoff rows

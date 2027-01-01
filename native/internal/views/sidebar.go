@@ -153,12 +153,22 @@ func (n navCtx) pane() {
 		// 「产物」入口（02-artifacts.md §01）：与 Lane C 的「新对话 / 审阅队列 / 按项目组织的任务」共存。
 		n.navArtifactsItem()
 
-		// 分组标题行：灰色小字「任务」+ 项目筛选（无边框文字下拉）。
-		ui.Row().Style(components.HRow, s.Padding(components.SpaceL, 0, components.SpaceXS, components.NavRowPadX), s.Shrink(0)).Children(func() {
-			ui.Text("最近会话").Style(components.MetaText)
+		// 分组标题行：灰色小字「最近会话」+ 项目筛选 + 添加项目。
+		// 预算（264 侧栏）：标题不换行，下拉钉在 projectFilterWidth，右缘与下方分组的
+		// 行内留白对齐；三者之外全部交给 Spacer，谁都不许挤谁。
+		ui.Row().Style(components.HRow,
+			s.Padding(components.SpaceL, components.NavRowPadX, components.SpaceXS, components.NavRowPadX), s.Shrink(0)).Children(func() {
+			ui.Text("最近会话").Style(components.MetaText, s.NoWrap(true))
 			ui.Spacer()
-			projectFilter(m).Style(s.MaxWidth(projectFilterMaxWidth), s.BorderWidth(0), s.Background(s.Transparent),
+			projectFilter(m).Style(s.Width(projectFilterWidth), s.MinWidth(projectFilterWidth), s.BorderWidth(0), s.Background(s.Transparent),
 				components.CaptionText, s.MinHeight(navSubRowHeight))
+			// 添加现有项目：与项目筛选同处一行（唯一入口，信息只在一处出现）。
+			// 取消选择没有副作用；结果反馈条出现在中栏顶部。
+			components.IconButton("添加项目", components.IconFolderAdd, func() {
+				if n.a.OnAddProject != nil {
+					n.a.OnAddProject()
+				}
+			}).Tooltip("选择本地文件夹，注册为项目")
 		})
 
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(components.SpaceM)).Children(func() {

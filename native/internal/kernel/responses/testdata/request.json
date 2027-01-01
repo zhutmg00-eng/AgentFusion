@@ -1,0 +1,462 @@
+[
+  {
+    "name": "request: roles images tools reasoning",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses",
+      "input": [
+        "text",
+        "image"
+      ],
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "max": "xhigh",
+        "off": null
+      }
+    },
+    "request": {
+      "system": "System!",
+      "maxOutputTokens": 144,
+      "thinkingLevel": "max",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Msg sys"
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "Look"
+            },
+            {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "AQID"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolCallId": "stale",
+          "content": [
+            {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "AQID"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "text": "hidden"
+            },
+            {
+              "type": "text",
+              "text": "read"
+            },
+            {
+              "type": "tool_call",
+              "id": "c",
+              "name": "inspect",
+              "args": {
+                "q": "da<ta>"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolCallId": "c",
+          "content": [
+            {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "AQID"
+            },
+            {
+              "type": "text",
+              "text": "fresh"
+            },
+            {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "AQID"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolCallId": "bad",
+          "content": [
+            {
+              "type": "image",
+              "data": "!"
+            }
+          ]
+        }
+      ],
+      "tools": [
+        {
+          "name": "inspect",
+          "description": "read",
+          "parameters": {
+            "type": "object",
+            "required": [
+              "q"
+            ]
+          }
+        },
+        {
+          "name": "zero"
+        },
+        {}
+      ]
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "Msg sys"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "Look"
+            },
+            {
+              "type": "input_image",
+              "detail": "auto",
+              "image_url": "data:image/png;base64,AQID"
+            }
+          ]
+        },
+        {
+          "type": "function_call_output",
+          "call_id": "stale",
+          "output": "\n[历史工具图片未保留，仅供当步观察。]"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "read"
+            }
+          ]
+        },
+        {
+          "type": "function_call",
+          "call_id": "c",
+          "name": "inspect",
+          "arguments": "{\"q\":\"da<ta>\"}"
+        },
+        {
+          "type": "function_call_output",
+          "call_id": "c",
+          "output": [
+            {
+              "type": "input_image",
+              "detail": "auto",
+              "image_url": "data:image/png;base64,AQID"
+            },
+            {
+              "type": "input_text",
+              "text": "fresh"
+            },
+            {
+              "type": "input_text",
+              "text": "\n[重复图片，参见工具调用 c 的画面。]\n"
+            }
+          ]
+        },
+        {
+          "type": "function_call_output",
+          "call_id": "bad",
+          "output": "\n[图片未发送：无效的 Base64 数据，请勿推测画面内容。]\n"
+        }
+      ],
+      "instructions": "System!",
+      "max_output_tokens": 144,
+      "reasoning": {
+        "effort": "xhigh",
+        "summary": "auto"
+      },
+      "tools": [
+        {
+          "type": "function",
+          "name": "inspect",
+          "description": "read",
+          "parameters": {
+            "type": "object",
+            "required": [
+              "q"
+            ]
+          }
+        },
+        {
+          "type": "function",
+          "name": "zero",
+          "description": "",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      ]
+    },
+    "status": 200,
+    "contentType": "text/event-stream",
+    "wire": "data: {\"type\":\"response.completed\",\"response\":{}}\n\n",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": [],
+          "stopReason": "stop",
+          "model": "offline",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "request: explicit text-only and null off mapping",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses",
+      "input": [
+        "text"
+      ],
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "off": null
+      }
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "AQID"
+            }
+          ]
+        }
+      ],
+      "thinkingLevel": "off",
+      "maxOutputTokens": -1
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "\n[图片未发送：当前模型未声明视觉输入能力，请勿推测画面内容。]\n"
+            }
+          ]
+        }
+      ]
+    },
+    "status": 200,
+    "contentType": "text/event-stream",
+    "wire": "data: {\"type\":\"response.completed\",\"response\":{}}\n\n",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": [],
+          "stopReason": "stop",
+          "model": "offline",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "request: absent modality preserves user image only",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses",
+      "reasoning": true
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "AQID"
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "content": [
+            {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "AQID"
+            }
+          ],
+          "toolCallId": "tid"
+        }
+      ]
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_image",
+              "detail": "auto",
+              "image_url": "data:image/png;base64,AQID"
+            }
+          ]
+        },
+        {
+          "type": "function_call_output",
+          "call_id": "tid",
+          "output": "\n[图片未发送：当前模型未声明视觉输入能力，请勿推测画面内容。]\n"
+        }
+      ],
+      "reasoning": {
+        "effort": "none"
+      }
+    },
+    "status": 200,
+    "contentType": "text/event-stream",
+    "wire": "data: {\"type\":\"response.completed\",\"response\":{}}\n\n",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": [],
+          "stopReason": "stop",
+          "model": "offline",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        }
+      }
+    ]
+  }
+]

@@ -1,6 +1,6 @@
 /**
  * AgentFusion Kernel — P2 context: token estimation and budget
- * (contract docs/KERNEL_P2_P3_CONTRACT.md §P2-A.1).
+ * (contract docs/KERNEL.md).
  *
  * Pure, dependency-free heuristics: no tokenizer, no provider call. The numbers
  * are deliberately conservative (CJK = 1 token/char, latin = 4 chars/token) so
@@ -33,14 +33,39 @@ export function estimateTokens(text) {
   return Math.ceil(quarters / 4);
 }
 
-/** Browser and desktop screenshots normally carry only base64 PNG data.
- * Read just the signature + IHDR, never allocate the entire decoded image. */
+/** Read image header dimensions without full decode (PNG IHDR or JPEG SOF). */
 function imageTokens(block) {
   let pixels = Number(block.width) * Number(block.height);
-  if (!(pixels > 0) && typeof block.data === "string" && block.data.startsWith("iVBORw0KGgo")) {
-    const header = Buffer.from(block.data.slice(0, 32), "base64");
-    if (header.length >= 24 && header.toString("ascii", 12, 16) === "IHDR") {
-      pixels = header.readUInt32BE(16) * header.readUInt32BE(20);
+  if (!(pixels > 0) && typeof block.data === "string" && block.data.length >= 16) {
+    if (block.data.startsWith("iVBORw0KGgo")) {
+      const header = Buffer.from(block.data.slice(0, 32), "base64");
+      if (header.length >= 24 && header.toString("ascii", 12, 16) === "IHDR") {
+        pixels = header.readUInt32BE(16) * header.readUInt32BE(20);
+      }
+    } else if (block.data.startsWith("/9j/")) {
+      // JPEG header usually lies within the first 64 KiB of the file (~87 KiB base64).
+      const probe = Buffer.from(block.data.slice(0, 88 * 1024), "base64");
+      let off = 2;
+      while (off < probe.length) {
+        while (off < probe.length && probe[off] !== 0xff) off += 1;
+        while (off < probe.length && probe[off] === 0xff) off += 1;
+        if (off >= probe.length) break;
+        const marker = probe[off++];
+        if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+          if (marker === 0xd9) break;
+          continue;
+        }
+        if (marker === 0xda || off + 2 > probe.length) break;
+        const len = probe.readUInt16BE(off);
+        if (len < 2 || off + len > probe.length) break;
+        const isSof = (marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7)
+          || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf);
+        if (isSof && len >= 7) {
+          pixels = probe.readUInt16BE(off + 3) * probe.readUInt16BE(off + 5);
+          break;
+        }
+        off += len;
+      }
     }
   }
   return Math.max(COMPACTION_DEFAULTS.imageTokenEstimate,

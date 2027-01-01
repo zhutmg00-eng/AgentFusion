@@ -38,12 +38,23 @@ type fake struct {
 	sessionsJSON   string
 	sessionJSON    string
 	approvalsJSON  string
-	projectsJSON   string
 	contextJSON    string
 	healthFail     bool
 	sendConflict   bool
 	decideConflict bool
 	badSessionList bool
+	// projectRows 是 GET /api/projects 的项目对象（原始 JSON 片段）；POST /api/projects
+	// 会把新项目幂等并入（模拟服务端持久化），随后的 GET 能看到它。
+	projectRows     []string
+	projectActiveID string
+	// POST /api/projects 的可配置应答（添加项目用）：status 0 视为 201。
+	projectCreateJSON   string
+	projectCreateStatus int
+	// settings/models 是启动拉取（reloadAll）与新对话模型下拉用的固定应答；
+	// PUT /api/settings 会把请求里的 model 并回 GET。
+	settingsJSON    string
+	modelsJSON      string
+	failSettingsPUT string
 
 	frames     chan string
 	sseStarted chan struct{}
@@ -73,10 +84,15 @@ func newFake(t *testing.T) *fake {
 		approvalsJSON: `{"approvals":[{"id":"ap-1","tool":"write_file","session_id":"s1","bot_id":"main",` +
 			`"status":"pending","reason":"将写入 docs/release.md","expires_at":"2026-12-29T10:30:00.000Z",` +
 			`"input":{"path":"docs/release.md"}}],"mode":"ask"}`,
-		projectsJSON: `{"projects":[{"id":"p1","name":"产品研发","root_path":"D:\\work\\af","active":true}],"active_project_id":"p1"}`,
-		contextJSON:  `{"session_id":"s1","source":"live","members":[{"bot_id":"main","context_window_tokens":128000,"input_tokens":30720,"output_tokens":900,"compactions":1},{"bot_id":"run-1","input_tokens":1000,"output_tokens":200}]}`,
-		frames:       make(chan string, 8),
-		sseStarted:   make(chan struct{}, 1),
+		projectRows:     []string{`{"id":"p1","name":"产品研发","root_path":"D:\\work\\af","active":true}`},
+		projectActiveID: "p1",
+		settingsJSON: `{"provider":"openai","gateway_url":"https://gw","model":"gpt-x",` +
+			`"api_key_configured":true,"credential_persistence":"os","version":"0.4.1"}`,
+		modelsJSON: `{"object":"list","data":[{"id":"gpt-x","name":"GPT X","source":"catalog"},` +
+			`{"id":"gpt-y","name":"GPT Y","source":"catalog"}],"current_model":"gpt-x","gateway_ok":true}`,
+		contextJSON: `{"session_id":"s1","source":"live","members":[{"bot_id":"main","context_window_tokens":128000,"input_tokens":30720,"output_tokens":900,"compactions":1},{"bot_id":"run-1","input_tokens":1000,"output_tokens":200}]}`,
+		frames:      make(chan string, 8),
+		sseStarted:  make(chan struct{}, 1),
 	}
 	f.srv = httptest.NewServer(f)
 	t.Cleanup(f.srv.Close)
@@ -101,7 +117,10 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.reqs = append(f.reqs, fakeReq{Method: r.Method, Path: path, Body: string(body)})
 	healthFail, healthJSON := f.healthFail, f.healthJSON
 	sessionsJSON, sessionJSON := f.sessionsJSON, f.sessionJSON
-	approvalsJSON, projectsJSON, contextJSON := f.approvalsJSON, f.projectsJSON, f.contextJSON
+	approvalsJSON, contextJSON := f.approvalsJSON, f.contextJSON
+	projectRows := append([]string(nil), f.projectRows...)
+	projectActiveID, projectCreateJSON, projectCreateStatus := f.projectActiveID, f.projectCreateJSON, f.projectCreateStatus
+	settingsJSON, modelsJSON, failSettingsPUT := f.settingsJSON, f.modelsJSON, f.failSettingsPUT
 	sendConflict, decideConflict, badList := f.sendConflict, f.decideConflict, f.badSessionList
 	f.mu.Unlock()
 
@@ -131,6 +150,8 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(http.StatusAccepted, `{"status":"accepted","session_id":"s1"}`)
+	case strings.HasSuffix(path, "/answer"):
+		write(http.StatusOK, `{"ok":true}`)
 	case strings.HasSuffix(path, "/abort"):
 		write(http.StatusOK, `{"ok":true,"session_id":"s1","aborted":true}`)
 	case strings.HasSuffix(path, "/accept"):
@@ -143,8 +164,77 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(http.StatusOK, `{"ok":true,"approval":{"id":"ap-1","status":"approved"}}`)
+	case path == "/api/settings" && r.Method == http.MethodGet:
+		write(http.StatusOK, settingsJSON)
+	case path == "/api/settings" && r.Method == http.MethodPut:
+		// 模拟服务端：PUT {model} 并回响应，GET 随后能读到新默认。
+		if failSettingsPUT != "" {
+			write(http.StatusBadRequest, `{"error":"`+failSettingsPUT+`"}`)
+			return
+		}
+		var payload struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &payload)
+		st := map[string]any{}
+		_ = json.Unmarshal([]byte(settingsJSON), &st)
+		if payload.Model != "" {
+			st["model"] = payload.Model
+		}
+		out, err := json.Marshal(st)
+		if err != nil {
+			write(http.StatusInternalServerError, `{"error":"encode"}`)
+			return
+		}
+		write(http.StatusOK, string(out))
+	case path == "/api/models" && r.Method == http.MethodGet:
+		write(http.StatusOK, modelsJSON)
+	case path == "/api/projects" && r.Method == http.MethodPost:
+		// 模拟服务端：默认 201 新建；同一 root_path 已注册时调用方配置 200+existed。
+		// 项目幂等并入列表（不重复、按 id 替换），随后的 GET /api/projects 可见。
+		status := projectCreateStatus
+		if status == 0 {
+			status = http.StatusCreated
+		}
+		payload := projectCreateJSON
+		if payload == "" {
+			payload = `{"project":{"id":"p9","name":"新项目","root_path":"D:\\work\\new","active":true},"active_project_id":"p9"}`
+		}
+		if status == http.StatusOK || status == http.StatusCreated {
+			var created struct {
+				Project struct {
+					ID       string `json:"id"`
+					Name     string `json:"name"`
+					RootPath string `json:"root_path"`
+				} `json:"project"`
+				ActiveProjectID string `json:"active_project_id"`
+			}
+			if json.Unmarshal([]byte(payload), &created) == nil && created.Project.ID != "" {
+				row := `{"id":"` + created.Project.ID + `","name":"` + created.Project.Name +
+					`","root_path":"` + created.Project.RootPath + `","active":true}`
+				f.mu.Lock()
+				replaced := false
+				for i, existing := range f.projectRows {
+					if strings.Contains(existing, `"id":"`+created.Project.ID+`"`) {
+						f.projectRows[i] = row
+						replaced = true
+						break
+					}
+				}
+				if !replaced {
+					f.projectRows = append(f.projectRows, row)
+				}
+				f.projectActiveID = created.ActiveProjectID
+				f.mu.Unlock()
+			}
+		}
+		write(status, payload)
 	case path == "/api/projects":
-		write(http.StatusOK, projectsJSON)
+		active := projectActiveID
+		if active == "" {
+			active = "null"
+		}
+		write(http.StatusOK, `{"projects":[`+strings.Join(projectRows, ",")+`],"active_project_id":"`+active+`"}`)
 	case path == "/api/sessions" && r.Method == http.MethodGet:
 		if badList {
 			write(http.StatusOK, `这不是 JSON`)

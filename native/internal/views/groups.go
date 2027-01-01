@@ -54,7 +54,7 @@ func (g TaskGroup) Tone() components.Tone {
 //   - 执行中 → 运行中；待验收 → 待验收；
 //   - 已验收、已停止 → 已完成（已停止是用户主动结束，不是等用户处理的异常；形状仍是灰色虚线环）。
 func GroupOf(item SessionSummary) TaskGroup {
-	if item.Approvals > 0 || item.State == StateNeedsAttention {
+	if item.Questions > 0 || item.Approvals > 0 || item.State == StateNeedsAttention {
 		return GroupNeedsMe
 	}
 	switch item.State {
@@ -81,7 +81,7 @@ func GroupSessions(ss []SessionSummary) [4][]SessionSummary {
 // RowTone 是任务行左侧的状态形状：待审批是琥珀（审批优先于失败，因为它会阻塞运行），
 // 需要处理是红，其余跟随任务状态。
 func RowTone(item SessionSummary) components.Tone {
-	if item.Approvals > 0 {
+	if item.Questions > 0 || item.Approvals > 0 {
 		return components.ToneNeedsMe
 	}
 	return item.State.Tone()
@@ -89,6 +89,12 @@ func RowTone(item SessionSummary) components.Tone {
 
 // RowNote 是任务行第二行的状态说明（状态永远有文字，颜色只是辅助）。
 func RowNote(item SessionSummary) string {
+	if item.Questions > 0 {
+		return "等待回答 · " + itoa(item.Questions) + " 项"
+	}
+	if item.PlanPending {
+		return "等待批准计划"
+	}
 	if item.Approvals > 0 {
 		return "等待审批 · " + itoa(item.Approvals) + " 项"
 	}
@@ -102,6 +108,10 @@ func RowNote(item SessionSummary) string {
 // unread 由调用方传入（左栏尚未接未读计数，接线见集成 TODO；传 false 即只有前四项）。
 func RowTrailingNote(item SessionSummary, unread bool) string {
 	switch {
+	case item.Questions > 0:
+		return "待回答 " + itoa(item.Questions)
+	case item.PlanPending:
+		return "待批准计划"
 	case item.Approvals > 0:
 		return "待审批 " + itoa(item.Approvals)
 	case item.State == StateNeedsAttention:
@@ -128,12 +138,12 @@ func InboxSessions(ss []SessionSummary) []SessionSummary {
 	g := GroupSessions(ss)
 	out := make([]SessionSummary, 0, len(g[GroupNeedsMe])+len(g[GroupReview]))
 	for _, item := range g[GroupNeedsMe] {
-		if item.Approvals > 0 {
+		if item.Questions > 0 || item.Approvals > 0 {
 			out = append(out, item)
 		}
 	}
 	for _, item := range g[GroupNeedsMe] {
-		if item.Approvals == 0 {
+		if item.Questions == 0 && item.Approvals == 0 {
 			out = append(out, item)
 		}
 	}

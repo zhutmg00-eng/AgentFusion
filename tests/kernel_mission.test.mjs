@@ -1,7 +1,7 @@
 /**
  * Kernel P4 — unit tests for the mission / crew ledger (handoff / store / crew).
  *
- * Contract: docs/KERNEL_P4_P5_CONTRACT.md §4 (see "P4 测试最少覆盖").
+ * Contract: docs/KERNEL.md.
  * Everything here is offline: a temporary sqlite file under `TEST_DATA_ROOT`
  * (`testPath`), closed via `onCleanup`, plus pure-function checks on the
  * handoff packet normaliser / renderer.

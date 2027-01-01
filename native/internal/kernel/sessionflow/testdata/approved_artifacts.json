@@ -1,0 +1,30 @@
+{
+  "name": "报告.md",
+  "versions": [
+    "本次结果：15 / 18\n",
+    "复核结果：18 / 18\n"
+  ],
+  "draft": "内审草稿：尚未交付\n",
+  "excluded": [
+    [
+      "构建日志.log",
+      "success"
+    ],
+    [
+      "draft-notes.md",
+      "not a formal deliverable"
+    ],
+    [
+      "report.json",
+      "false"
+    ],
+    [
+      "notes.md",
+      "TODO"
+    ],
+    [
+      "empty.txt",
+      "  "
+    ]
+  ]
+}

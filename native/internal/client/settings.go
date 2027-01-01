@@ -220,10 +220,23 @@ func scrubSecretError(err error, secret string) error {
 
 // ModelEntry is one item in GET /api/models or POST /api/models/refresh.
 type ModelEntry struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Source string `json:"source"`
-	API    string `json:"api"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	DisplayName string   `json:"display_name,omitempty"`
+	Source      string   `json:"source"`
+	API         string   `json:"api"`
+	Input       []string `json:"input,omitempty"`
+}
+
+// HasVision reports whether this model declares image/vision input capability.
+func (m ModelEntry) HasVision() bool {
+	for _, mod := range m.Input {
+		s := strings.ToLower(strings.TrimSpace(mod))
+		if s == "image" || s == "vision" || strings.HasPrefix(s, "image/") {
+			return true
+		}
+	}
+	return false
 }
 
 // ModelsResponse mirrors GET /api/models and POST /api/models/refresh.

@@ -107,7 +107,7 @@ test("agent profiles: builtins, frontmatter discovery, user/project overrides", 
 test("presets configure one harness: flags, subagent allow-lists and resulting tool surfaces", () => {
   assert.equal(DEFAULT_PRESET_KEY, "collaborate");
   const presets = listPresets();
-  assert.deepEqual(presets.map((p) => p.key), ["collaborate", "document", "review", "research", "operate"]);
+  assert.deepEqual(presets.map((p) => p.key), ["collaborate", "document", "review", "research", "plan", "goal", "operate"]);
   const listed = Object.fromEntries(presets.map((p) => [p.key, p]));
   assert.equal(listed.collaborate.read_only, false);
   assert.equal(listed.collaborate.allow_subagents, true);
@@ -829,18 +829,28 @@ test("HarnessSession failure, abort and watchdog outcomes", async (t) => {
   aborting.dispose();
 
   // Idle watchdog → attention（超时是异常，给出失败原因）。
+  // No model socket is present in this runner. Observe the armed watchdog
+  // through the actual run signal and advance its configured minimum deadline.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slowStarted = Promise.withResolvers();
   const slow = new HarnessManager({
     store, events, engine: null,
     runnerFactory: () => ({
       engine: null,
       run: ({ signal }) => new Promise((resolve) => {
         signal.addEventListener("abort", () => resolve({ aborted: true, text: "", toolsUsed: [] }), { once: true });
+        slowStarted.resolve(signal);
       }),
       dispose() {},
     }),
   });
   const slowSession = slow.create({ session_id: "out-slow", preset: "collaborate", settings: { watchdog_timeout_ms: 60 } });
   await slowSession.say({ content: "很慢的任务" });
+  const slowSignal = await slowStarted.promise;
+  t.mock.timers.tick(999);
+  assert.equal(slowSignal.aborted, false, "watchdog must not fire before its 1 s minimum");
+  t.mock.timers.tick(1);
+  assert.equal(slowSignal.aborted, true);
   await slowSession.waitForIdle();
   assert.equal(slowSession.state, "attention");
   assert.match(slowSession.snapshot().messages.at(-1).meta.error, /执行超时/);
@@ -982,4 +992,103 @@ test("real kernel session (mocked LLM): main harness delegates parallel explore 
   // 自然对话化：idle 状态没有可验收的交付，accept 拒绝；用户可直接继续对话。
   assert.throws(() => session.accept(), (err) => err.status === 409);
   assert.equal(calls.filter((call) => call.isChild).length >= 4, true);
+});
+
+test("manager delete 关闭该会话专属的浏览器会话（${id}-main）", async (t) => {
+  const store = tempStore("harness-delete-browser");
+  const events = new EventBus(store);
+  t.after(() => store.close());
+  const closed = [];
+  const manager = new HarnessManager({
+    store, events, engine: null,
+    automation: { browser: { close: async (name) => { closed.push(name); return { closed: true }; } } },
+  });
+  const session = manager.create({ session_id: "del-browser-1", preset: "collaborate", settings: { allow_browser: true } });
+  const report = manager.delete(session.session_id, { artifactsMode: "detach" });
+  assert.equal(report.ok, true);
+  // sessionKey 与 runner.js 挂载处的 `${sessionId}-main` 一致；fire-and-forget 也得等到。
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(closed, ["af-del-browser-1-main"]);
+
+  // 没有 automation / 浏览器依赖时删除照常（不抛错）。
+  const bare = new HarnessManager({ store, events, engine: null });
+  const bareSession = bare.create({ session_id: "del-browser-2", preset: "collaborate" });
+  assert.equal(bare.delete(bareSession.session_id, { artifactsMode: "detach" }).ok, true);
+  manager.dispose();
+  bare.dispose();
+});
+
+test("manager 默认按需提供浏览器，显式禁用仍然有效", (t) => {
+  const store = tempStore("harness-create-allow-browser");
+  const events = new EventBus(store);
+  t.after(() => store.close());
+  const manager = new HarnessManager({ store, events, engine: null });
+
+  // 非 operate 预设 + 显式开关：settings 展开覆盖预设默认（manager.js:219）。
+  const on = manager.create({ session_id: "allow-browser-1", preset: "collaborate", settings: { allow_browser: true } });
+  assert.equal(on.settings.allow_browser, true);
+  const auto = manager.create({ session_id: "default-browser" });
+  assert.equal(auto.settings.allow_browser, true);
+  const off = manager.create({ session_id: "allow-browser-2", preset: "collaborate", settings: { allow_browser: false } });
+  assert.equal(off.settings.allow_browser, false);
+  // operate 预设自身授权。
+  const viaPreset = manager.create({ session_id: "allow-browser-3", preset: "operate" });
+  assert.equal(viaPreset.settings.allow_browser, true);
+  // 存量库恢复后开关仍在（重启不丢授权）。
+  const restored = manager.get("allow-browser-1");
+  assert.equal(restored.settings.allow_browser, true);
+  manager.dispose();
+});
+
+test("Real kernel: ask_user resumes the same turn, then Plan approval activates Goal and browser tools", { timeout: 15000 }, async t => {
+  const modelId = "deepseek-flash";
+  const engine = await createEngine({
+    provider: "deepseek", apiKey: "offline-test", defaultModel: modelId,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ data: [{ id: modelId }] }) }),
+  });
+  const store = tempStore("ask-kernel");
+  const events = new EventBus(store);
+  const manager = new HarnessManager({ store, events, engine, approval: createApproval({ store }),
+    approvalTimeoutMs: 4000, automation: { browser: {} } });
+  t.after(() => { manager.dispose(); store.close(); closeKernelStores(); });
+  const calls = [];
+  const frames = [
+    ["ask_user", { question: "使用哪个目录？", options: ["甲", "乙"] }],
+    ["task_file_save", { name: "计划.md", content: "# 计划\n核对乙目录下的文件并报告结果。", deliver: true }],
+    "计划待批准。",
+    ["task_file_save", { name: "结果.md", content: "# 结果\n已核对文件，验收通过。", deliver: true }],
+    "达标进度已核对。",
+  ];
+  t.mock.method(globalThis, "fetch", async (target, opts) => {
+    assert.match(String(target), /chat\/completions/);
+    const req = JSON.parse(opts.body);
+    calls.push({ names: req.tools.map(tool => tool.function.name), messages: req.messages });
+    const next = frames.shift();
+    const tool = Array.isArray(next);
+    const delta = tool ? { role: "assistant", tool_calls: [
+      { index: 0, id: "call_" + calls.length, type: "function", function: { name: next[0], arguments: JSON.stringify(next[1]) } },
+    ] } : { role: "assistant", content: next || "停止" };
+    const chunk = (delta, finish_reason) => "data: " + JSON.stringify({ id: "test", object: "chat.completion.chunk", model: modelId,
+      choices: [{ index: 0, delta, finish_reason }] }) + "\n\n";
+    return new Response(chunk(delta, null) + chunk({}, tool ? "tool_calls" : "stop") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream" } });
+  });
+  const session = manager.create({ session_id: "interactive-kernel",
+    settings: { plan_mode: true, goal_mode: true } });
+  events.subscribe(event => {
+    if (event.topic.endsWith(".ask_requested")) session.answerAsk(event.payload.id, "乙");
+  });
+  await session.say({ content: "核对目录" });
+  await session.waitForIdle();
+  assert.equal(session.state, "ready", session.error);
+  assert.ok(calls[0].names.includes("ask_user"));
+  assert.ok(!calls[0].names.includes("browser_open"));
+  assert.ok(calls[1].messages.some(m => m.role === "tool" && JSON.stringify(m.content).includes("用户的回答：乙")));
+  await session.say({ content: "执行", approvePlan: session.summary().pending_review });
+  await session.waitForIdle();
+  assert.equal(session.state, "ready", session.error);
+  assert.equal(session.summary().plan_pending, false);
+  assert.ok(calls[3].names.includes("browser_open"));
+  assert.ok(calls[3].messages.some(m => m.role === "system" && m.content.includes("达标进度")));
+  assert.equal(frames.length, 0);
 });

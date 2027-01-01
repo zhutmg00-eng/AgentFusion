@@ -1,16 +1,13 @@
 /**
- * AgentFusion HTTP API — REST + SSE + static hosting, built on node:http only.
+ * AgentFusion HTTP API — REST + SSE, built on node:http only.
  *
- * 0.4.0 single-harness surface (see docs/HARNESS_ARCH.md and docs/API.md):
+ * Single-harness surface (see docs/HARNESS_ARCH.md and docs/API.md):
  *   - /api/sessions*   one task = one HarnessSession (main agent + native subagents)
  *   - /api/presets     task presets that configure that single harness
  *   - /api/agents      subagent profiles (built-in + user/project markdown files)
  *   - /api/thread/:id/events, /api/events (SSE), /api/context, /api/stats, /api/health
  *   - kept infrastructure: settings, models, projects, skills, hooks, approvals,
  *     memory, mcp, plugins, automation, perf, diagnostics, update, cdrive audit
- *
- * Removed in 0.4.0 (now 404): rooms / bots / avatars / dms / workbench tasks /
- * tickets / task. docs/CONTRACT_API.md is the historical Python-port contract.
  *
  * SSE frames carry JSON payloads; persisted events include `id: <seq>` and live
  * ephemeral `turn_event` frames omit it. `: keepalive` comments are sent every 15 s.
@@ -44,9 +41,13 @@ import { checkedApiKey, createProviderVault } from "../provider_credentials.js";
 import { validateTaskEffort } from "../engine/task_effort.js";
 import { HarnessManager } from "../harness/manager.js";
 import { HarnessSession } from "../harness/session.js";
-import { listPresets, getPreset, DEFAULT_PRESET_KEY } from "../harness/presets.js";
+import { listPresets, getPreset, parseModeCommands, DEFAULT_PRESET_KEY } from "../harness/presets.js";
 import { listAgents, agentSummary } from "../harness/agents.js";
 import { MAX_PAGED_READ_BYTES, resolveSessionFilePath, FileSpace } from "../harness/files.js";
+import { validateUserImages, modelSupportsVision } from "../harness/images.js";
+import { searchReferenceCandidates, resolveSingleReference, resolveMessageReferences } from "../harness/references.js";
+import { summarizeTurnChangeRecord } from "../harness/turn_changes.js";
+import { inferModelMeta } from "../engine/runtime.js";
 import { ArtifactManager, DELIVER_ACTION_USER } from "../artifacts/index.js";
 import { CONTEXT_EVENT_LIMIT, roomContextReport } from "../harness/context_monitor.js";
 import { bearerToken, isValidToken, tokensMatch } from "../desktop/protocol.js";
@@ -73,8 +74,7 @@ import { getPluginManager, handlePluginRoute, BUILTIN_PLUGINS_DIR } from "../plu
 
 const log = createLogger("api");
 
-const WEB_ROOT = path.join(ROOT, "web");
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
+const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_FILE_PREVIEW_BYTES = 200_000;
 const SSE_HEARTBEAT_MS = 15_000;
 /** Backpressure guard: drop an SSE client whose pending write buffer exceeds this. */
@@ -137,7 +137,7 @@ const MIME = {
   ".ogv": "video/ogg",
 };
 
-/** CONTRACT_API §E23 — exactly the Python text-extension set. */
+/** Text extensions accepted for a plain-text preview. */
 const TEXT_FILE_EXTS = new Set([
   ".md", ".txt", ".json", ".py", ".js", ".mjs", ".ts", ".tsx", ".jsx",
   ".html", ".css", ".yml", ".yaml", ".csv", ".log", ".sh", ".ps1",
@@ -207,7 +207,7 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
-/** quiet `?int=` reader with clamping (CONTRACT_API §E21/E25 semantics). */
+/** quiet `?int=` reader with clamping. */
 function qInt(url, name, fallback) {
   const raw = url.searchParams.get(name);
   if (raw === null || raw === "") return fallback;
@@ -339,7 +339,7 @@ function readBody(req, limit = MAX_BODY_BYTES) {
 
 /**
  * Parsed JSON body. Returns {} for an empty body. Throws 400 for malformed or
- * non-object payloads (CONTRACT_API §11.2 lets the Node port be explicit).
+ * non-object payloads.
  */
 async function readJson(req) {
   const buf = await readBody(req);
@@ -389,7 +389,7 @@ function pickFunction(mod, names) {
 /**
  * Build the app: store → event bus → engine → skills → hooks → archetypes →
  * harness → automation/extensions. Every module is optional at startup: a failure
- * is recorded in `app.errors` and the HTTP server still boots (static UI + /api/health).
+ * is recorded in `app.errors` and the HTTP server still boots (/api/health).
  */
 export async function createApp(options = {}) {
   ensureDirs();
@@ -464,7 +464,7 @@ export async function createApp(options = {}) {
   app.events = options.events || new EventBus(app.store || null);
   app.wiring.events = options.events ? "injected" : "ok";
 
-  /* engine (pi model runtime + gateway catalogue) */
+  /* Model runtime and gateway catalogue */
   app.engine = options.engine || null;
   if (!app.engine) {
     const runtimeMod = await tryImportModule("../engine/runtime.js", "engine", app);
@@ -537,7 +537,7 @@ export async function createApp(options = {}) {
     app.wiring.hooks = "injected";
   }
 
-  /* Hermes 吸收层：审批 / 技能遥测 / 技能策展 / 持久记忆（整进程单例，见 docs/hermes/） */
+  /* 审批、技能遥测、技能策展与持久记忆使用进程级实例 */
   app.approval = options.approval || null;
   if (!app.approval) {
     const approvalMod = await tryImportModule("../approval.js", "approval", app);
@@ -1127,12 +1127,15 @@ function modelCatalog(app) {
     for (const [providerId, provider] of Object.entries(providers)) {
       const list = Array.isArray(provider?.models) ? provider.models : [];
       for (const model of list) {
+        const id = String(model?.id || "");
+        const inferred = inferModelMeta(id, model);
         out.push({
-          id: String(model?.id || ""),
-          display_name: String(model?.name || model?.id || ""),
+          id,
+          display_name: String(model?.name || id),
           owned_by: providerId,
           context_length: toInt(model?.contextWindow ?? model?.context_length, 0) || null,
           max_output_tokens: toInt(model?.maxTokens ?? model?.max_output_tokens, 0) || null,
+          input: Array.isArray(model?.input) && model.input.length ? model.input : inferred.input,
           tool_call: true,
           reasoning: Boolean(model?.reasoning),
         });
@@ -1148,6 +1151,7 @@ function modelCatalog(app) {
         owned_by: "magpie",
         context_length: 1000000,
         max_output_tokens: 128000,
+        input: inferModelMeta(DEFAULT_MODEL).input,
         tool_call: true,
         reasoning: true,
       },
@@ -1157,12 +1161,63 @@ function modelCatalog(app) {
         owned_by: "magpie",
         context_length: 192000,
         max_output_tokens: 64000,
+        input: inferModelMeta("auto/hy3").input,
         tool_call: true,
         reasoning: true,
       },
     ],
     isFallback: true,
   };
+}
+
+function findCatalogModel(app, modelId) {
+  const target = String(modelId || "").trim();
+  if (!target) return null;
+  const catalog = modelCatalog(app).models || [];
+  return catalog.find((m) => m && String(m.id) === target) || null;
+}
+
+function listVisionModels(app) {
+  const catalog = modelCatalog(app).models || [];
+  return catalog
+    .filter((m) => modelSupportsVision(m) === true)
+    .map((m) => ({
+      id: String(m.id),
+      display_name: String(m.display_name || m.name || m.id),
+      input: Array.isArray(m.input) ? m.input : ["text", "image"],
+    }));
+}
+
+function checkImageModelPolicy(app, { session = null, requestedModel = null, images = [], imagePolicy = "require_vision" } = {}) {
+  const policy = imagePolicy === undefined || imagePolicy === null || imagePolicy === ""
+    ? "require_vision"
+    : String(imagePolicy);
+  if (policy !== "require_vision" && policy !== "strip_images") {
+    return { status: 400, body: { error: "image_policy 须为 require_vision 或 strip_images" } };
+  }
+  if (!images.length || policy === "strip_images") return null;
+  const targetId = String(requestedModel || session?.model || currentModel(app) || "").trim();
+  const entry = findCatalogModel(app, targetId);
+  let supports = modelSupportsVision(entry);
+  if (supports === null && targetId) {
+    // Fallback to engine runtime registry if catalog doesn't list the model yet
+    try {
+      const resolved = app.engine?.resolveModel?.(targetId);
+      supports = modelSupportsVision(resolved);
+    } catch { /* ignore */ }
+  }
+  if (supports === false) {
+    return {
+      status: 409,
+      body: {
+        error: "当前模型不支持图片输入，请切换到支持视觉的模型、仅发送文字或取消。",
+        code: "VISION_MODEL_REQUIRED",
+        model: targetId,
+        vision_models: listVisionModels(app),
+      },
+    };
+  }
+  return null;
 }
 
 function modelCapacity(app, modelId) {
@@ -1773,22 +1828,7 @@ function statsPayload(app) {
   };
 }
 
-/* ------------------------------------------------------------------ static */
-
-function resolveWebPath(relPath) {
-  try {
-    const cleaned = safeDecode(String(relPath))
-      .replace(/\\/g, "/")
-      .replace(/^\/+/, "");
-    if (!cleaned || cleaned.includes("\0")) return null;
-    const base = path.resolve(WEB_ROOT);
-    const full = path.resolve(base, cleaned);
-    if (full !== base && !full.startsWith(base + path.sep)) return null;
-    return full;
-  } catch {
-    return null;
-  }
-}
+/* File responses for API downloads and previews. */
 
 /** Async twin of the old statSync probe: a regular file's stat, or null. */
 async function statFile(file) {
@@ -1806,17 +1846,16 @@ function sendFile(res, file, stat, downloadName = null, options = {}) {
   const encodedName = downloadName && encodeURIComponent(downloadName).replace(/['()*]/g, (char) =>
     `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   res.writeHead(200, {
-    "Content-Type": inline ? MIME[ext] || "application/octet-stream"
-      : downloadName ? "application/octet-stream" : MIME[ext] || "application/octet-stream",
+    "Content-Type": inline ? MIME[ext] || "application/octet-stream" : "application/octet-stream",
     "Content-Length": stat.size,
-    "Cache-Control": downloadName || inline ? "no-store" : "no-cache",
+    "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     ...(inline ? { "Content-Disposition": "inline" } : {}),
     ...(encodedName ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodedName}` } : {}),
   });
   const stream = fs.createReadStream(file);
   stream.on("error", (err) => {
-    log.warn("static stream failed:", file, errorMessage(err));
+    log.warn("file stream failed:", file, errorMessage(err));
     try {
       res.destroy();
     } catch {
@@ -1825,22 +1864,6 @@ function sendFile(res, file, stat, downloadName = null, options = {}) {
   });
   res.once("close", () => stream.destroy());
   stream.pipe(res);
-}
-
-/** S1/S2/S3 only — CONTRACT_API §1.7 / §12.6: no other path serves a file. */
-async function serveStatic(req, res, pathname) {
-  const method = req.method || "GET";
-  if (method !== "GET") return notFound(res, "not found");
-  let rel = null;
-  if (pathname === "/") rel = "index.html";
-  else if (pathname === "/favicon.ico") {
-    rel = (await statFile(path.join(WEB_ROOT, "favicon.svg"))) ? "favicon.svg" : "favicon.ico";
-  } else if (pathname.startsWith("/static/")) rel = pathname.slice("/static/".length);
-  if (!rel) return notFound(res, "not found");
-  const file = resolveWebPath(rel);
-  const stat = file ? await statFile(file) : null;
-  if (!file || !stat) return notFound(res, "not found");
-  return sendFile(res, file, stat);
 }
 
 /* --------------------------------------------------------------------- SSE */
@@ -2104,9 +2127,34 @@ function parseTaskFileWriteInput(raw) {
 }
 
 async function createHarnessSession(app, body = {}) {
-  const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+  const modes = parseModeCommands(typeof body.prompt === "string" ? body.prompt : "");
+  const prompt = modes.text;
   const markdown = body.markdown_input;
+  const imagePolicy = body.image_policy === undefined || body.image_policy === null || body.image_policy === ""
+    ? "require_vision"
+    : String(body.image_policy);
+  if (imagePolicy !== "require_vision" && imagePolicy !== "strip_images") {
+    return { status: 400, body: { error: "image_policy 须为 require_vision 或 strip_images" } };
+  }
+  let validatedImages = [];
+  if (body.images !== undefined && body.images !== null && imagePolicy !== "strip_images") {
+    try {
+      validatedImages = validateUserImages(body.images);
+    } catch (err) {
+      return { status: statusForError(err, 400), body: { error: errorMessage(err), ...(err?.code ? { code: err.code } : {}) } };
+    }
+  }
+  const requestedModel = typeof body.model === "string" && body.model.trim() ? body.model.trim() : null;
+  const hasRawRefs = Array.isArray(body.references) && body.references.length > 0;
+  if ((modes.plan || modes.goal) && !prompt && !markdown && !validatedImages.length && !hasRawRefs) {
+    return { status: 400, body: { error: "请在命令后输入任务内容。" } };
+  }
   if (invalidMarkdownInput(markdown)) return { status: 400, body: { error: "长文本须为非空文本，最多 2 MB" } };
+  for (const key of ["allow_browser", "plan_mode", "goal_mode"]) {
+    if (body.settings?.[key] !== undefined && typeof body.settings[key] !== "boolean") {
+      return { status: 400, body: { error: `settings.${key} 须为布尔值` } };
+    }
+  }
   const presetOmitted = body.preset === undefined || body.preset === null || body.preset === "";
   const presetKey = presetOmitted ? DEFAULT_PRESET_KEY : String(body.preset);
   const preset = getPreset(presetKey);
@@ -2138,10 +2186,12 @@ async function createHarnessSession(app, body = {}) {
     Buffer.byteLength(file.content, "utf8") > 100 * 1024)) {
     return { status: 400, body: { error: "资料仅接受 TXT、Markdown、CSV、JSON、YAML 或 LOG，最多 3 份，每份限 100 KB" } };
   }
-  if (!prompt && !markdown && !inputs.length && body.allow_empty !== true) {
+  if (!prompt && !markdown && !inputs.length && !validatedImages.length && !hasRawRefs && body.allow_empty !== true) {
     return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
   }
   if (prompt.length > 16000) return { status: 400, body: { error: "任务描述须为 1 至 16000 字符" } };
+  const visionBlock = checkImageModelPolicy(app, { requestedModel, images: validatedImages, imagePolicy });
+  if (visionBlock) return visionBlock;
   let thinkingLevel;
   try {
     thinkingLevel = readChatEffort(body);
@@ -2157,8 +2207,29 @@ async function createHarnessSession(app, body = {}) {
   const projectId = body.project_id === undefined
     ? (app.store?.getActiveProjectId?.() || null)
     : (body.project_id === null || body.project_id === "" ? null : String(body.project_id));
-  if (projectId != null && !app.store?.getProject?.(projectId)) {
+  const boundProject = projectId != null ? app.store?.getProject?.(projectId) : null;
+  if (projectId != null && !boundProject) {
     return { status: 400, body: { error: "找不到指定的项目" } };
+  }
+  let resolvedReferences = null;
+  if (body.references !== undefined && body.references !== null) {
+    try {
+      resolvedReferences = resolveMessageReferences(body.references, {
+        project: boundProject,
+        session: null,
+        artifactManager: getArtifactsManager(app),
+        confirmStale: body.confirm_stale === true,
+      });
+    } catch (err) {
+      return {
+        status: statusForError(err, 400),
+        body: {
+          error: errorMessage(err),
+          ...(err?.code ? { code: err.code } : {}),
+          ...(err?.stale_references ? { stale_references: err.stale_references } : {}),
+        },
+      };
+    }
   }
   if (!app.harness?.create || !app.store) return { status: 503, body: { error: "任务执行服务尚未就绪" } };
   const sessionId = requestId
@@ -2177,13 +2248,17 @@ async function createHarnessSession(app, body = {}) {
   }
   const titleSource = prompt || markdown?.trim().slice(0, 256) || "";
   const firstLine = titleSource.split(/\r?\n|[。！？!?]|\.(?=\s|$)/, 1)[0].trim();
-  const fallbackAttachmentTitle = !titleSource && inputs.length ? `已添加 ${inputs.length} 份资料` : "";
+  const fallbackAttachmentTitle = !titleSource
+    ? (inputs.length ? `已添加 ${inputs.length} 份资料` : (validatedImages.length ? `图片提问（${validatedImages.length} 张）` : ""))
+    : "";
   const title = (typeof body.title === "string" && body.title.trim())
     ? body.title.trim().slice(0, 80)
     : (fallbackAttachmentTitle || Array.from(firstLine || titleSource.replace(/\s+/g, " ") || preset.label).slice(0, 44).join(""));
   let session;
   try {
     const settings = { ...(body.settings && typeof body.settings === "object" ? body.settings : {}) };
+    if (modes.plan) settings.plan_mode = true;
+    if (modes.goal) settings.goal_mode = true;
     // turn 只读属于首轮，不得持久化到 settings.read_only；session 只读持久化。
     delete settings.read_only;
     if (effectiveReadOnly === "session") settings.read_only = "session";
@@ -2195,6 +2270,7 @@ async function createHarnessSession(app, body = {}) {
       title,
       preset: preset.key,
       project_id: projectId,
+      model: requestedModel,
       settings,
       // 新客户端省略 preset：不注入默认任务话术（01-natural-dialog §03 迁移原则，旧会话不批量改写）。
       promptless: presetOmitted,
@@ -2216,19 +2292,23 @@ async function createHarnessSession(app, body = {}) {
     session._persistState("attention", `保存输入资料失败：${errorMessage(err)}`);
     return { status: 500, body: { error: errorMessage(err) } };
   }
-  if (prompt || markdown) {
+  if (prompt || markdown || validatedImages.length || resolvedReferences?.metaReferences?.length) {
     try {
       await session.say({
         speaker: "user",
         content: prompt,
         markdown,
+        images: validatedImages,
+        imagePolicy,
+        resolvedReferences,
+        ...(requestedModel ? { model: requestedModel } : {}),
         thinkingLevel,
         ...(effectiveReadOnly === "turn" ? { readOnly: "turn" } : {}),
         ...(topTaskFileWrite.provided && effectiveReadOnly === "turn" ? { taskFileWrite: topTaskFileWrite.value } : {}),
       });
     } catch (err) {
-      if (markdown && !session.busy && !session.messages.length) session._persistState("attention", errorMessage(err));
-      return { status: statusForError(err, 400), body: { error: errorMessage(err) } };
+      if ((markdown || validatedImages.length) && !session.busy && !session.messages.length) session._persistState("attention", errorMessage(err));
+      return { status: statusForError(err, 400), body: { error: errorMessage(err), ...(err?.code ? { code: err.code } : {}), ...(err?.stale_references ? { stale_references: err.stale_references } : {}) } };
     }
   } else if (inputs.length && !session.messages.length && app.aux) {
     // 纯附件首轮：不伪造用户文本，只用本地占位「已添加 N 份资料」命名（零模型调用）。
@@ -2299,8 +2379,16 @@ const ROUTES = {
   sessionMessages: /^\/api\/sessions\/([^/]+)\/messages$/,
   sessionSteer: /^\/api\/sessions\/([^/]+)\/steer$/,
   sessionAbort: /^\/api\/sessions\/([^/]+)\/abort$/,
+  sessionAskAnswer: /^\/api\/sessions\/([^/]+)\/asks\/([^/]+)\/answer$/,
   sessionAccept: /^\/api\/sessions\/([^/]+)\/accept$/,
   sessionFiles: /^\/api\/sessions\/([^/]+)\/files$/,
+  sessionChanges: /^\/api\/sessions\/([^/]+)\/changes$/,
+  sessionTurnChanges: /^\/api\/sessions\/([^/]+)\/changes\/([^/]+)$/,
+  sessionTurnChangeDiff: /^\/api\/sessions\/([^/]+)\/changes\/([^/]+)\/diff$/,
+  sessionGoal: /^\/api\/sessions\/([^/]+)\/goal$/,
+  sessionGoalCriteria: /^\/api\/sessions\/([^/]+)\/goal\/criteria$/,
+  sessionGoalCriterion: /^\/api\/sessions\/([^/]+)\/goal\/criteria\/([^/]+)$/,
+  sessionGoalCriterionRevalidate: /^\/api\/sessions\/([^/]+)\/goal\/criteria\/([^/]+)\/revalidate$/,
   sessionContext: /^\/api\/sessions\/([^/]+)\/context$/,
   sessionRecap: /^\/api\/sessions\/([^/]+)\/recap$/,
   sessionRecapAck: /^\/api\/sessions\/([^/]+)\/recap\/ack$/,
@@ -2318,6 +2406,8 @@ const ROUTES = {
   artifactsRestore: /^\/api\/artifacts\/([^/]+)\/restore$/,
   artifactsClaim: /^\/api\/artifacts\/([^/]+)\/claim$/,
   artifact: /^\/api\/artifacts\/([^/]+)$/,
+  referencesSearch: /^\/api\/references\/search$/,
+  referencesResolve: /^\/api\/references\/resolve$/,
   threadEvents: /^\/api\/thread\/([^/]+)\/events$/,
   approvalResolve: /^\/api\/approvals\/([^/]+)$/,
   skillProposalReview: /^\/api\/skills\/proposals\/([^/]+)\/review$/,
@@ -2437,6 +2527,12 @@ async function handleApi(app, req, res, url) {
       if (topTFW.provided && settingsTFW.provided && topTFW.value !== settingsTFW.value) {
         return sendJson(res, 400, { error: "task_file_write 与 settings.task_file_write 冲突" });
       }
+      if (session.busy && body.settings && Object.hasOwn(body.settings, "allow_browser")) {
+        return sendJson(res, 409, { error: "本轮仍在运行，结束后再修改浏览器授权。" });
+      }
+      if (body.settings?.allow_browser !== undefined && typeof body.settings.allow_browser !== "boolean") {
+        return sendJson(res, 400, { error: "settings.allow_browser 须为布尔值" });
+      }
       if (typeof body.title === "string") session.setTitle(body.title);
       if (body.project_id !== undefined) {
         try { await session.setProject(body.project_id); }
@@ -2495,17 +2591,46 @@ async function handleApi(app, req, res, url) {
     }
     try {
       if (invalidMarkdownInput(body.markdown_input)) return sendJson(res, 400, { error: "长文本须为非空文本，最多 2 MB" });
+      const imagePolicy = body.image_policy === undefined || body.image_policy === null || body.image_policy === ""
+        ? "require_vision"
+        : String(body.image_policy);
+      if (imagePolicy !== "require_vision" && imagePolicy !== "strip_images") {
+        return sendJson(res, 400, { error: "image_policy 须为 require_vision 或 strip_images" });
+      }
+      const validatedImages = body.images !== undefined && body.images !== null && imagePolicy !== "strip_images"
+        ? validateUserImages(body.images)
+        : [];
+      const requestedModel = typeof body.model === "string" && body.model.trim() ? body.model.trim() : null;
+      const visionBlock = checkImageModelPolicy(app, { session, requestedModel, images: validatedImages, imagePolicy });
+      if (visionBlock) return sendJson(res, visionBlock.status, visionBlock.body);
+      const resolvedReferences = body.references !== undefined && body.references !== null
+        ? resolveMessageReferences(body.references, {
+            project: session.resolveProject(),
+            session,
+            artifactManager: getArtifactsManager(app),
+            confirmStale: body.confirm_stale === true,
+          })
+        : null;
       const result = await session.say({
         speaker: "user",
         content: body.content,
+        approvePlan: body.approve_plan,
         markdown: body.markdown_input,
+        images: validatedImages,
+        imagePolicy,
+        resolvedReferences,
+        ...(requestedModel ? { model: requestedModel } : {}),
         thinkingLevel,
         ...(readOnlyInput.provided ? { readOnly: readOnlyInput.value } : {}),
         ...(taskFileWriteInput.provided ? { taskFileWrite: taskFileWriteInput.value } : {}),
       });
       return sendJson(res, 202, { ...result, session: session.summary() });
     } catch (err) {
-      return sendJson(res, statusForError(err, 400), { error: errorMessage(err) });
+      return sendJson(res, statusForError(err, 400), {
+        error: errorMessage(err),
+        ...(err?.code ? { code: err.code } : {}),
+        ...(err?.stale_references ? { stale_references: err.stale_references } : {}),
+      });
     }
   }
 
@@ -2532,6 +2657,21 @@ async function handleApi(app, req, res, url) {
     const matchesTurn = requestedTurn == null || requestedTurn === session.last_round_id;
     const aborted = Boolean(session.busy && matchesTurn && session.abort("已手动停止"));
     return sendJson(res, 200, { ok: true, session_id: sessionId, aborted });
+  }
+
+  /* ask_user 回答（06-interactive-paradigms.md §1）：把答案注入挂起的回合。 */
+  const sessionAskAnswerMatch = pathname.match(ROUTES.sessionAskAnswer);
+  if (sessionAskAnswerMatch && method === "POST") {
+    const sessionId = safeDecode(sessionAskAnswerMatch[1]);
+    const askId = safeDecode(sessionAskAnswerMatch[2]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    const body = await readJson(req).catch(() => ({}));
+    const text = typeof body?.text === "string" ? body.text.trim() : "";
+    if (!text) return sendJson(res, 400, { error: "回答不能为空。" });
+    const answered = session.answerAsk(askId, text);
+    if (!answered) return sendJson(res, 409, { error: "该提问不存在、已回答或已超时。" });
+    return sendJson(res, 200, { ok: true, ask: answered, session_id: sessionId });
   }
 
   const sessionAcceptMatch = pathname.match(ROUTES.sessionAccept);
@@ -2620,6 +2760,113 @@ async function handleApi(app, req, res, url) {
     const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
     if (!session) return notFound(res, "session not found");
     return sendJson(res, 200, { session_id: sessionId, files: session.filesView() });
+  }
+
+  const sessionChangesMatch = pathname.match(ROUTES.sessionChanges);
+  if (sessionChangesMatch && method === "GET") {
+    const sessionId = safeDecode(sessionChangesMatch[1]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    const limit = clamp(qInt(url, "limit", 20), 1, 100);
+    const turns = session.turnChangesView({ limit });
+    return sendJson(res, 200, {
+      session_id: sessionId,
+      latest: turns[0] || null,
+      turns,
+    });
+  }
+
+  const sessionTurnChangeDiffMatch = pathname.match(ROUTES.sessionTurnChangeDiff);
+  if (sessionTurnChangeDiffMatch && method === "GET") {
+    const sessionId = safeDecode(sessionTurnChangeDiffMatch[1]);
+    const turnId = safeDecode(sessionTurnChangeDiffMatch[2]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    const record = app.store?.getHarnessTurnChanges?.(sessionId, turnId);
+    if (!record) return notFound(res, "turn changes not found");
+    const entryId = url.searchParams.get("entry_id") || "";
+    const reqPath = url.searchParams.get("path") || "";
+    const entry = (record.entries || []).find((e) => (
+      (entryId && e.id === entryId) ||
+      (reqPath && e.path === reqPath)
+    ));
+    if (!entry) return notFound(res, "change entry not found");
+    return sendJson(res, 200, {
+      session_id: sessionId,
+      turn_id: turnId,
+      capture_status: record.capture_status,
+      summary_state: record.summary_state,
+      warnings: record.warnings || [],
+      entry,
+    });
+  }
+
+  const sessionTurnChangesMatch = pathname.match(ROUTES.sessionTurnChanges);
+  if (sessionTurnChangesMatch && method === "GET") {
+    const sessionId = safeDecode(sessionTurnChangesMatch[1]);
+    const turnId = safeDecode(sessionTurnChangesMatch[2]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    const record = app.store?.getHarnessTurnChanges?.(sessionId, turnId);
+    if (!record) return notFound(res, "turn changes not found");
+    return sendJson(res, 200, summarizeTurnChangeRecord(record));
+  }
+
+  const sessionGoalMatch = pathname.match(ROUTES.sessionGoal);
+  if (sessionGoalMatch && method === "GET") {
+    const sessionId = safeDecode(sessionGoalMatch[1]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    return sendJson(res, 200, {
+      session_id: sessionId,
+      goal_mode: Boolean(session.goalMode),
+      plan_mode: Boolean(session.planMode),
+      checklist: session.goalChecklistView(),
+    });
+  }
+
+  const sessionGoalCriteriaMatch = pathname.match(ROUTES.sessionGoalCriteria);
+  if (sessionGoalCriteriaMatch && method === "PUT") {
+    const sessionId = safeDecode(sessionGoalCriteriaMatch[1]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    const body = await readJson(req);
+    try {
+      const checklist = session.setGoalCriteria(body.criteria, { actor: "user" });
+      return sendJson(res, 200, { session_id: sessionId, checklist, session: session.summary() });
+    } catch (err) {
+      return sendJson(res, statusForError(err, 400), { error: errorMessage(err), ...(err?.code ? { code: err.code } : {}) });
+    }
+  }
+
+  const sessionGoalRevalidateMatch = pathname.match(ROUTES.sessionGoalCriterionRevalidate);
+  if (sessionGoalRevalidateMatch && method === "POST") {
+    const sessionId = safeDecode(sessionGoalRevalidateMatch[1]);
+    const criterionId = safeDecode(sessionGoalRevalidateMatch[2]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    const body = await readJson(req);
+    try {
+      const checklist = session.revalidateGoalCriterion(criterionId, { reason: body?.reason });
+      return sendJson(res, 200, { session_id: sessionId, checklist, session: session.summary() });
+    } catch (err) {
+      return sendJson(res, statusForError(err, 400), { error: errorMessage(err), ...(err?.code ? { code: err.code } : {}) });
+    }
+  }
+
+  const sessionGoalCriterionMatch = pathname.match(ROUTES.sessionGoalCriterion);
+  if (sessionGoalCriterionMatch && method === "PATCH") {
+    const sessionId = safeDecode(sessionGoalCriterionMatch[1]);
+    const criterionId = safeDecode(sessionGoalCriterionMatch[2]);
+    const session = badPathId(sessionId) ? null : getSessionObject(app, sessionId);
+    if (!session) return notFound(res, "session not found");
+    const body = await readJson(req);
+    try {
+      const checklist = session.updateGoalCriterion(criterionId, body, { actor: "user" });
+      return sendJson(res, 200, { session_id: sessionId, checklist, session: session.summary() });
+    } catch (err) {
+      return sendJson(res, statusForError(err, 400), { error: errorMessage(err), ...(err?.code ? { code: err.code } : {}) });
+    }
   }
 
   const sessionFileMatch = pathname.match(ROUTES.sessionFile);
@@ -2818,6 +3065,70 @@ async function handleApi(app, req, res, url) {
     }
     if (!stat || !stat.isFile()) return notFound(res, "成果文件不存在");
     return sendFile(res, result.abs, stat, null, { inline: true });
+  }
+
+  if (ROUTES.referencesSearch.test(pathname) && method === "GET") {
+    const rawSessionId = url.searchParams.get("session_id") || "";
+    const session = rawSessionId && !badPathId(rawSessionId) ? getSessionObject(app, rawSessionId) : null;
+    if (rawSessionId && !session) return notFound(res, "session not found");
+    const rawProjectId = url.searchParams.get("project_id");
+    const projectId = rawProjectId !== null
+      ? (rawProjectId.trim() || null)
+      : (session ? session.project_id : null);
+    const project = projectId ? app.store?.getProject?.(projectId) || null : null;
+    const q = url.searchParams.get("q") || "";
+    const limit = qInt(url, "limit", 30);
+    const data = searchReferenceCandidates({
+      project,
+      session,
+      artifactManager: getArtifactsManager(app),
+      store: app.store,
+      query: q,
+      limit,
+    });
+    return sendJson(res, 200, data);
+  }
+
+  if (ROUTES.referencesResolve.test(pathname) && method === "POST") {
+    const body = await readJson(req);
+    const rawSessionId = typeof body.session_id === "string" ? body.session_id.trim() : "";
+    const session = rawSessionId && !badPathId(rawSessionId) ? getSessionObject(app, rawSessionId) : null;
+    if (rawSessionId && !session) return notFound(res, "session not found");
+    const projectId = body.project_id !== undefined
+      ? (body.project_id ? String(body.project_id).trim() : null)
+      : (session ? session.project_id : null);
+    const project = projectId ? app.store?.getProject?.(projectId) || null : null;
+    const list = Array.isArray(body.references) ? body.references : (body.reference ? [body.reference] : []);
+    if (!list.length) return sendJson(res, 400, { error: "请提供至少一个引用项" });
+    try {
+      const resolved = list.map((item) => {
+        const resItem = resolveSingleReference(item, {
+          project,
+          session,
+          artifactManager: getArtifactsManager(app),
+        });
+        if (resItem.stale && !resItem.record) {
+          throw Object.assign(new Error(resItem.staleInfo?.message || "引用已失效"), {
+            status: 409,
+            code: "REFERENCE_STALE",
+            stale_references: [resItem.staleInfo],
+          });
+        }
+        return {
+          ...resItem.record,
+          preview: String(resItem.promptText || "").slice(0, 1200),
+          stale: Boolean(resItem.stale),
+          ...(resItem.staleInfo ? { stale_info: resItem.staleInfo } : {}),
+        };
+      });
+      return sendJson(res, 200, { references: resolved });
+    } catch (err) {
+      return sendJson(res, statusForError(err, 400), {
+        error: errorMessage(err),
+        ...(err?.code ? { code: err.code } : {}),
+        ...(err?.stale_references ? { stale_references: err.stale_references } : {}),
+      });
+    }
   }
 
   const artifactsRestoreMatch = pathname.match(ROUTES.artifactsRestore);
@@ -3592,8 +3903,7 @@ const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /**
  * Normalise the desktop gate option (docs/DESKTOP_PROTOCOL.md §4).
- * `null` means CLI/test mode: no token gate, static root and same-origin browser
- * access behave exactly as before.
+ * CLI and test servers omit the token gate but keep the origin checks.
  */
 function normalizeDesktopOptions(desktop) {
   if (desktop === undefined || desktop === null || desktop === false) return null;
@@ -3613,14 +3923,9 @@ function createHandler(app) {
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("Content-Security-Policy", [
-      "default-src 'self'",
-      "script-src 'self'",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob:",
-      "font-src 'self' data:",
-      "object-src 'none'",
+      "default-src 'none'",
       "base-uri 'none'",
-      "form-action 'self'",
+      "form-action 'none'",
       "frame-ancestors 'none'",
     ].join("; "));
 
@@ -3639,10 +3944,8 @@ function createHandler(app) {
       return sendJson(res, 400, { error: "invalid request URL" });
     }
     if (url.origin !== base.origin) return sendJson(res, 400, { error: "invalid request origin" });
-    const linkedHome = !desktop && req.method === "GET" && url.pathname === "/" &&
-      req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] === "document";
     if ((req.headers.origin && req.headers.origin !== base.origin) ||
-        (!linkedHome && ["cross-site", "same-site"].includes(req.headers["sec-fetch-site"]))) {
+        ["cross-site", "same-site"].includes(req.headers["sec-fetch-site"])) {
       return sendJson(res, 403, { error: "same-origin access required" });
     }
     if (desktop) {
@@ -3685,25 +3988,8 @@ function createHandler(app) {
       return;
     }
 
-    try {
-      if (desktop) {
-        // Desktop mode serves no static root at all (contract §4.4).
-        notFound(res, "not found");
-        finish(null);
-        return;
-      }
-      // serveStatic is async (fs/promises): its rejections are handled here so
-      // the sync catch below keeps covering only synchronous setup code.
-      Promise.resolve(serveStatic(req, res, url.pathname))
-        .then(() => finish(null))
-        .catch((err) => {
-          finish(err);
-          if (!res.headersSent) sendJson(res, 500, { error: errorMessage(err) });
-        });
-    } catch (err) {
-      finish(err);
-      if (!res.headersSent) sendJson(res, 500, { error: errorMessage(err) });
-    }
+    notFound(res, "not found");
+    finish(null);
   };
 }
 

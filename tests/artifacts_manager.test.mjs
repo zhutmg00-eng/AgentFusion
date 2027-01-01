@@ -1,7 +1,7 @@
 /**
  * ArtifactManager 端到端（src/artifacts/manager.js + rules.js + 真实 FileSpace）。
  *
- * 覆盖 PRODUCT_UPDATE_PLAN 验收 A 的版本与幂等行为：
+ * 覆盖产物版本与幂等行为：
  *   - 三道判断端到端：交付动作缺失/类别默认不收录/内容校验/归属（unassigned）。
  *   - 不可变副本 + 内容哈希未变不加版；恢复 v1 创建 v4；项目页始终最新正式版。
  *   - 幂等：重复事件、导出（raw 读取）、重命名（move 镜像）都不增版。

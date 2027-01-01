@@ -14,6 +14,8 @@ type SessionSummary struct {
 	Title       string
 	State       TaskState
 	Approvals   int
+	Questions   int
+	PlanPending bool
 	ProjectID   string
 	ProjectName string
 	Mode        string
@@ -23,6 +25,8 @@ type SessionSummary struct {
 	ReadOnly string
 	// ProjectUnavailable 是已绑定但不可用的项目目录路径（提示重新选择，不悄悄换目录）。
 	ProjectUnavailable string
+	// GoalLabel 是 Goal 验收进度摘要（如 "2/3" 或 "草稿"）。
+	GoalLabel string
 	// UpdatedAt 是已格式化的时间标签：模型不做时钟读取与格式化以外的 I/O。
 	UpdatedAt string
 }
@@ -34,6 +38,7 @@ type SessionDetail struct {
 	ID                     string
 	Title                  string
 	Mode                   string
+	ProjectID              string
 	ProjectName            string
 	Model                  string
 	State                  TaskState
@@ -47,8 +52,23 @@ type SessionDetail struct {
 	// ReadOnly / ProjectUnavailable 同 SessionSummary：服务端 summary 字段的透传。
 	ReadOnly           string
 	ProjectUnavailable string
+	PlanMode, GoalMode bool
+	PlanPending        bool
+	// Asks 是模型 ask_user 挂起中的提问：审批条同一位置渲染「等用户回答」卡。
+	Asks []Ask
+	// AF03 / AF04: 本轮项目改动分组与 Goal 验收清单。
+	TurnChanges   []TurnChangeGroup
+	GoalChecklist *GoalChecklistView
 	// Truncated 为真表示断线后部分实时内容缺失：不要拼出伪造的完整回答。
 	Truncated bool
+}
+
+// Ask 是一条挂起中的 ask_user 提问（06-interactive-paradigms.md §1）。
+type Ask struct {
+	ID        string
+	Question  string
+	Options   []string
+	CreatedAt string
 }
 
 // Running 报告会话是否正在执行（运行中禁止重复提交）。
@@ -58,6 +78,12 @@ func (d *SessionDetail) Running() bool { return d != nil && d.State == StateRunn
 func (d *SessionDetail) StatusLabel() string {
 	if d == nil {
 		return ""
+	}
+	if d.State == StateRunning && len(d.Asks) > 0 {
+		return "等待回答"
+	}
+	if d.PlanPending && d.State == StateReady {
+		return "等待批准计划"
 	}
 	if d.State == StateRunning && len(d.Approvals) > 0 {
 		return "等待审批"
@@ -106,6 +132,7 @@ func (d *SessionDetail) clone() *SessionDetail {
 	n.Inputs = slices.Clone(d.Inputs)
 	n.Deliverables = slices.Clone(d.Deliverables)
 	n.Approvals = slices.Clone(d.Approvals)
+	n.TurnChanges = slices.Clone(d.TurnChanges)
 	return &n
 }
 

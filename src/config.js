@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveDesktopDataRoot } from "../desktop/data-root.cjs";
+import { resolveDesktopDataRoot } from "./desktop/data-root.cjs";
 import {
   isCDrivePath,
   assertNotC,
@@ -60,8 +60,6 @@ export const DIRS = {
   mcp: path.join(DATA_ROOT, "mcp"),
   playwright: path.join(DATA_ROOT, "cache", "playwright"),
   playwrightProfiles: path.join(DATA_ROOT, "cache", "playwright-profiles"),
-  electron: path.join(DATA_ROOT, "cache", "electron"),
-  electronUserData: path.join(DATA_ROOT, "electron", "userData"),
   npmCache: path.join(DATA_ROOT, "cache", "npm"),
   xdgConfig: path.join(DATA_ROOT, ".config"),
   xdgState: path.join(DATA_ROOT, ".state"),
@@ -86,28 +84,6 @@ export const GATEWAY_ORIGIN = (() => {
   }
 })();
 
-/** Electron dist used for the portable build (checked in this order). */
-export function electronDist() {
-  const candidates = [
-    process.env.FUSION_ELECTRON_DIST,
-    path.join(ROOT, "node_modules", "electron", "dist"),
-    path.resolve(ROOT, "..", "agentharness", "desktop", "node_modules", "electron", "dist"),
-    "D:\\tools\\pi\\node_modules\\electron\\dist",
-  ].filter(Boolean);
-  for (const c of candidates) {
-    try {
-      if (fs.existsSync(path.join(c, executableName()))) return c;
-    } catch {
-      /* ignore */
-    }
-  }
-  return null;
-}
-
-export function executableName() {
-  return process.platform === "win32" ? "electron.exe" : "electron";
-}
-
 export function dataPath(...parts) {
   return assertNotC(path.join(DATA_ROOT, ...parts), "dataPath");
 }
@@ -131,8 +107,6 @@ export const ISOLATED_ENV_KEYS = Object.freeze([
   "npm_config_cache",
   "NPM_CONFIG_CACHE",
   "BUN_INSTALL_CACHE_DIR",
-  "ELECTRON_CACHE",
-  "ELECTRON_BUILDER_CACHE",
   "NODE_COMPILE_CACHE",
   "PIP_CACHE_DIR",
   "UV_CACHE_DIR",
@@ -142,11 +116,11 @@ export const ISOLATED_ENV_KEYS = Object.freeze([
 ]);
 
 /**
- * Build an environment object for child processes (Playwright, Electron, Chromium,
+ * Build an environment object for child processes (Playwright, Chromium,
  * node, npm, bun, python/uv/pip, pi-coding-agent, MCP servers) strictly off C:.
  *
  * @param {Record<string, string | undefined>} [extraEnv]
- * @param {{ isolateAppData?: boolean, stripElectronRunAsNode?: boolean, baseEnv?: Record<string, string | undefined> }} [options]
+ * @param {{ isolateAppData?: boolean, baseEnv?: Record<string, string | undefined> }} [options]
  * @returns {Record<string, string>}
  */
 export function buildIsolatedChildEnv(extraEnv = {}, options = {}) {

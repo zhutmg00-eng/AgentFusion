@@ -61,7 +61,7 @@ function emptyUsage() {
   };
 }
 
-/** Sum pi-shaped Usage objects returned by child runs. */
+/** Sum Usage objects returned by child runs. */
 export function sumPiUsage(list = []) {
   const total = emptyUsage();
   for (const raw of list) {

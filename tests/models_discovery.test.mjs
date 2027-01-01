@@ -1,9 +1,6 @@
 import "./_helpers/env.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 
 import {
   inferModelMeta,
@@ -11,13 +8,6 @@ import {
   normalizeModel,
 } from "../src/engine/runtime.js";
 import { HarnessRunner } from "../src/harness/runner.js";
-import {
-  parseModelInfo,
-  formatModelShort,
-  groupModels,
-  buildModelSelectOptionsHTML,
-  CUSTOM_MODEL_VALUE,
-} from "../web/js/models.js";
 
 test("backend inferModelMeta recognizes diverse gateway model families and capabilities", () => {
   const cases = [
@@ -107,44 +97,7 @@ test("backend fetchGatewayModels parses OpenAI data[], Ollama models[], bare arr
   assert.equal(normOpenAi.family, "openai");
 });
 
-test("frontend models.js groups multi-vendor models, formats short labels, and builds grouped select options without emojis", () => {
-  const catalog = [
-    { id: "deepseek-v4.1-flash", display_name: "DeepSeek V4.1 Flash", owned_by: "deepseek", context_length: 128000, family: "deepseek", family_label: "DeepSeek" },
-    { id: "claude-sonnet-4", display_name: "Claude Sonnet 4", owned_by: "anthropic", context_length: 200000, family: "claude", family_label: "Anthropic Claude", reasoning: true, input: ["text", "image"] },
-    { id: "gpt-4o", display_name: "GPT-4o", owned_by: "openai", context_length: 128000, family: "openai", family_label: "OpenAI", input: ["text", "image"] },
-    { id: "gemini-2.5-pro", display_name: "Gemini 2.5 Pro", owned_by: "google", context_length: 1000000, family: "gemini", family_label: "Google Gemini", reasoning: true, input: ["text", "image"] },
-    { id: "qwen-max", display_name: "Qwen Max", owned_by: "alibaba", context_length: 128000, family: "qwen", family_label: "Qwen 通义" },
-  ];
-
-  assert.equal(formatModelShort("claude-sonnet-4", catalog), "Claude Sonnet 4");
-  assert.equal(formatModelShort("openai/o3-mini", catalog), "o3 Mini");
-  assert.equal(parseModelInfo(catalog[1]).hasVision, true);
-  assert.equal(parseModelInfo(catalog[1]).reasoning, true);
-
-  const groups = groupModels(catalog, ["custom/my-coder-v1"]);
-  assert.equal(groups.length, 6);
-  assert.equal(groups[0].family, "claude");
-  assert.equal(groups[1].family, "openai");
-  assert.equal(groups[2].family, "gemini");
-  assert.equal(groups[3].family, "deepseek");
-  assert.equal(groups[4].family, "qwen");
-
-  const html = buildModelSelectOptionsHTML(catalog, {
-    selected: "claude-sonnet-4",
-    defaultModel: "deepseek-v4.1-flash",
-    allowInherit: true,
-    allowCustom: true,
-  });
-  assert.ok(html.includes(`<option value="">跟随全局默认（DeepSeek V4.1 Flash）</option>`));
-  assert.ok(html.includes(`<optgroup label="Anthropic Claude">`));
-  assert.ok(html.includes(`<optgroup label="OpenAI">`));
-  assert.ok(html.includes(`<optgroup label="Google Gemini">`));
-  assert.ok(html.includes(`value="claude-sonnet-4" selected`));
-  assert.ok(html.includes(`value="${CUSTOM_MODEL_VALUE}"`));
-  assert.equal(/\p{Extended_Pictographic}/u.test(html), false, "options HTML must contain zero emojis");
-});
-
-test("HarnessRunner.setModel hot-swaps the live pi session model and degrades cleanly without one", async () => {
+test("HarnessRunner.setModel hot-swaps the live session model and degrades cleanly without one", async () => {
   const models = { m1: { id: "m1" }, "claude-sonnet-4": { id: "claude-sonnet-4" } };
   const swaps = [];
   const runner = new HarnessRunner({ sessionId: "model-1", engine: { getModel: (id) => models[id] || null } });

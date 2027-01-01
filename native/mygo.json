@@ -5,6 +5,6 @@
   "main": "./cmd/agentfusion",
   "out": "../out/native",
   "windows": {
-    "icon": "../desktop/assets/icon.ico"
+    "icon": "../scripts/installer/icon.ico"
   }
 }

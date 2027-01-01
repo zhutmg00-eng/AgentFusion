@@ -4,35 +4,32 @@
   "private": true,
   "type": "module",
   "description": "AgentFusion — local agent workbench built on one harness with a native subagent tool",
-  "main": "desktop/main.cjs",
   "engines": {
     "node": ">=22.19.0"
   },
   "scripts": {
-    "start": "node src/main.js",
-    "dev": "node src/main.js",
-    "desktop": "node scripts/start_dev.mjs",
+    "start": "cd native && go run ./cmd/agentfusion --install-dir ..",
+    "dev": "cd native && go run ./cmd/agentfusion --install-dir ..",
+    "desktop": "cd native && go run ./cmd/agentfusion --install-dir ..",
     "build:native": "node scripts/build_native.mjs",
-    "test": "node --test \"tests/**/*.test.mjs\"",
+    "test": "node scripts/test_offline.mjs",
+    "test:parallel": "node --test \"tests/**/*.test.mjs\"",
+    "test:migration": "node --test \"tests/migration_*.test.mjs\" && go -C native test -count=1 ./internal/kernel/... ./internal/migrationhost ./internal/migrationaccept && go -C native vet ./internal/kernel/... ./internal/migrationhost ./internal/migrationaccept",
     "test:live": "node --test --test-concurrency=1 tests/live_magpie_flash_workbench.mjs tests/live_magpie_large_workbench.mjs",
     "test:live:research": "node --test tests/live_magpie_deep_research.mjs",
     "build": "node scripts/build_portable.mjs",
     "build:installer": "node scripts/build_installer.mjs",
-    "smoke": "node scripts/smoke_desktop.mjs",
-    "audit:cdrive": "node scripts/audit_cdrive.mjs"
+    "smoke": "cd native && go test -tags packaged -count=1 ./cmd/agentfusion",
+    "audit:cdrive": "node scripts/audit_cdrive.mjs",
+    "start:api": "node src/main.js"
   },
   "fusion": {
     "productName": "AgentFusion",
-    "electronDist": "../../agentharness/desktop/node_modules/electron/dist",
     "defaultPort": 8720,
     "gateway": "http://127.0.0.1:3425/v1"
   },
   "dependencies": {
     "@playwright/cli": "0.1.25",
-    "ajv": "^8.20.0",
-    "esbuild": "^0.28.2",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "recharts": "^3.11.0"
+    "ajv": "^8.20.0"
   }
 }

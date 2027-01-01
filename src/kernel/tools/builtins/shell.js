@@ -6,7 +6,7 @@
  * Deliberately no approval logic here: approvals belong to the guard /
  * `ToolExecutor` pipeline, never to the tool itself.
  *
- * Contract: docs/KERNEL_P6_CONTRACT.md §M.
+ * Contract: docs/KERNEL.md.
  *
  * @typedef {import("../../contracts.js").KernelToolDef} KernelToolDef
  * @typedef {import("../../contracts.js").KernelToolContext} KernelToolContext

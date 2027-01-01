@@ -1,7 +1,7 @@
 /**
  * Kernel P4 — Mission / Crew ledger public surface.
  *
- * Contract: docs/KERNEL_P4_P5_CONTRACT.md §4.4. P5 (the sprint harness) lives
+ * Contract: docs/KERNEL.md. The sprint harness lives
  * in `./sprint/index.js` and is exported separately.
  */
 export { MissionStore } from "./store.js";

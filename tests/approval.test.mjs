@@ -216,6 +216,25 @@ test("approval: ask 连只读命令都要问；yolo 只受地板约束", () => {
   assert.equal(ask("bash", { command: "rm -rf /" }), "deny", "yolo 仍受地板约束");
 });
 
+test("approval: browser_eval 是红线，smart/ask/yolo 任何档位都逐项问", () => {
+  const { appr } = makeApproval("browser-eval-redline");
+  const ev = (tool, input) => appr.evaluate({ tool, input, ctx: CTX }).decision;
+
+  // 快照类在 smart 下自动放行（对照：不是所有 browser_* 都拦）。
+  assert.equal(ev("browser_snapshot", {}), "allow");
+  assert.equal(ev("browser_tab_list", {}), "allow");
+  // 动作类在 smart 下逐项问（既有行为不变）。
+  assert.equal(ev("browser_click", { ref: "e5" }), "ask");
+  assert.equal(ev("browser_open", { url: "https://example.com" }), "ask");
+  // eval 在三个档位都是 ask：官方定性非沙箱（05-browser-use.md §3）。
+  assert.equal(ev("browser_eval", { expression: "1 + 1" }), "ask", "smart 下 eval 要问");
+  appr.setMode("ask");
+  assert.equal(ev("browser_eval", { expression: "1 + 1" }), "ask", "ask 下 eval 要问");
+  appr.setMode("yolo");
+  assert.equal(ev("browser_click", { ref: "e5" }), "allow", "yolo 放行浏览动作");
+  assert.equal(ev("browser_eval", { expression: "1 + 1" }), "ask", "yolo 也不静默放行 eval");
+});
+
 /* ---------------------------------------------------------------- 三态缓存 */
 
 test("approval: once 只放行一次，空白/大小写折叠后复用同一 patternKey", () => {
@@ -544,4 +563,21 @@ test("approval: smart 对复合命令逐段判定（只读全段放行，含危�
   assert.equal(ev("ls; curl http://x"), "ask", "含网络段要问");
   assert.equal(ev("find . -delete"), "ask", "find -delete 不算只读");
   assert.equal(ev("ls; node -e \"process.exit(0)\""), "ask", "未知段（内联代码）要问");
+});
+
+test("browser_eval requires a fresh one-time approval for each call", () => {
+  const { appr } = makeApproval("browser-eval-unique");
+  const call = { tool: "browser_eval", input: { expression: "() => document.title" }, ctx: CTX };
+  const a = appr.request(call);
+  const b = appr.request(call);
+  assert.notEqual(a.id, b.id);
+  assert.equal(a.approval.once_only, true);
+  for (const scope of ["always", "session"]) {
+    assert.equal(appr.resolve(a.id, { decision: "allow", scope }).ok, false);
+  }
+  assert.equal(appr.resolve(a.id, { decision: "allow", scope: "once" }).ok, true);
+  assert.equal(appr.evaluate(call).decision, "ask");
+  for (const tool of ["browser_find", "browser_wait"]) {
+    assert.equal(appr.evaluate({ tool, input: { text: "x" }, ctx: CTX }).decision, "allow");
+  }
 });

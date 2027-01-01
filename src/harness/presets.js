@@ -46,12 +46,26 @@ function preset(def) {
     disabledToolsets: [],
     allowSubagents: true,
     subagents: null,
-    allowBrowser: false,
+    allowBrowser: !def.readOnly,
     allowComputer: false,
     allowTaskFileWrite: true,
     appendResearchPrompt: false,
     ...def,
   });
+}
+
+// 只解释用户消息开头的完整命令，不处理附件、正文中的路径或未知命令。
+export function parseModeCommands(input) {
+  let text = String(input ?? "").trim();
+  let plan = false, goal = false;
+  while (text.startsWith("/")) {
+    const match = /^\/(plan|goal)(?=\s|$)/i.exec(text);
+    if (!match) break;
+    if (match[1].toLowerCase() === "plan") plan = true;
+    else goal = true;
+    text = text.slice(match[0].length).trimStart();
+  }
+  return { text, plan, goal };
 }
 
 export const HARNESS_PRESETS = Object.freeze({
@@ -96,6 +110,28 @@ export const HARNESS_PRESETS = Object.freeze({
     allowSubagents: true,
     subagents: ["researcher", "explore", "reviewer"],
     appendResearchPrompt: true,
+  }),
+  plan: preset({
+    key: "plan",
+    label: "先规划再执行",
+    tagline: "首轮只读探索 · 交付《计划.md》· 批准后执行",
+    description: "先探索并交付计划，用户批准后才动手执行；有歧义时用 ask_user 向用户澄清。",
+    prompt: `本对话以「先规划再执行」进行，分两个阶段：
+【第一阶段：规划】批准前项目只读，只能在任务文件空间保存计划。先弄清目标与现状（读文件、检索、必要时委派只读子代理）；关键信息含糊或需要用户决策时，用 ask_user 提出完整、可直接回答的问题。然后用 task_file_save(name="计划.md", deliver=true) 正式交付《计划.md》（含：目标、分步步骤、每步的验收标准、风险与依赖），回复中给出计划摘要并明确说明「等待批准」。批准前只交付计划，不修改项目，也不开始执行。
+【第二阶段：执行】系统标明进入执行阶段后，按《计划.md》逐步执行，执行中遇到与计划冲突的事实可再次用 ask_user 确认；完成后对照计划逐项核对并用 task_file_save(deliver=true) 正式交付结果。`,
+    allowSubagents: true,
+  }),
+  goal: preset({
+    key: "goal",
+    label: "目标驱动",
+    tagline: "迭代自查 · 达标交付 · 附验收自查",
+    description: "给定目标与验收标准，代理迭代推进并逐轮自查，全部达标才交付等验收。",
+    prompt: `本对话以「目标驱动」进行：用户给出目标与验收标准，你迭代推进直到达标。
+- 开工前：先用 goal_criteria(action="set_criteria") 把验收标准逐条保存；标准含糊时先用 ask_user 与用户对齐，不要自行猜测关键标准。
+- 每轮迭代：执行可验证的推进，并用 goal_criteria(action="update_item") 逐条更新状态（pending / passed / failed / blocked）和可核验证据（test_result / artifact_version / source），在回复末尾给出「达标进度」；缺少有效证据或证据已过期时不能算通过，并说明未通过原因。
+- 全部达标后才用 task_file_save(name="结果.md", deliver=true) 交付《结果.md》，内含结果、逐条验收自查（含证据位置）与遗留事项；最终验收权始终归用户。
+- 连续两轮无实质进展时停下来：用 ask_user 说明卡点请用户决策，或如实转告阻塞原因，不要无限循环。`,
+    allowSubagents: true,
   }),
   operate: preset({
     key: "operate",

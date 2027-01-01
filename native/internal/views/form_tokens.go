@@ -69,8 +69,15 @@ const (
 	// 左栏。
 	// navSubRowHeight 是左栏「最近会话」标题行里筛选下拉的最小高度（比导航行矮 6 DIP）。
 	navSubRowHeight = components.NavRowHeight - 6
-	// projectFilterMaxWidth 是项目筛选下拉的最大宽度。
-	projectFilterMaxWidth = 140
+	// projectFilterWidth 是项目筛选下拉的固定宽度。MyGo 的 Select 自带 MinWidth(140)
+	// （select.go），宽度必须连同 MinWidth 一起钉死，否则下拉会把「最近会话」标题
+	// 挤到换行：264 侧栏的内容区约 224，标题 48 + 下拉 110 + 添加按钮 32 + 间距 24，
+	// 剩余交给 Spacer（预算见 sidebar.go 标题行）。长项目名在触发器里截断，提示给全名。
+	projectFilterWidth = 110
+	// modelMenuWidth 是新对话工具条模型下拉的固定宽度（同样要压过 Select 的
+	// MinWidth(140)）。预算见 composer.go 工具条：1040 最小窗口下 32+110+170+
+	// 130（紧凑强度）+32+间距 仍宽裕；长模型名在触发器里截断，提示给全名。
+	modelMenuWidth = 170
 
 	// 设置。
 	// settingsShortFieldWidth / settingsPriceFieldWidth 是辅助模型的短字段与单价字段宽度。
@@ -92,6 +99,18 @@ const (
 	// 产物卡。
 	// paperMaxLines 是文字预览「纸片」最多显示的行数。
 	paperMaxLines = 7
+
+	// AF01–AF04 专用布局尺寸。
+	draftThumbSize       = 56
+	chatImageThumbWidth  = 140
+	chatImageThumbHeight = 96
+	lightboxDialogWidth  = 720
+	lightboxDialogHeight = 540
+	diffDialogWidth      = 820
+	diffDialogHeight     = 580
+	diffLineNumWidth     = 40
+	refMenuMaxHeight     = 220
+	refRangeInputWidth   = 84
 )
 
 // ---------- 动效 ----------

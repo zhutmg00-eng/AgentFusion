@@ -1,0 +1,894 @@
+[
+  {
+    "name": "utf8-array-content-reason-first",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"想\",\"reasoning\":\"ignore\",\"content\":[\"甲\",{\"text\":\"😀\"}]}}]}\n\ndata: {\"choices\":[{\"delta\":{\"reasoning\":\"好\",\"content\":\"乙\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "thinking_delta",
+        "delta": "想"
+      },
+      {
+        "type": "text_delta",
+        "delta": "甲"
+      },
+      {
+        "type": "text_delta",
+        "delta": "😀"
+      },
+      {
+        "type": "thinking_delta",
+        "delta": "好"
+      },
+      {
+        "type": "text_delta",
+        "delta": "乙"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "text": "想好"
+            },
+            {
+              "type": "text",
+              "text": "甲😀乙"
+            }
+          ],
+          "stopReason": "stop",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          },
+          "model": "fixture",
+          "timestamp": "<clock>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "interleaved-late-real-id-sort-index",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":3,\"id\":\"b\",\"function\":{\"name\":\"edit\",\"arguments\":\"{\\\"b\\\":\"}},{\"index\":1,\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"a\\\":\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"a\",\"function\":{\"name\":\"read\",\"arguments\":\"1}\"}},{\"index\":3,\"id\":\"b\",\"function\":{\"name\":\"edit\",\"arguments\":\"2}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "tool_call_start",
+        "id": "b",
+        "name": "edit"
+      },
+      {
+        "type": "tool_call_delta",
+        "id": "b",
+        "delta": "{\"b\":"
+      },
+      {
+        "type": "tool_call_start",
+        "id": "call_1",
+        "name": "read"
+      },
+      {
+        "type": "tool_call_delta",
+        "id": "call_1",
+        "delta": "{\"a\":"
+      },
+      {
+        "type": "tool_call_delta",
+        "id": "call_1",
+        "delta": "1}"
+      },
+      {
+        "type": "tool_call_delta",
+        "id": "b",
+        "delta": "2}"
+      },
+      {
+        "type": "tool_call_end",
+        "id": "call_1",
+        "name": "read",
+        "args": {
+          "a": 1
+        }
+      },
+      {
+        "type": "tool_call_end",
+        "id": "a",
+        "name": "read",
+        "args": {
+          "a": 1
+        }
+      },
+      {
+        "type": "tool_call_end",
+        "id": "b",
+        "name": "edit",
+        "args": {
+          "b": 2
+        }
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "tool_calls",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "id": "a",
+              "name": "read",
+              "args": {
+                "a": 1
+              }
+            },
+            {
+              "type": "tool_call",
+              "id": "b",
+              "name": "edit",
+              "args": {
+                "b": 2
+              }
+            }
+          ],
+          "stopReason": "tool_calls",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          },
+          "model": "fixture",
+          "timestamp": "<clock>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "sse-unknown-ends-with-usage",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"one\"},\"finish_reason\":\"content_filter\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":100}}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "text_delta",
+        "delta": "one"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 3,
+          "output": 2,
+          "cacheRead": 0,
+          "cacheMiss": 3,
+          "cacheWrite": 0,
+          "totalPromptTokens": 3,
+          "total": 5,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            }
+          ],
+          "stopReason": "stop",
+          "usage": {
+            "input": 3,
+            "output": 2,
+            "cacheRead": 0,
+            "cacheMiss": 3,
+            "cacheWrite": 0,
+            "totalPromptTokens": 3,
+            "total": 5,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          },
+          "model": "fixture",
+          "timestamp": "<clock>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "normal-eof-without-finish",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"kept\"}}]}",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "text_delta",
+        "delta": "kept"
+      },
+      {
+        "type": "error",
+        "message": "Chat 流在结束标记前中断",
+        "retryable": true
+      }
+    ]
+  },
+  {
+    "name": "interrupted-last-frame-never-closed",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"kept\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"u\",\"function\":{\"name\":\"write\",\"arguments\":\"{\\\"x\\\":1}\"}}]}}]}",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "text_delta",
+        "delta": "kept"
+      },
+      {
+        "type": "error",
+        "message": "fixture interrupted ***",
+        "retryable": true
+      }
+    ],
+    "broken": true
+  },
+  {
+    "name": "no-choices-error-redaction",
+    "format": "sse",
+    "body": "data: {\"error\":{\"message\":\" model\\nfailure synthetic-credential \"}}\n\n",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "error",
+        "message": "模型请求失败：model failure ***",
+        "retryable": true
+      }
+    ]
+  },
+  {
+    "name": "skip-bad-json-at-frame-boundary",
+    "format": "sse",
+    "body": "data: not JSON\n\ndata: []\n\ndata: {\"choices\":[]}\n\ndata: [DONE]\n\n",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": [],
+          "stopReason": "stop",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          },
+          "model": "fixture",
+          "timestamp": "<clock>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "sse-json-args-invalid",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"bad\",\"function\":{\"name\":\"read\",\"arguments\":\"{\"}}]},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "tool_call_start",
+        "id": "bad",
+        "name": "read"
+      },
+      {
+        "type": "tool_call_delta",
+        "id": "bad",
+        "delta": "{"
+      },
+      {
+        "type": "tool_call_end",
+        "id": "bad",
+        "name": "read",
+        "args": {},
+        "argumentsError": "invalid_json"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "length",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "id": "bad",
+              "name": "read",
+              "args": {},
+              "argumentsError": "invalid_json"
+            }
+          ],
+          "stopReason": "length",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          },
+          "model": "fixture",
+          "timestamp": "<clock>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "sse-literal-args-not-object",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"bad\",\"function\":{\"name\":\"read\",\"arguments\":\"null\"}}]}}]}\n\ndata: [DONE]\n\n",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "tool_call_start",
+        "id": "bad",
+        "name": "read"
+      },
+      {
+        "type": "tool_call_delta",
+        "id": "bad",
+        "delta": "null"
+      },
+      {
+        "type": "tool_call_end",
+        "id": "bad",
+        "name": "read",
+        "args": {},
+        "argumentsError": "工具参数不是 JSON 对象"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "tool_calls",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "id": "bad",
+              "name": "read",
+              "args": {},
+              "argumentsError": "工具参数不是 JSON 对象"
+            }
+          ],
+          "stopReason": "tool_calls",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          },
+          "model": "fixture",
+          "timestamp": "<clock>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "stop-before-finish",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"not read\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "text_delta",
+        "delta": "first"
+      },
+      {
+        "type": "error",
+        "message": "aborted",
+        "retryable": false,
+        "code": "aborted"
+      }
+    ],
+    "abortAfter": 2
+  },
+  {
+    "name": "never-start-tool-after-error",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"read\",\"arguments\":\"{\"}}]}}]}\n\ndata: {\"error\":{\"message\":\"model refused\"}}\n\n",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "tool_call_start",
+        "id": "a",
+        "name": "read"
+      },
+      {
+        "type": "tool_call_delta",
+        "id": "a",
+        "delta": "{"
+      },
+      {
+        "type": "error",
+        "message": "模型请求失败：model refused",
+        "retryable": true
+      }
+    ]
+  },
+  {
+    "name": "finish-reason-without-done",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"length\"}]}",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "text_delta",
+        "delta": "ok"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "length",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "ok"
+            }
+          ],
+          "stopReason": "length",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          },
+          "model": "fixture",
+          "timestamp": "<clock>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "json-text-tools-double-usage",
+    "format": "json",
+    "body": "{\"choices\":[{\"message\":{\"content\":\"ack\",\"tool_calls\":[{\"id\":\"m\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"x\\\"}\"}}]},\"finish_reason\":\"function_call\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "text_delta",
+        "delta": "ack"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 3,
+          "output": 2,
+          "cacheRead": 0,
+          "cacheMiss": 3,
+          "cacheWrite": 0,
+          "totalPromptTokens": 3,
+          "total": 5,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "tool_call_start",
+        "id": "m",
+        "name": "read"
+      },
+      {
+        "type": "tool_call_end",
+        "id": "m",
+        "name": "read",
+        "args": {
+          "path": "x"
+        }
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 3,
+          "output": 2,
+          "cacheRead": 0,
+          "cacheMiss": 3,
+          "cacheWrite": 0,
+          "totalPromptTokens": 3,
+          "total": 5,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "tool_calls",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "ack"
+            },
+            {
+              "type": "tool_call",
+              "id": "m",
+              "name": "read",
+              "args": {
+                "path": "x"
+              }
+            }
+          ],
+          "stopReason": "tool_calls",
+          "usage": {
+            "input": 3,
+            "output": 2,
+            "cacheRead": 0,
+            "cacheMiss": 3,
+            "cacheWrite": 0,
+            "totalPromptTokens": 3,
+            "total": 5,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          },
+          "model": "fixture",
+          "timestamp": "<clock>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "json-fallback-empty-args",
+    "format": "json",
+    "body": "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"who\"}}]}}]}",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "tool_call_start",
+        "id": "call_0",
+        "name": "who"
+      },
+      {
+        "type": "tool_call_end",
+        "id": "call_0",
+        "name": "who",
+        "args": {}
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "tool_calls",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "id": "call_0",
+              "name": "who",
+              "args": {}
+            }
+          ],
+          "stopReason": "tool_calls",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          },
+          "model": "fixture",
+          "timestamp": "<clock>"
+        }
+      }
+    ]
+  },
+  {
+    "name": "json-malformed",
+    "format": "json",
+    "body": "!",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "error",
+        "message": "模型响应格式无法解析",
+        "retryable": true
+      }
+    ]
+  },
+  {
+    "name": "json-empty-choices",
+    "format": "json",
+    "body": "{\"choices\":[]}",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "error",
+        "message": "模型响应格式无法解析",
+        "retryable": true
+      }
+    ]
+  },
+  {
+    "name": "json-error",
+    "format": "json",
+    "body": "{\"error\":{\"message\":\"bad synthetic-credential\"}}",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "error",
+        "message": "模型请求失败：bad ***",
+        "retryable": true
+      }
+    ]
+  },
+  {
+    "name": "no-text-id-only-to-end",
+    "format": "sse",
+    "body": "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":2,\"id\":\"x\"}]}}]}\n\ndata: [DONE]\n\n",
+    "expected": [
+      {
+        "type": "start",
+        "model": "fixture"
+      },
+      {
+        "type": "tool_call_start",
+        "id": "x",
+        "name": ""
+      },
+      {
+        "type": "tool_call_end",
+        "id": "x",
+        "name": "",
+        "args": {}
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "tool_calls",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "id": "x",
+              "name": "",
+              "args": {}
+            }
+          ],
+          "stopReason": "tool_calls",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          },
+          "model": "fixture",
+          "timestamp": "<clock>"
+        }
+      }
+    ]
+  }
+]

@@ -19,10 +19,11 @@ test("local HTTP boundary applies to the workspace, write APIs, extensions and S
   t.after(() => server.close());
   const { url } = server;
   const page = await fetch(url);
-  assert.equal(page.status, 200);
+  assert.equal(page.status, 404);
+  assert.match(page.headers.get("content-security-policy"), /default-src 'none'/);
   assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   assert.equal(page.headers.get("access-control-allow-origin"), null);
-  assert.match(await page.text(), /id="btn-nav-workbench"/);
+  assert.doesNotMatch(await page.text(), /<html/i);
 
   const origin = "http://untrusted.example";
   const foreign = await fetch(`${url}/api/sessions`, {
@@ -42,7 +43,7 @@ test("local HTTP boundary applies to the workspace, write APIs, extensions and S
   assert.equal(await statusAt(`${url}/api/health`, { Host: `untrusted.example:${server.port}` }), 403);
   assert.equal(await statusAt(`${url}/api/health`, { "Sec-Fetch-Site": "cross-site" }), 403);
   const navigation = { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" };
-  assert.equal(await statusAt(url, navigation), 200);
+  assert.equal(await statusAt(url, navigation), 403);
   assert.equal(await statusAt(`${url}/api/health`, navigation), 403);
   assert.equal(await statusAt(`${url}/api/health`, { Origin: url, "Sec-Fetch-Site": "same-origin" }), 200);
 

@@ -764,3 +764,6 @@ function withArgumentsError(event, argumentsError) {
   if (argumentsError) event.argumentsError = argumentsError;
   return event;
 }
+
+// Expose the exact provider framer to the migration parity suite.
+export { sseFrames as providerFrames };

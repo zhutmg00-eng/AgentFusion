@@ -3,7 +3,7 @@
  * `offset` (1-indexed line) and `limit` (line count), bounded by a line and a
  * byte budget so a huge file never floods the context.
  *
- * Contract: docs/KERNEL_P6_CONTRACT.md §M.
+ * Contract: docs/KERNEL.md.
  *
  * @typedef {import("../../contracts.js").KernelToolDef} KernelToolDef
  * @typedef {import("../../contracts.js").KernelToolContext} KernelToolContext

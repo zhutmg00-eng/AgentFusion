@@ -1,0 +1,449 @@
+[
+  {
+    "name": "openai",
+    "model": {
+      "id": "sample",
+      "baseUrl": "https://api.openai.com/v1",
+      "provider": "openai",
+      "reasoning": true
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "maxOutputTokens": 99,
+      "sessionKey": "anon-test",
+      "thinkingLevel": "high"
+    },
+    "want": {
+      "model": "sample",
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "max_completion_tokens": 99,
+      "prompt_cache_key": "anon-test",
+      "reasoning_effort": "high"
+    }
+  },
+  {
+    "name": "deepseek",
+    "model": {
+      "id": "sample",
+      "baseUrl": "https://fixture.invalid/v1",
+      "provider": "deepseek",
+      "reasoning": true
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "maxOutputTokens": 99,
+      "sessionKey": "anon-test",
+      "thinkingLevel": "high"
+    },
+    "want": {
+      "model": "sample",
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "max_tokens": 99,
+      "thinking": {
+        "type": "enabled"
+      },
+      "reasoning_effort": "high"
+    }
+  },
+  {
+    "name": "zai",
+    "model": {
+      "id": "sample",
+      "baseUrl": "https://fixture.invalid/v1",
+      "provider": "zai",
+      "reasoning": true
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "maxOutputTokens": 99,
+      "sessionKey": "anon-test",
+      "thinkingLevel": "high"
+    },
+    "want": {
+      "model": "sample",
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "max_tokens": 99,
+      "thinking": {
+        "type": "enabled",
+        "clear_thinking": false
+      }
+    }
+  },
+  {
+    "name": "together",
+    "model": {
+      "id": "sample",
+      "baseUrl": "https://fixture.invalid/v1",
+      "provider": "together",
+      "reasoning": true
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "maxOutputTokens": 99,
+      "sessionKey": "anon-test",
+      "thinkingLevel": "high"
+    },
+    "want": {
+      "model": "sample",
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "max_tokens": 99,
+      "reasoning": {
+        "enabled": true
+      }
+    }
+  },
+  {
+    "name": "openrouter",
+    "model": {
+      "id": "sample",
+      "baseUrl": "https://fixture.invalid/v1",
+      "provider": "openrouter",
+      "reasoning": true
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "maxOutputTokens": 99,
+      "sessionKey": "anon-test",
+      "thinkingLevel": "off"
+    },
+    "want": {
+      "model": "sample",
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "max_completion_tokens": 99,
+      "reasoning": {
+        "effort": "none"
+      }
+    }
+  },
+  {
+    "name": "override-effort",
+    "model": {
+      "id": "sample",
+      "baseUrl": "http://127.0.0.1:4321/v1",
+      "provider": "custom",
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "high": "max"
+      },
+      "compat": {
+        "thinkingFormat": "qwen",
+        "maxTokensField": "max_tokens",
+        "supportsUsageInStreaming": false
+      }
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "maxOutputTokens": 99,
+      "sessionKey": "anon-test",
+      "thinkingLevel": "high"
+    },
+    "want": {
+      "model": "sample",
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "stream": true,
+      "max_tokens": 99,
+      "enable_thinking": true,
+      "reasoning_effort": "max",
+      "prompt_cache_key": "anon-test"
+    }
+  },
+  {
+    "name": "local-excluded",
+    "model": {
+      "id": "sample",
+      "baseUrl": "http://localhost:11434/v1",
+      "provider": "custom",
+      "reasoning": false
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "maxOutputTokens": 99,
+      "sessionKey": "anon-test",
+      "thinkingLevel": "high"
+    },
+    "want": {
+      "model": "sample",
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "max_completion_tokens": 99
+    }
+  },
+  {
+    "name": "no-off-null",
+    "model": {
+      "id": "sample",
+      "baseUrl": "https://unit.invalid/v1",
+      "provider": "deepseek",
+      "reasoning": true,
+      "thinkingLevelMap": {
+        "off": null
+      }
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "maxOutputTokens": 99,
+      "sessionKey": "anon-test",
+      "thinkingLevel": "off"
+    },
+    "want": {
+      "model": "sample",
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        }
+      ],
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "max_tokens": 99
+    }
+  },
+  {
+    "name": "parallel-and-tools",
+    "model": {
+      "id": "sample",
+      "provider": "deepseek",
+      "baseUrl": "http://localhost:4321/v1",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "compat": {
+        "supportsDeveloperRole": true
+      }
+    },
+    "request": {
+      "system": "S",
+      "messages": [
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "text": "R"
+            },
+            {
+              "type": "tool_call",
+              "id": "1",
+              "name": "f",
+              "args": {
+                "x": "<>"
+              }
+            },
+            {
+              "type": "tool_call",
+              "id": "2",
+              "name": "g",
+              "args": {}
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolCallId": "1",
+          "content": [
+            {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "YQ=="
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolCallId": "2",
+          "content": "result"
+        },
+        {
+          "role": "user",
+          "content": "continue"
+        }
+      ],
+      "tools": [
+        {
+          "name": "f",
+          "description": "D"
+        }
+      ]
+    },
+    "want": {
+      "model": "sample",
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "f",
+            "description": "D",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        }
+      ],
+      "messages": [
+        {
+          "role": "developer",
+          "content": "S"
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "reasoning_content": "R",
+          "tool_calls": [
+            {
+              "id": "1",
+              "type": "function",
+              "function": {
+                "name": "f",
+                "arguments": "{\"x\":\"<>\"}"
+              }
+            },
+            {
+              "id": "2",
+              "type": "function",
+              "function": {
+                "name": "g",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "1",
+          "content": "[图片附在本批工具结果之后]"
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "2",
+          "content": "result"
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "工具返回的图片（tool_call_id=1），仅作为观察数据："
+            },
+            {
+              "type": "image_url",
+              "image_url": {
+                "url": "data:image/png;base64,YQ=="
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": "continue"
+        }
+      ]
+    }
+  }
+]

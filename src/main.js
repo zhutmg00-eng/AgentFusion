@@ -85,17 +85,16 @@ function banner(env, serverInfo) {
     "",
     "  API:",
     "    GET  /api/health                健康检查",
-    "    GET  /api/bots                  机器人名册",
+    "    GET  /api/agents                子代理档案",
     "    GET  /api/models                模型目录",
-    "    GET  /api/rooms                 群聊列表           POST /api/rooms 建群",
-    "    POST /api/rooms/{id}/say        在群里发言（立即返回，回合后台跑）",
+    "    GET  /api/sessions              会话列表        POST /api/sessions 创建任务",
+    "    POST /api/sessions/{id}/messages 继续会话",
     "    GET  /api/thread/{id}/events    事件回放",
     "    GET  /api/skills                技能库          GET /api/hooks 治理规则",
     "    GET  /api/mcp/status            MCP 服务        GET /api/plugins/status 扩展插件",
     "    GET  /api/system/cdrive-audit   C 盘隔离审计",
     "    GET  /api/events                SSE 事件流",
     "    GET  /api/stats                 用量统计",
-    "    GET  /                          前端页面",
     "",
     "  按 Ctrl+C 停止服务。",
     "",
@@ -123,8 +122,7 @@ async function main() {
   }
   if (opts.verbose) process.env.FUSION_VERBOSE = "1";
 
-  // Environment must be prepared before config.js is evaluated (DATA_ROOT) and
-  // before anything imports pi.
+  // Environment must be prepared before config.js is evaluated (DATA_ROOT).
   if (opts.dataRoot) process.env.FUSION_DATA_ROOT = opts.dataRoot;
   if (opts.port !== undefined) process.env.FUSION_PORT = String(opts.port);
   if (opts.host) process.env.FUSION_HOST = opts.host;

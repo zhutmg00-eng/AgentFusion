@@ -24,11 +24,11 @@ func inspector(m *Model, a Actions, extra ...s.Attr) {
 		s.Shrink(0),
 	}, extra...)
 	ui.Column().Style(attrs...).Children(func() {
-		ui.Tabs(m.Inspector, InspectorFiles.String(), InspectorContext.String()).Style(s.Shrink(0))
-		// 两页常驻、按标签隐藏（Hidden 不占位、不接收输入、保留内容）：切换标签不重建卡片，
+		ui.Tabs(m.Inspector, InspectorFiles.String(), InspectorContext.String(), InspectorChanges.String()).Style(s.Shrink(0))
+		// 三页常驻、按标签隐藏（Hidden 不占位、不接收输入、保留内容）：切换标签不重建卡片，
 		// 滚动位置也保留；ui.TabPanels 每次切换都会整页重建，卡片版式下会超出重建预算。
 		ui.Column().Role(ui.RoleTabPanel).Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
-			for i, page := range []func(){inspectorFilesPage(m, a), inspectorContextPage(m)} {
+			for i, page := range []func(){inspectorFilesPage(m, a), inspectorContextPage(m), inspectorChangesPage(m, a)} {
 				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).
 					Hidden(func() bool { return m.Inspector.Get() != i }).Children(page)
 			}
@@ -79,6 +79,7 @@ func inspectorFilesPage(m *Model, a Actions) func() {
 		}, slices.Equal[[]FileItem])
 
 		inspectorScroll(func() {
+			goalChecklistCard(m, a)
 			inspectorCard("交付物", components.IconDoc, components.Text2Color, func() int { return len(deliverables.Get()) }, func() {
 				fileList(deliverables, a)
 			})

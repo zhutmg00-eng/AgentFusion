@@ -8,12 +8,12 @@
  *   `disabled_toolsets` 末端严格减除（model_tools.py:349-354）。我们只取这三条内核语义。
  * - `posture` 对应 `_CODING_TOOLS`（toolsets.py:64）：同一批工具按「此刻在干什么」裁剪。
  *
- * 边界：不 import pi、不读盘、不联网、无副作用；只描述工具名，不创建实现（内置工具由 pi 提供，
+ * 边界：不读盘、不联网、无副作用；只描述工具名，不创建实现（内置工具由 src/kernel/tools/builtins 提供，
  * 任务文件/技能/记忆/子代理由 `src/harness/tools.js` 与 `src/harness/subagent.js` 挂载）；
- * 空工具集合法（`web`/`memory` 是占位）。
+ * 空工具集合法（`web` 是占位）。
  */
 
-/** pi 内置工具全集（覆盖 READ_ONLY_TOOLS 与常见文件/执行工具）。 */
+/** 内核内置工具全集（覆盖 READ_ONLY_TOOLS 与常见文件/执行工具）。 */
 export const CORE_TOOLS = Object.freeze(["read", "write", "edit", "bash", "powershell", "grep", "find", "ls"]);
 
 /** 工作区内置只读工具。 */
@@ -39,7 +39,7 @@ function ts(description, tools = [], includes = []) {
  * 命名工具集。
  *
  * 声明顺序就是「输出顺序」的兜底依据（见文件底的排序说明）：`read/write/edit…`
- * 等 pi 内置工具由 CORE_TOOLS 定序，群工具由这里首次出现的顺序定序。所以
+ * 等内置工具由 CORE_TOOLS 定序，群工具由这里首次出现的顺序定序。所以
  * `room` 必须排在 `room_files_*` 之前，输出才会是「成员 → 文件」的自然分组。
  *
  * 命名约定：工具集名不得与任何工具名重名——`disabled` 同时接受两者，重名会让
@@ -91,8 +91,7 @@ export const TOOLSETS = deepFreeze({
   // 记忆面：跨回合读写持久记忆（rooms/tools.js 的 memory 工具，src/memory.js 提供存储）。
   memory: ts("记忆面：跨回合读写持久记忆（room / bot / global 三级 scope，可检索、可审计）", ["memory"]),
 
-  // 占位：pi 侧暂无内置联网工具；接入搜索/MCP 后把名字补进这里。
-  web: ts("联网面：pi 侧暂无内置联网工具，预留占位（接入搜索/MCP 后填充）"),
+  web: ts("联网检索工具预留组"),
 
   // 动态扩展面：MCP 服务工具与扩展插件工具（由 McpManager / PluginManager 按会话权限动态挂载，
   // 静态 tools 为空数组以保持内置工具全集与声明序稳定）。
@@ -110,7 +109,7 @@ export function isDynamicToolset(name) {
 
 /**
  * 按 toolset 开关与只读约束过滤动态挂载的 MCP / Plugin 工具定义。
- * @param {object[]} tools pi ToolDefinition[]
+ * @param {object[]} tools ToolDefinition[]
  * @param {{ disabledToolsets?: string[], readOnly?: boolean }} [options]
  * @returns {object[]}
  */

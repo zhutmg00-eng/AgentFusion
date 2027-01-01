@@ -1,6 +1,6 @@
 /**
  * AgentFusion Kernel — P2 context: system prompt assembly
- * (contract docs/KERNEL_P2_P3_CONTRACT.md §P2-A.2).
+ * (contract docs/KERNEL.md).
  *
  * The prompt is assembled in a *stable* order on purpose: a byte-identical
  * prefix is what makes provider prefix-caching work, so parts keep insertion

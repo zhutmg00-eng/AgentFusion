@@ -89,6 +89,18 @@ func lastTurnAborted(ms []state.Message) bool {
 	return false
 }
 
+// asksView 把 client 层的挂起提问映射成视图模型（06-interactive-paradigms.md §1）。
+func asksView(list []client.Ask) []views.Ask {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]views.Ask, 0, len(list))
+	for _, a := range list {
+		out = append(out, views.Ask{ID: a.ID, Question: a.Question, Options: append([]string(nil), a.Options...), CreatedAt: a.CreatedAt})
+	}
+	return out
+}
+
 // readOnlyWireValue 把 summary 的 read_only 字段归一成范围字符串：
 // wire 形态是 false / null 或 "turn" / "session" / "preset"，布尔与字符串混用，
 // 只有字符串形态是实际生效的范围。
@@ -183,13 +195,15 @@ func sessionToStateSnapshot(s *client.Session) state.SessionSnapshot {
 
 // messageMeta 是 assistant 消息 meta 里本视图关心的字段。
 type messageMeta struct {
-	TurnID      string          `json:"turn_id"`
-	Model       string          `json:"model"`
-	MS          int             `json:"ms"`
-	Error       string          `json:"error"`
-	Aborted     bool            `json:"aborted"`
-	ChildStates []string        `json:"child_states"`
-	Timeline    []timelineEntry `json:"timeline"`
+	TurnID      string                     `json:"turn_id"`
+	Model       string                     `json:"model"`
+	MS          int                        `json:"ms"`
+	Error       string                     `json:"error"`
+	Aborted     bool                       `json:"aborted"`
+	ChildStates []string                   `json:"child_states"`
+	Timeline    []timelineEntry            `json:"timeline"`
+	Images      []client.MessageImage      `json:"images"`
+	References  []client.ResolvedReference `json:"references"`
 }
 
 // timelineEntry 是服务端持久时间线的一条（src/harness/session.js _handleTurnEvent）。
@@ -217,13 +231,43 @@ func parseMessageMeta(raw json.RawMessage) messageMeta {
 
 func messageBlocksWithRuns(m state.Message, runs map[string]subrunView) []views.Block {
 	base := "m" + strconv.Itoa(m.Seq) + ":"
+	meta := parseMessageMeta(m.Meta)
 	if strings.EqualFold(m.Speaker, "user") {
+		var imgs []views.MessageImage
+		for _, img := range meta.Images {
+			imgs = append(imgs, views.MessageImage{
+				FileID:      img.FileID,
+				Name:        img.Name,
+				MimeType:    img.MimeType,
+				Bytes:       img.Bytes,
+				Width:       img.Width,
+				Height:      img.Height,
+				SentToModel: img.SentToModel,
+			})
+		}
+		var refs []views.MessageReference
+		for _, rf := range meta.References {
+			refs = append(refs, views.MessageReference{
+				ID:          rf.ID,
+				Kind:        rf.Kind,
+				Label:       rf.Label,
+				Path:        rf.Path,
+				DisplayPath: rf.DisplayPath,
+				ArtifactID:  rf.ArtifactID,
+				Version:     rf.Version,
+				FileID:      rf.FileID,
+				StartLine:   rf.StartLine,
+				EndLine:     rf.EndLine,
+				LineCount:   rf.LineCount,
+				ContentHash: rf.ContentHash,
+			})
+		}
 		return []views.Block{{
 			ID: base + "user", Kind: views.KindText, User: true,
 			Status: views.StatusDone, Body: m.Content,
+			Images: imgs, References: refs,
 		}}
 	}
-	meta := parseMessageMeta(m.Meta)
 	var out []views.Block
 	for i, e := range meta.Timeline {
 		switch e.Type {
@@ -427,7 +471,7 @@ func summarizeApprovalInput(raw json.RawMessage) (target, detail string) {
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return "", ""
 	}
-	for _, key := range []string{"path", "file_path", "target", "url", "command", "cmd"} {
+	for _, key := range []string{"path", "file_path", "target", "url", "command", "cmd", "ref", "expression"} {
 		if v, ok := body[key].(string); ok && strings.TrimSpace(v) != "" {
 			target = strings.TrimSpace(v)
 			break
@@ -528,7 +572,19 @@ func detailSignature(d *views.SessionDetail) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "stopping:%t|", d.Stopping)
 	fmt.Fprintf(&sb, "review:%s:%d|", d.PendingArtifactID, d.PendingArtifactVersion)
-	fmt.Fprintf(&sb, "%s|%s|%s|%s|%s|%d|%s|%t|%s|%s|%+v|", d.ID, d.Title, d.Mode, d.ProjectName, d.Model, d.State, d.UpdatedAt, d.Truncated, d.ReadOnly, d.ProjectUnavailable, d.Usage)
+	fmt.Fprintf(&sb, "%s|%s|%s|%s|%s|%s|%d|%s|%t|%s|%s|%t|%t|%t|%+v|", d.ID, d.Title, d.Mode, d.ProjectID, d.ProjectName, d.Model, d.State, d.UpdatedAt, d.Truncated, d.ReadOnly, d.ProjectUnavailable, d.PlanMode, d.GoalMode, d.PlanPending, d.Usage)
+	for _, tc := range d.TurnChanges {
+		fmt.Fprintf(&sb, "tc:%s|%s|%s|%d|%d|%d;", tc.TurnID, tc.CaptureStatus, tc.SummaryState, tc.ControlledCount, tc.UnattributedCount, len(tc.Entries))
+	}
+	if gc := d.GoalChecklist; gc != nil {
+		fmt.Fprintf(&sb, "gc:%s|%t|%s|%d|%d|", gc.ContractStatus, gc.PlanDraftOnly, gc.Label, gc.Stale, len(gc.Items))
+		for _, it := range gc.Items {
+			fmt.Fprintf(&sb, "gi:%s|%s|%t|%s|%d;", it.ID, it.Status, it.Stale, it.Reason, len(it.Evidence))
+		}
+	}
+	for _, q := range d.Asks {
+		fmt.Fprintf(&sb, "ask:%s|", q.ID)
+	}
 	for _, f := range d.Inputs {
 		fmt.Fprintf(&sb, "i:%s|%s|%d|%s|%s;", f.ID, f.Name, f.Size, f.Status.Label(), f.UpdatedAt)
 	}
@@ -542,8 +598,8 @@ func detailSignature(d *views.SessionDetail) string {
 		if b.Kind == views.KindSubagent {
 			fmt.Fprintf(&sb, "run:%s|%s|%s|%v;", b.RunID, b.ParallelID, b.Body, b.Trace)
 		}
-		fmt.Fprintf(&sb, "b:%s|%d|%d|%d|%s|%s|%d|%t|%s|%s;",
-			b.ID, b.Kind, b.Status, b.Elapsed, b.Title, b.Target, len(b.Body), b.User, b.Model, b.Decision)
+		fmt.Fprintf(&sb, "b:%s|%d|%d|%d|%s|%s|%d|%t|%s|%s|%d|%d;",
+			b.ID, b.Kind, b.Status, b.Elapsed, b.Title, b.Target, len(b.Body), b.User, b.Model, b.Decision, len(b.Images), len(b.References))
 	}
 	return sb.String()
 }

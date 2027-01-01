@@ -1,7 +1,7 @@
 /**
  * Kernel P4 — handoff packets: the structured delegation contract.
  *
- * Contract: docs/KERNEL_P4_P5_CONTRACT.md §4.1. A {@link HandoffPacket} is what
+ * Contract: docs/KERNEL.md. A {@link HandoffPacket} is what
  * the parent hands to a child ("goal / context / constraints / deliverable /
  * acceptance criteria / artifacts / write-back mode") and what the crew ledger
  * persists on `agent_handoffs`. It is rendered into the child's prompt as a

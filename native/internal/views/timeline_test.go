@@ -139,21 +139,21 @@ func TestTimelineView(t *testing.T) {
 	}
 
 	// 合并步骤行：已完成步骤默认不在树里，点开后出现、收起后消失。
-	if tt.HasText("读取 web/js/settings.js") {
+	if tt.HasText("读取 native/internal/views/settings.go") {
 		t.Error("已完成的步骤默认应合并折叠")
 	}
 	if err := clickInTimeline(tt, "本回合步骤"); err != nil {
 		t.Fatalf("展开合并步骤: %v", err)
 	}
 	tt.Advance(400 * time.Millisecond)
-	if !tt.HasText("读取 web/js/settings.js") || !tt.HasText("收起") {
+	if !tt.HasText("读取 native/internal/views/settings.go") || !tt.HasText("收起") {
 		t.Fatalf("展开后应出现步骤: %q", tt.Texts())
 	}
 	if err := clickInTimeline(tt, "本回合步骤"); err != nil {
 		t.Fatalf("收起合并步骤: %v", err)
 	}
 	tt.Advance(400 * time.Millisecond)
-	if tt.HasText("读取 web/js/settings.js") {
+	if tt.HasText("读取 native/internal/views/settings.go") {
 		t.Error("收起后步骤仍在")
 	}
 

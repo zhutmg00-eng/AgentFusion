@@ -1,0 +1,866 @@
+[
+  {
+    "id": "case1",
+    "files": [
+      {
+        "path": "case1/source1.txt",
+        "values": [
+          1,
+          8,
+          15,
+          22,
+          29,
+          36,
+          43,
+          50,
+          57
+        ]
+      },
+      {
+        "path": "case1/source2.txt",
+        "values": [
+          12,
+          19,
+          26,
+          33,
+          40,
+          47,
+          54,
+          61,
+          68
+        ]
+      },
+      {
+        "path": "case1/source3.txt",
+        "values": [
+          23,
+          30,
+          37,
+          44,
+          51,
+          58,
+          65,
+          72,
+          79
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1080\n"
+  },
+  {
+    "id": "case2",
+    "files": [
+      {
+        "path": "case2/source1.txt",
+        "values": [
+          24,
+          31,
+          38,
+          45,
+          52,
+          59,
+          66,
+          73,
+          80
+        ]
+      },
+      {
+        "path": "case2/source2.txt",
+        "values": [
+          35,
+          42,
+          49,
+          56,
+          63,
+          70,
+          77,
+          84,
+          91
+        ]
+      },
+      {
+        "path": "case2/source3.txt",
+        "values": [
+          46,
+          53,
+          60,
+          67,
+          74,
+          81,
+          88,
+          95,
+          5
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1604\n"
+  },
+  {
+    "id": "case3",
+    "files": [
+      {
+        "path": "case3/source1.txt",
+        "values": [
+          47,
+          54,
+          61,
+          68,
+          75,
+          82,
+          89,
+          96,
+          6
+        ]
+      },
+      {
+        "path": "case3/source2.txt",
+        "values": [
+          58,
+          65,
+          72,
+          79,
+          86,
+          93,
+          3,
+          10,
+          17
+        ]
+      },
+      {
+        "path": "case3/source3.txt",
+        "values": [
+          69,
+          76,
+          83,
+          90,
+          97,
+          7,
+          14,
+          21,
+          28
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1546\n"
+  },
+  {
+    "id": "case4",
+    "files": [
+      {
+        "path": "case4/source1.txt",
+        "values": [
+          70,
+          77,
+          84,
+          91,
+          1,
+          8,
+          15,
+          22,
+          29
+        ]
+      },
+      {
+        "path": "case4/source2.txt",
+        "values": [
+          81,
+          88,
+          95,
+          5,
+          12,
+          19,
+          26,
+          33,
+          40
+        ]
+      },
+      {
+        "path": "case4/source3.txt",
+        "values": [
+          92,
+          2,
+          9,
+          16,
+          23,
+          30,
+          37,
+          44,
+          51
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1100\n"
+  },
+  {
+    "id": "case5",
+    "files": [
+      {
+        "path": "case5/source1.txt",
+        "values": [
+          93,
+          3,
+          10,
+          17,
+          24,
+          31,
+          38,
+          45,
+          52
+        ]
+      },
+      {
+        "path": "case5/source2.txt",
+        "values": [
+          7,
+          14,
+          21,
+          28,
+          35,
+          42,
+          49,
+          56,
+          63
+        ]
+      },
+      {
+        "path": "case5/source3.txt",
+        "values": [
+          18,
+          25,
+          32,
+          39,
+          46,
+          53,
+          60,
+          67,
+          74
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1042\n"
+  },
+  {
+    "id": "case6",
+    "files": [
+      {
+        "path": "case6/source1.txt",
+        "values": [
+          19,
+          26,
+          33,
+          40,
+          47,
+          54,
+          61,
+          68,
+          75
+        ]
+      },
+      {
+        "path": "case6/source2.txt",
+        "values": [
+          30,
+          37,
+          44,
+          51,
+          58,
+          65,
+          72,
+          79,
+          86
+        ]
+      },
+      {
+        "path": "case6/source3.txt",
+        "values": [
+          41,
+          48,
+          55,
+          62,
+          69,
+          76,
+          83,
+          90,
+          97
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1566\n"
+  },
+  {
+    "id": "case7",
+    "files": [
+      {
+        "path": "case7/source1.txt",
+        "values": [
+          42,
+          49,
+          56,
+          63,
+          70,
+          77,
+          84,
+          91,
+          1
+        ]
+      },
+      {
+        "path": "case7/source2.txt",
+        "values": [
+          53,
+          60,
+          67,
+          74,
+          81,
+          88,
+          95,
+          5,
+          12
+        ]
+      },
+      {
+        "path": "case7/source3.txt",
+        "values": [
+          64,
+          71,
+          78,
+          85,
+          92,
+          2,
+          9,
+          16,
+          23
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1508\n"
+  },
+  {
+    "id": "case8",
+    "files": [
+      {
+        "path": "case8/source1.txt",
+        "values": [
+          65,
+          72,
+          79,
+          86,
+          93,
+          3,
+          10,
+          17,
+          24
+        ]
+      },
+      {
+        "path": "case8/source2.txt",
+        "values": [
+          76,
+          83,
+          90,
+          97,
+          7,
+          14,
+          21,
+          28,
+          35
+        ]
+      },
+      {
+        "path": "case8/source3.txt",
+        "values": [
+          87,
+          94,
+          4,
+          11,
+          18,
+          25,
+          32,
+          39,
+          46
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1256\n"
+  },
+  {
+    "id": "case9",
+    "files": [
+      {
+        "path": "case9/source1.txt",
+        "values": [
+          88,
+          95,
+          5,
+          12,
+          19,
+          26,
+          33,
+          40,
+          47
+        ]
+      },
+      {
+        "path": "case9/source2.txt",
+        "values": [
+          2,
+          9,
+          16,
+          23,
+          30,
+          37,
+          44,
+          51,
+          58
+        ]
+      },
+      {
+        "path": "case9/source3.txt",
+        "values": [
+          13,
+          20,
+          27,
+          34,
+          41,
+          48,
+          55,
+          62,
+          69
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1004\n"
+  },
+  {
+    "id": "case10",
+    "files": [
+      {
+        "path": "case10/source1.txt",
+        "values": [
+          14,
+          21,
+          28,
+          35,
+          42,
+          49,
+          56,
+          63,
+          70
+        ]
+      },
+      {
+        "path": "case10/source2.txt",
+        "values": [
+          25,
+          32,
+          39,
+          46,
+          53,
+          60,
+          67,
+          74,
+          81
+        ]
+      },
+      {
+        "path": "case10/source3.txt",
+        "values": [
+          36,
+          43,
+          50,
+          57,
+          64,
+          71,
+          78,
+          85,
+          92
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1431\n"
+  },
+  {
+    "id": "case11",
+    "files": [
+      {
+        "path": "case11/source1.txt",
+        "values": [
+          37,
+          44,
+          51,
+          58,
+          65,
+          72,
+          79,
+          86,
+          93
+        ]
+      },
+      {
+        "path": "case11/source2.txt",
+        "values": [
+          48,
+          55,
+          62,
+          69,
+          76,
+          83,
+          90,
+          97,
+          7
+        ]
+      },
+      {
+        "path": "case11/source3.txt",
+        "values": [
+          59,
+          66,
+          73,
+          80,
+          87,
+          94,
+          4,
+          11,
+          18
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1664\n"
+  },
+  {
+    "id": "case12",
+    "files": [
+      {
+        "path": "case12/source1.txt",
+        "values": [
+          60,
+          67,
+          74,
+          81,
+          88,
+          95,
+          5,
+          12,
+          19
+        ]
+      },
+      {
+        "path": "case12/source2.txt",
+        "values": [
+          71,
+          78,
+          85,
+          92,
+          2,
+          9,
+          16,
+          23,
+          30
+        ]
+      },
+      {
+        "path": "case12/source3.txt",
+        "values": [
+          82,
+          89,
+          96,
+          6,
+          13,
+          20,
+          27,
+          34,
+          41
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1315\n"
+  },
+  {
+    "id": "case13",
+    "files": [
+      {
+        "path": "case13/source1.txt",
+        "values": [
+          83,
+          90,
+          97,
+          7,
+          14,
+          21,
+          28,
+          35,
+          42
+        ]
+      },
+      {
+        "path": "case13/source2.txt",
+        "values": [
+          94,
+          4,
+          11,
+          18,
+          25,
+          32,
+          39,
+          46,
+          53
+        ]
+      },
+      {
+        "path": "case13/source3.txt",
+        "values": [
+          8,
+          15,
+          22,
+          29,
+          36,
+          43,
+          50,
+          57,
+          64
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1063\n"
+  },
+  {
+    "id": "case14",
+    "files": [
+      {
+        "path": "case14/source1.txt",
+        "values": [
+          9,
+          16,
+          23,
+          30,
+          37,
+          44,
+          51,
+          58,
+          65
+        ]
+      },
+      {
+        "path": "case14/source2.txt",
+        "values": [
+          20,
+          27,
+          34,
+          41,
+          48,
+          55,
+          62,
+          69,
+          76
+        ]
+      },
+      {
+        "path": "case14/source3.txt",
+        "values": [
+          31,
+          38,
+          45,
+          52,
+          59,
+          66,
+          73,
+          80,
+          87
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1296\n"
+  },
+  {
+    "id": "case15",
+    "files": [
+      {
+        "path": "case15/source1.txt",
+        "values": [
+          32,
+          39,
+          46,
+          53,
+          60,
+          67,
+          74,
+          81,
+          88
+        ]
+      },
+      {
+        "path": "case15/source2.txt",
+        "values": [
+          43,
+          50,
+          57,
+          64,
+          71,
+          78,
+          85,
+          92,
+          2
+        ]
+      },
+      {
+        "path": "case15/source3.txt",
+        "values": [
+          54,
+          61,
+          68,
+          75,
+          82,
+          89,
+          96,
+          6,
+          13
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1626\n"
+  },
+  {
+    "id": "case16",
+    "files": [
+      {
+        "path": "case16/source1.txt",
+        "values": [
+          55,
+          62,
+          69,
+          76,
+          83,
+          90,
+          97,
+          7,
+          14
+        ]
+      },
+      {
+        "path": "case16/source2.txt",
+        "values": [
+          66,
+          73,
+          80,
+          87,
+          94,
+          4,
+          11,
+          18,
+          25
+        ]
+      },
+      {
+        "path": "case16/source3.txt",
+        "values": [
+          77,
+          84,
+          91,
+          1,
+          8,
+          15,
+          22,
+          29,
+          36
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1374\n"
+  },
+  {
+    "id": "case17",
+    "files": [
+      {
+        "path": "case17/source1.txt",
+        "values": [
+          78,
+          85,
+          92,
+          2,
+          9,
+          16,
+          23,
+          30,
+          37
+        ]
+      },
+      {
+        "path": "case17/source2.txt",
+        "values": [
+          89,
+          96,
+          6,
+          13,
+          20,
+          27,
+          34,
+          41,
+          48
+        ]
+      },
+      {
+        "path": "case17/source3.txt",
+        "values": [
+          3,
+          10,
+          17,
+          24,
+          31,
+          38,
+          45,
+          52,
+          59
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1025\n"
+  },
+  {
+    "id": "case18",
+    "files": [
+      {
+        "path": "case18/source1.txt",
+        "values": [
+          4,
+          11,
+          18,
+          25,
+          32,
+          39,
+          46,
+          53,
+          60
+        ]
+      },
+      {
+        "path": "case18/source2.txt",
+        "values": [
+          15,
+          22,
+          29,
+          36,
+          43,
+          50,
+          57,
+          64,
+          71
+        ]
+      },
+      {
+        "path": "case18/source3.txt",
+        "values": [
+          26,
+          33,
+          40,
+          47,
+          54,
+          61,
+          68,
+          75,
+          82
+        ]
+      }
+    ],
+    "expected": "rows=27;total=1161\n"
+  }
+]

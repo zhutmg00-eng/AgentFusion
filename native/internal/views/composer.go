@@ -26,22 +26,6 @@ func serverReadOnlyLabel(wire string) string {
 	}
 }
 
-// chatEnterToSubmit 给多行输入框装上与会话输入区同一套 Enter 语义：
-// Enter 发送、Shift+Enter / Ctrl+Enter 交给默认行为（换行 / 提交），
-// 输入法组合期间 Enter 不发送（MYGO_SCREENS §1；新对话页与会话页共用）。
-func chatEnterToSubmit(ta *ui.TextAreaElement, submit func()) {
-	ta.OnTextKey(func(k ui.TextKey) bool {
-		if k.Key != ui.KeyEnter || k.Mods&ui.Shift != 0 || k.Mods&ui.Ctrl != 0 {
-			return false
-		}
-		if ta != nil && ta.Composing() {
-			return false
-		}
-		submit()
-		return true
-	})
-}
-
 // 项目与紧凑强度共用原生 Select 的键盘操作和焦点行为。
 var composerMenu = s.Of(s.MinWidth(0), s.Height(components.ControlHeight), s.PaddingX(components.SpaceS), s.Gap(components.SpaceS), s.Radius(components.RadiusControl), s.BorderWidth(0), s.Background(s.Transparent), s.TextColor(components.Text2Color), s.FontSize(components.FontSizeBody),
 	ui.Animate(components.TrInteractive), s.Hover(s.Background(components.SubtleColor)), s.Pressed(s.Background(components.SubtlePressedColor)))
@@ -65,8 +49,18 @@ func composerToolbar(m *Model, a Actions, first bool, enabled *ui.Memo[bool], su
 					a.OnPickAttachments()
 				}
 			}).Tooltip("添加参考资料（最多 3 份）").Disabled(func() bool { return len(m.NewTaskInputs.Get()) >= MaxAttachments || m.NewTaskSubmitting.Get() })
+			if a.OnPickImages != nil {
+				components.IconButton("添加图片", components.IconAttach, func() {
+					a.OnPickImages()
+				}).Tooltip("添加 PNG/JPEG 图片（或 Ctrl+V / 拖入）").Disabled(func() bool { return len(m.DraftImages.Get()) >= MaxDraftImages || m.NewTaskSubmitting.Get() })
+			}
 			newTaskProjectSelect(m)
 		} else {
+			if a.OnPickImages != nil {
+				components.IconButton("添加图片", components.IconAttach, func() {
+					a.OnPickImages()
+				}).Tooltip("添加 PNG/JPEG 图片（或 Ctrl+V / 拖入）").Disabled(func() bool { return running.Get() || len(m.DraftImages.Get()) >= MaxDraftImages })
+			}
 			name := func() string {
 				if d := m.Detail.Get(); d != nil && d.ProjectName != "" {
 					return d.ProjectName
@@ -83,6 +77,10 @@ func composerToolbar(m *Model, a Actions, first bool, enabled *ui.Memo[bool], su
 		label := "本轮思考强度"
 		if first {
 			label = "思考强度"
+		}
+		// 新对话右侧参数组：模型（默认值，创建即生效）在强度左侧。
+		if first {
+			newTaskModelSelect(m, a)
 		}
 		ui.Show(compact, func() {
 			val := ui.NewSignal(m.Effort.Peek().String())
@@ -136,7 +134,9 @@ func sessionComposer(m *Model, a Actions) {
 	running := ui.NewMemo(func() bool { return m.Detail.Get().Running() })
 	draft := m.messageDraft()
 	canSubmit := ui.NewMemo(func() bool {
-		return draft.Get().valid() && (!running.Get() || !m.Detail.Get().Stopping)
+		d := draft.Get()
+		hasMedia := !running.Get() && (len(m.DraftImages.Get()) > 0 || len(m.DraftRefs.Get()) > 0)
+		return (d.valid() || hasMedia) && (!running.Get() || (!m.Detail.Get().Stopping && !parseCommands(d.text).hasMode()))
 	})
 
 	var ta *ui.TextAreaElement
@@ -145,6 +145,35 @@ func sessionComposer(m *Model, a Actions) {
 			return
 		}
 		d := draft.Peek()
+		imgs := slices.Clone(m.DraftImages.Peek())
+		refs := slices.Clone(m.DraftRefs.Peek())
+		if !running.Peek() && len(imgs) > 0 {
+			targetModel := m.TargetModelID(false)
+			if m.ModelKnownTextOnly(targetModel) {
+				m.VisionChoice.Set(&VisionChoiceState{
+					TargetModel:  targetModel,
+					VisionModels: m.VisionModels(),
+					HasText:      d.valid() || len(refs) > 0,
+					IsNewTask:    false,
+					SubmitReq: MessageSubmit{
+						Text:       d.text,
+						Markdown:   d.markdown,
+						Images:     imgs,
+						References: refs,
+					},
+				})
+				return
+			}
+		}
+		if a.OnSubmitFull != nil && (len(imgs) > 0 || len(refs) > 0 || a.OnSubmit == nil) {
+			a.OnSubmitFull(MessageSubmit{
+				Text:       d.text,
+				Markdown:   d.markdown,
+				Images:     imgs,
+				References: refs,
+			})
+			return
+		}
 		if a.OnSubmit != nil {
 			a.OnSubmit(d.text, d.markdown)
 		}
@@ -156,11 +185,13 @@ func sessionComposer(m *Model, a Actions) {
 	}
 
 	ui.Column().Style(s.Gap(components.SpaceXSPlus), s.Shrink(0), s.MinWidth(0)).Children(func() {
-		composerSurface(&ta, func() {
-			ta = ui.TextArea(m.Draft).Lines(1, 6).Placeholder("继续这个话题…").OnPaste(m.pasteMarkdown).OnSubmit(submit)
+		composerDropSurface(m, a, &ta, func() {
+			ta = ui.TextArea(m.Draft).Lines(1, 6).Placeholder("继续这个话题，输入 / 查看命令，@ 引用文件或 Ctrl+V 粘贴截图…").
+				OnPaste(func(text string) bool { return handleComposerPaste(m, a, text) }).OnSubmit(submit)
 			ta.Label("补充要求")
-			chatEnterToSubmit(ta, submit)
 			ta.Style(s.MinHeight(composerInputMinHeight), s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightInput), s.MarginTop(components.SpaceM), s.MarginBottom(components.SpaceXS), s.Padding(0, components.SpaceXL), s.Background(s.Transparent), s.TextColor(components.TextColor), s.BorderWidth(0), s.Width(s.Fill))
+			composerCommandAndMentionMenu(m, a, ta, false, submit, running.Get)
+			draftMediaStrip(m, a, false)
 			ui.Show(func() bool { return draft.Get().markdown != "" }, func() { ui.Column().Style(s.PaddingX(components.SpaceL)).Children(func() { markdownChip(m, draft) }) })
 			composerToolbar(m, a, false, canSubmit, submit, stop)
 		})
@@ -180,7 +211,11 @@ func composerStatusBar(m *Model) {
 		if d.Stopping {
 			out = append(out, "正在停止…")
 		} else if d.Running() {
-			out = append(out, "Enter 插话，当前步骤结束后生效")
+			if parseCommands(m.Draft.Get()).hasMode() {
+				out = append(out, "本轮结束后可发送模式命令")
+			} else {
+				out = append(out, "Enter 插话，当前步骤结束后生效")
+			}
 		}
 		if p := d.Usage.Percent(); p >= 0 {
 			out = append(out, "上下文 "+itoa(p)+"%")

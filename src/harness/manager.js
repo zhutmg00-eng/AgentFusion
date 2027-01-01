@@ -20,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DIRS, assertNotC } from "../config.js";
 import { createLogger } from "../log.js";
+import { sanitizeSessionName } from "../automation/browser.js";
 import { HarnessSession } from "./session.js";
 import { DEFAULT_PRESET_KEY, getPreset } from "./presets.js";
 import { kernelDbPath } from "./kernel_backend.js";
@@ -224,6 +225,8 @@ export class HarnessManager {
       watchdog_timeout_ms: 120_000,
       ...(input.settings && typeof input.settings === "object" ? input.settings : {}),
     };
+    // 审批与验收绑定只由服务端生成，创建请求不能预置批准状态。
+    delete settings.workbench;
     if (input.promptless === true) settings.promptless = true;
     const record = {
       session_id: sessionId,
@@ -237,7 +240,7 @@ export class HarnessManager {
       status: "active",
       state: "idle",
       error: null,
-      model: null,
+      model: input.model ? String(input.model) : null,
       settings,
       created_at: stamp,
       updated_at: stamp,
@@ -366,6 +369,17 @@ export class HarnessManager {
     }
     // 立即取消该会话的辅助任务（标题/回顾/复盘），防止删除过程中或删除后回写。
     try { this.aux?.onSessionGone?.(id); } catch (err) { log.warn("aux onSessionGone failed:", err?.message || err); }
+
+    // 关闭该会话专属的浏览器会话（sessionKey 与 runner.js 挂载处的 `${sessionId}-main`
+    // 一致；pwcli 进程无空闲回收，不关会一直活到服务关停）。只在删除时关——runner
+    // 重建（PATCH 设置）不在此列，避免会话中途丢 cookies/登录态。
+    try {
+      const browser = this.automation?.browser;
+      const name = sanitizeSessionName(`${id}-main`);
+      if (browser && (session?.settings.allow_browser || browser.sessions?.has(name) || browser.opening?.has(name))) {
+        void browser.close(name).catch(err => log.warn("close browser session failed:", err?.message || err));
+      }
+    } catch (err) { log.warn("close browser session on delete failed:", err?.message || err); }
 
     if (mode === "delete" && artMgr) {
       const del = artMgr.deleteSnapshotDirectories(removedArtifacts);

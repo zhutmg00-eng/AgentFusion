@@ -1,6 +1,6 @@
 /**
  * Kernel P3 — task runtime public surface.
- * Contract: docs/KERNEL_P2_P3_CONTRACT.md §P3.
+ * Contract: docs/KERNEL.md.
  */
 export { TaskStore } from "./store.js";
 export {

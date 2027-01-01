@@ -1,10 +1,9 @@
 /**
- * Skills: discover `SKILL.md` packages and expose them as (a) pi skills mounted
- * through the resource loader and (b) room tools (`skill_list` / `skill_invoke`).
+ * Discover skill packages for the prompt index and skill_list / skill_invoke.
  *
  * Scanned locations (first hit wins for a duplicate name):
  *   1. `<DATA>/.fusion/skills`          — user/room skills (also seeded here)
- *   2. `<DATA>/agents/_shared/skills`   — pi agentDir skills
+ *   2. `<DATA>/agents/_shared/skills`   — shared skills
  *   3. `<repo>/.pi-agent/skills`        — optional repo-local defaults
  *   4. `src/skills/builtin`            — read-only shipped workflows
  *
@@ -75,7 +74,7 @@ function readSkillFile(skillFile, sourceDir) {
     const { meta, body } = parseFrontmatter(text);
     const name = String(meta.name || path.basename(path.dirname(skillFile))).trim();
     const description = String(meta.description || "").trim();
-    if (!name || !description) return null; // pi ignores undescribed skills too
+    if (!name || !description) return null;
     return {
       name,
       description,

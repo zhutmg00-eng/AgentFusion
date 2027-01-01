@@ -114,7 +114,7 @@ test("GET /api/sessions/:id/messages pages history backwards; POST on the same p
   assert.equal(summary.state, "idle");
 });
 
-test("fs/promises rewrite keeps preview / artifact / static behaviour identical", { timeout: 30_000 }, async (t) => {
+test("API serves previews and artifacts but no static pages", { timeout: 30_000 }, async (t) => {
   const server = await startServer({ host: "127.0.0.1", port: 0, skipGateway: true });
   t.after(() => server.close());
   const http = client(server);
@@ -163,14 +163,9 @@ test("fs/promises rewrite keeps preview / artifact / static behaviour identical"
   assert.equal(raw.headers.get("content-type"), "image/png");
   assert.equal((await http("/api/sessions/fs-async/artifacts/nope1234/download")).status, 404);
 
-  // Static hosting (now async): index, favicon and 404s.
-  const index = await fetch(`${server.url}/`);
-  assert.equal(index.status, 200);
-  assert.match(index.headers.get("content-type") || "", /text\/html/);
-  const favicon = await fetch(`${server.url}/favicon.ico`);
-  assert.equal(favicon.status, 200);
-  assert.match(favicon.headers.get("content-type") || "", /image\//);
-  assert.equal((await fetch(`${server.url}/static/no-such-file.js`)).status, 404);
+  for (const p of ["/", "/index.html", "/favicon.ico", "/static/js/app.js", "/static/app.css", "/web/index.html"]) {
+    assert.equal((await fetch(server.url + p)).status, 404, p);
+  }
   const traversal = await fetch(`${server.url}/static/..%2F..%2Fpackage.json`);
   assert.ok([400, 403, 404].includes(traversal.status), `traversal must not serve the file, got ${traversal.status}`);
 });

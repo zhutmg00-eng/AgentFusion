@@ -17,10 +17,26 @@ type Actions struct {
 	// OnSubmit 提交追问（或在未提供 OnCreateTask 时提交新任务）。
 	// 只有服务端受理成功后，调用方才 ClearDraft。
 	OnSubmit func(text, markdown string)
-	// OnCreateTask 提交新任务表单（含预设、项目、标题、资料条、思考强度）。
+	// OnSubmitFull 提交携带图片 / `@` 引用 / 视觉策略或重确认标记的追问（AF01 / AF02）。
+	OnSubmitFull func(req MessageSubmit)
+	// OnCreateTask 提交新任务表单（含预设、项目、标题、资料条、思考强度、图片与引用）。
 	OnCreateTask func(req NewTaskSubmit)
 	// OnPickAttachments 打开系统文件对话框选择并校验参考资料。
 	OnPickAttachments func()
+	// OnPickImages 打开系统文件对话框选择 PNG/JPEG 图片附件（AF01）。
+	OnPickImages func()
+	// OnAddImageFiles 异步读取并校验拖入或剪贴板复制的 PNG/JPEG 文件路径（AF01，视图不做磁盘 I/O）。
+	OnAddImageFiles func(paths []string)
+	// LoadSessionImageThumb 加载已发送会话图片的缩略图或预览图，重启后可回看（AF01）。
+	LoadSessionImageThumb func(ctx context.Context, sessionID, fileID string) *ui.Bitmap
+	// SearchReferences 搜索 `@` 候选材料（项目文件、会话文件、已交付产物版本）（AF02）。
+	SearchReferences func(ctx context.Context, projectID, sessionID, query string) ([]ReferenceCandidate, error)
+	// ResolveReference 校验并锁定一条 `@` 引用的行范围与内容摘要（AF02）。
+	ResolveReference func(ctx context.Context, projectID, sessionID string, ref DraftReference) (DraftReference, error)
+	// OnOpenDiff 打开本轮项目改动的逐行对比弹窗（AF03）。
+	OnOpenDiff func(turnID, entryID string)
+	// OnRevalidateGoal 把某条 Goal 验收标准标记为过期需重新验证（AF04）。
+	OnRevalidateGoal func(criterionID string)
 	// OnStop 停止当前回合（需要从快照取得 turn_id，由入口决定）。
 	OnStop func()
 	// OnAccept 验收当前会话。
@@ -37,6 +53,15 @@ type Actions struct {
 	OnSelectSession func(id string)
 	// OnSelectProject 项目筛选变化（模型已改好，入口可按需刷新）。
 	OnSelectProject func(id string)
+	// OnAddProject 打开系统文件夹选择框，把选中的本地文件夹注册为项目
+	//（POST /api/projects）。取消选择没有副作用；结果写入模型的
+	// WorkbenchNotice / WorkbenchError 反馈信号。
+	OnAddProject func()
+	// OnAnswerAsk 回答一条挂起的 ask_user 提问（POST /api/sessions/:id/asks/:askId/answer），
+	// 答案注入原回合，问题消失时释放对应草稿。
+	OnAnswerAsk func(askID, text string)
+	// OnApprovePlan 提交当前展示的计划版本并启动执行。
+	OnApprovePlan func()
 	// OnRefresh 重试连接或重新拉取快照。
 	OnRefresh func()
 	// OnOpenSettings 打开设置（默认打开模型连接区）。

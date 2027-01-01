@@ -1,7 +1,7 @@
 /**
  * Kernel P3 — TaskManager: the scheduling and control plane of the task runtime.
  *
- * Contract: docs/KERNEL_P2_P3_CONTRACT.md §P3 I4. One manager owns:
+ * Contract: docs/KERNEL.md. One manager owns:
  *
  *   - the task cap (`maxTasks`, counting `created` + `running`),
  *   - the concurrency queue (`maxConcurrency`; queued tasks stay `created`),

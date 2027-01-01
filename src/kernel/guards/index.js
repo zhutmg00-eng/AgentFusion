@@ -1,7 +1,7 @@
 /**
  * Kernel P2 — safety guards (loop guard + approval gate + output clamp/spool).
  *
- * Contract: docs/KERNEL_P2_P3_CONTRACT.md §P2-B. The backend injects
+ * Contract: docs/KERNEL.md. The backend injects
  * these hooks for main and delegated turns alike.
  *
  *   guard({ tool, args, callId, signal, context }) → { allow, reason? }

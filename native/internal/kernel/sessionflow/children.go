@@ -1,0 +1,217 @@
+package sessionflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"agentfusion/native/internal/kernel/gateway"
+	"agentfusion/native/internal/kernel/orchestration"
+	"agentfusion/native/internal/kernel/persistence"
+	"agentfusion/native/internal/kernel/turn"
+)
+
+const childrenMarker = "agentfusion/go-pilot-children-format-v1"
+
+type childService struct {
+	db        *persistence.DB
+	manager   *orchestration.Manager
+	workspace string
+}
+
+func markerOK(d *persistence.DB) bool {
+	entries, e := d.Branch(childrenMarker, nil, false)
+	if e != nil || len(entries) != 1 {
+		return false
+	}
+	var meta struct {
+		Schema int
+		Name   string
+	}
+	return entries[0].ID == "format-v1" && entries[0].Kind == "pilot_format" && json.Unmarshal(entries[0].Payload, &meta) == nil && meta.Schema == 1 && meta.Name == childrenMarker
+}
+func openChildren(root, workspace string, g *gateway.Gateway) (*childService, error) {
+	if g == nil || !filepath.IsAbs(root) || !strings.EqualFold(filepath.Clean(workspace), filepath.Join(root, "workspace")) {
+		return nil, errors.New("invalid child pilot root")
+	}
+	dir := filepath.Join(root, "data")
+	real, e := filepath.EvalSymlinks(dir)
+	if e != nil || !strings.EqualFold(real, dir) {
+		return nil, errors.New("ambiguous child ledger directory")
+	}
+	f := filepath.Join(dir, "go-pilot-children.db")
+	fresh := false
+	file, e := os.OpenFile(f, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if e == nil {
+		fresh = true
+		if e = file.Close(); e != nil {
+			return nil, e
+		}
+	} else if !errors.Is(e, os.ErrExist) {
+		return nil, e
+	} else {
+		fi, e := os.Lstat(f)
+		if e != nil || !fi.Mode().IsRegular() {
+			return nil, errors.New("invalid child ledger")
+		}
+		ro, e := persistence.OpenReadOnly(f)
+		if e != nil {
+			return nil, e
+		}
+		valid := markerOK(ro)
+		if ce := ro.Close(); ce != nil {
+			return nil, ce
+		}
+		if !valid {
+			return nil, errors.New("refusing unmarked child ledger")
+		}
+	}
+	db, e := persistence.OpenExclusive(f)
+	if e != nil {
+		return nil, e
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			db.Close()
+		}
+	}()
+	if !fresh && !markerOK(db) {
+		return nil, errors.New("child ledger identity changed")
+	}
+	if e = db.MigrateKernel(); e != nil {
+		return nil, e
+	}
+	if fresh {
+		if e = db.CreateSession(childrenMarker, "", "", nil, now()); e != nil {
+			return nil, e
+		}
+		raw, _ := json.Marshal(M{"schema": 1, "name": childrenMarker})
+		if e = db.AppendEntries(childrenMarker, []persistence.EntryInput{{ID: "format-v1", Kind: "pilot_format", CreatedAt: now(), Payload: raw}}, now()); e != nil {
+			return nil, e
+		}
+	}
+	w := orchestration.NativeWorker{Journal: func(c context.Context, k orchestration.Child) (turn.Journal, error) {
+		if err := c.Err(); err != nil {
+			return nil, err
+		}
+		return &childJournal{db: db, child: k}, nil
+	}, Stream: func(c context.Context, k orchestration.Child, req M, emit func(M) error) error {
+		if k.Model != "pilot-chat" || req["modelId"] != "pilot-chat" || !k.ReadOnly {
+			return errors.New("unapproved child model or write scope")
+		}
+		return g.Stream(c, req, emit)
+	}}
+	lanes := map[string]orchestration.Lane{}
+	for _, n := range []string{"worker", "explore", "researcher", "reviewer"} {
+		lanes[n] = orchestration.Lane{ReadOnly: true, Allowed: []string{"read", "ls"}, MaxSteps: 6, Model: "pilot-chat", System: "仅检查本机合成试验工作区。只读；根据实际工具结果作答；不可委派。"}
+	}
+	m, e := orchestration.New(db, lanes, 4, w.Run)
+	if e != nil {
+		return nil, e
+	}
+	if e = m.EnableSprint(filepath.Join(dir, "go-pilot-sprints")); e != nil {
+		return nil, e
+	}
+	ok = true
+	return &childService{db: db, manager: m, workspace: workspace}, nil
+}
+func (c *childService) Close() error {
+	if c == nil || c.db == nil {
+		return nil
+	}
+	return c.db.Close()
+}
+func (c *childService) Spec() M {
+	job := M{"type": "object", "properties": M{"agent": M{"type": "string", "enum": []string{"worker", "explore", "researcher", "reviewer"}}, "task": M{"type": "string"}, "handoff": M{"type": "object"}}, "required": []string{"task"}, "additionalProperties": false}
+	items := M{"type": "array", "maxItems": 8, "items": job}
+	return spec("subagent", "委派只读合成子任务；task、并行 tasks 或顺序 chain 仅选其一。", M{"task": M{"type": "string"}, "agent": M{"type": "string"}, "handoff": M{"type": "object"}, "tasks": items, "chain": items})
+}
+func (c *childService) Run(ctx context.Context, sid, tid string, readonly bool, call M) M {
+	if call["name"] != "subagent" || s(call["id"]) == "" {
+		return toolResult(call, "invalid subagent identity", true)
+	}
+	p := orchestration.Parent{ProjectID: c.workspace, SessionID: sid, TurnID: tid, Root: c.workspace, Model: "pilot-chat", Allowed: []string{"subagent", "read", "ls"}, ReadOnly: readonly, MaxSteps: 32}
+	out, e := c.manager.Run(ctx, p, s(call["id"]), o(call["args"]))
+	if e != nil {
+		return toolResult(call, e.Error(), true)
+	}
+	v := out.ToolResult()
+	v["toolCallId"], v["toolName"] = call["id"], call["name"]
+	return v
+}
+
+type childJournal struct {
+	db    *persistence.DB
+	child orchestration.Child
+}
+
+func (j *childJournal) Begin(ctx context.Context, tid string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if tid != j.child.ID {
+		return errors.New("child turn mismatch")
+	}
+	if e := j.db.CreateSession(j.child.SessionID, j.child.Root, j.child.Model, nil, now()); e != nil {
+		return e
+	}
+	raw, _ := json.Marshal(M{"turnId": tid})
+	return j.db.AppendEntries(j.child.SessionID, []persistence.EntryInput{{ID: "start:" + tid, Kind: "turn_start", CreatedAt: now(), Payload: raw}}, now())
+}
+func (j *childJournal) Append(ctx context.Context, tid string, ms []M) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if tid != j.child.ID {
+		return errors.New("child turn mismatch")
+	}
+	entries := make([]persistence.EntryInput, 0, len(ms))
+	for _, m := range ms {
+		raw, e := json.Marshal(M{"message": m})
+		if e != nil {
+			return e
+		}
+		entries = append(entries, persistence.EntryInput{ID: id("child-msg-"), Kind: "message", CreatedAt: now(), Payload: raw})
+	}
+	return j.db.AppendEntries(j.child.SessionID, entries, now())
+}
+func (j *childJournal) History(ctx context.Context) ([]M, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	es, e := j.db.Branch(j.child.SessionID, nil, true)
+	if e != nil {
+		return nil, e
+	}
+	ms := []M{}
+	for _, v := range es {
+		if v.Kind != "message" {
+			continue
+		}
+		var p struct {
+			Message M `json:"message"`
+		}
+		if e = json.Unmarshal(v.Payload, &p); e != nil || p.Message == nil {
+			return nil, errors.New("bad child message")
+		}
+		ms = append(ms, p.Message)
+	}
+	return ms, nil
+}
+func (j *childJournal) End(ctx context.Context, tid string, r turn.Result) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if tid != j.child.ID {
+		return errors.New("child turn mismatch")
+	}
+	raw, e := json.Marshal(M{"turnId": tid, "status": r.Status, "error": r.Error, "steps": r.Steps, "usage": r.Usage})
+	if e != nil {
+		return e
+	}
+	return j.db.AppendEntries(j.child.SessionID, []persistence.EntryInput{{ID: "end:" + tid, Kind: "turn_end", Payload: raw, CreatedAt: now()}}, now())
+}

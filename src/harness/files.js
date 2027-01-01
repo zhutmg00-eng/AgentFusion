@@ -151,13 +151,14 @@ export class FileSpace {
   }
 
   /**
-   * Save (create or overwrite at the same path) a text file, or copy an
-   * existing file from disk byte-for-byte when `sourcePath` is given (used for
-   * binary deliverables such as pdf / docx / pptx / xlsx). When `sourceRoot`
-   * is provided, `sourcePath` must stay inside it.
+   * Save (create or overwrite at the same path) a text file, raw binary bytes
+   * (`bytes: Buffer | Uint8Array`), or copy an existing file from disk
+   * byte-for-byte when `sourcePath` is given (used for binary deliverables such
+   * as pdf / docx / pptx / xlsx). When `sourceRoot` is provided, `sourcePath`
+   * must stay inside it.
    * @returns {Promise<{file_id:string,path:string,name:string,description:string,tags:string[],updated_at:string}>}
    */
-  async save({ name, content, sourcePath = null, sourceRoot = null, description = "", tags = [], actor = "assistant" } = {}) {
+  async save({ name, content, bytes = null, sourcePath = null, sourceRoot = null, description = "", tags = [], actor = "assistant" } = {}) {
     this.assertActive();
     const { abs, rel } = this.absPath(name);
 
@@ -177,7 +178,16 @@ export class FileSpace {
 
     // 2) 校验输入源（在触碰目标文件之前完成所有可读性与边界检查）。
     let realSource = null;
-    if (sourcePath !== null && sourcePath !== undefined) {
+    let rawBytes = null;
+    if (bytes !== null && bytes !== undefined) {
+      if (!(Buffer.isBuffer(bytes) || bytes instanceof Uint8Array)) {
+        throw new Error("bytes 必须是 Buffer 或 Uint8Array");
+      }
+      if (bytes.byteLength > MAX_SOURCE_COPY_BYTES) {
+        throw new Error(`文件超过 ${Math.round(MAX_SOURCE_COPY_BYTES / 1024 / 1024)} MB，请先压缩或拆分`);
+      }
+      rawBytes = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    } else if (sourcePath !== null && sourcePath !== undefined) {
       const raw = String(sourcePath).trim();
       if (!raw) throw new Error("source_path 不能为空");
       const root = sourceRoot ? path.resolve(String(sourceRoot)) : null;
@@ -216,7 +226,9 @@ export class FileSpace {
     let rec = null;
 
     try {
-      if (realSource) {
+      if (rawBytes) {
+        fs.writeFileSync(tmpAbs, rawBytes);
+      } else if (realSource) {
         fs.copyFileSync(realSource, tmpAbs);
       } else {
         fs.writeFileSync(tmpAbs, String(content), "utf8");

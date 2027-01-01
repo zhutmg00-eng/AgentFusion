@@ -1,7 +1,7 @@
 /**
  * Model-callable custom tools for the single-harness architecture.
  *
- * These are plain pi ToolDefinition objects: { name, label, description, parameters, execute }.
+ * These are plain ToolDefinition objects: { name, label, description, parameters, execute }.
  * The group-chat admin tools (members, permissions, task assignment, subgroups) are gone:
  * delegation is the native `subagent` tool (see src/harness/subagent.js).
  *
@@ -52,6 +52,7 @@ const obj = (properties, required = []) => ({
 
 const str = (description) => ({ type: "string", description });
 const bool = (description) => ({ type: "boolean", description });
+const num = (description) => ({ type: "number", description });
 
 /**
  * 把一次 task_file_save(deliver=true) 交付成项目产物。收录被拒不算工具失败：
@@ -87,7 +88,107 @@ async function deliverArtifact({ artifacts, fileSpace, rec, actor, eventKey, tur
   };
 }
 
-/* ------------------------------------------------------------------ files */
+/* ------------------------------------------------------------------ ask */
+
+export const ASK_TOOL_NAMES = Object.freeze(["ask_user"]);
+export const GOAL_TOOL_NAMES = Object.freeze(["goal_criteria"]);
+
+/**
+ * AF04: goal_criteria 工具 — 主会话持久化管理目标验收标准与可核验证据。
+ * 与 /plan 同开且尚未批准时，仅允许 get 与 set_criteria 拟定草稿标准，禁止标记通过。
+ */
+export function goalCriteriaTools({ onGoalAction } = {}) {
+  if (typeof onGoalAction !== "function") return [];
+  return [{
+    name: "goal_criteria",
+    label: "管理目标验收清单",
+    description: "管理当前会话的目标验收标准与证据（AF04）：支持 action=get（查看当前进度与过期项）、"
+      + "set_criteria（设定或更新验收标准列表）、update_item（更新某条标准的 status=pending|passed|failed|blocked、reason 与 evidence 证据数组）、"
+      + "mark_stale（将某条标准标记为需重新验证）。标记 passed 必须附带至少一条有效证据（test_result / artifact_version / source）；"
+      + "规划阶段（计划批准前）仅允许拟定标准，不可标记通过。",
+    parameters: obj({
+      action: str("动作：get | set_criteria | update_item | mark_stale"),
+      criteria: {
+        type: "array",
+        description: "set_criteria 时提供：验收标准列表（每项含 id?、description、source?）",
+        items: {
+          type: "object",
+          properties: {
+            id: str("可选短 ID，如 c1"),
+            description: str("清晰可验证的验收标准描述"),
+            source: str("可选：user | planner | agent"),
+          },
+          required: ["description"],
+        },
+      },
+      criterion_id: str("update_item / mark_stale 时的标准 ID"),
+      status: str("update_item 时的状态：pending | passed | failed | blocked"),
+      reason: str("未通过、失败、阻塞或标记过期的原因说明"),
+      evidence: {
+        type: "array",
+        description: "验证证据列表：每条含 kind（test_result | artifact_version | source）及对应字段",
+        items: {
+          type: "object",
+          properties: {
+            kind: str("test_result | artifact_version | source"),
+            summary: str("证据摘要"),
+            command: str("test_result 时的命令"),
+            exit_code: num("test_result 时的退出码，0 表示通过"),
+            output_excerpt: str("test_result 时的关键输出节选"),
+            artifact_id: str("artifact_version 时的产物 ID"),
+            version: num("artifact_version 时的正整数版本号"),
+            path: str("source 时的项目内文件路径"),
+            url: str("source 时的来源链接"),
+            line_range: str("source 时的行范围，如 20-45"),
+          },
+          required: ["kind"],
+        },
+      },
+    }, ["action"]),
+    execute: async (_id, params = {}) => {
+      const result = await onGoalAction(params);
+      if (!result) fail("目标验收清单操作失败");
+      const summary = result.plan_draft_only
+        ? `规划阶段验收清单草稿：共 ${result.total} 条标准（计划批准前仅拟定标准）`
+        : `目标验收进度：${result.passed}/${result.total}${result.stale ? `（${result.stale} 条证据已过期需重新验证）` : ""}`;
+      const lines = (result.items || []).map((it) => {
+        const tag = it.stale ? "已过期" : it.status;
+        return `- [${it.id}] (${tag}) ${it.description}${it.reason ? ` — ${it.reason}` : ""}`;
+      });
+      return ok([summary, ...lines].join("\n"), result);
+    },
+  }];
+}
+
+/**
+ * ask_user 工具（06-interactive-paradigms.md §1）：模型在任务中途向用户提问，
+ * 回合挂起，答案作为工具结果返回。挂起/恢复/超时/中止全部由 HarnessSession 的
+ * _handleAsk / answerAsk / _settleAsks 管理（对齐审批的挂起-等待骨架）。
+ */
+export function askUserTools({ onAsk } = {}) {
+  if (typeof onAsk !== "function") return [];
+  return [{
+    name: "ask_user",
+    label: "向用户提问",
+    description: "任务缺少关键信息或需要用户决策时调用：给出完整可直接回答的问题，可选 2-4 个候选选项。"
+      + "用户回答后答案文本作为工具结果返回，回合继续。不要用它确认危险操作（危险操作走审批卡），"
+      + "也不要连续提问超过必要次数——能从上下文与文件推断的就不要问。",
+    parameters: obj({
+      question: str("要问用户的问题：一句完整、可直接回答的话"),
+      options: { type: "array", items: { type: "string" }, description: "可选：2-4 个候选答案，每个一行简述（用户点选即作为回答提交）" },
+    }, ["question"]),
+    execute: async (_id, params = {}, signal) => {
+      const question = String(params.question ?? "").trim();
+      if (!question) fail("问题不能为空");
+      const options = Array.isArray(params.options) ? params.options : [];
+      const res = await onAsk({ question, options, signal });
+      if (!res) fail("提问未获处理");
+      if (res.status === "answered") return ok(`用户的回答：${res.text}`, { answered: res.text });
+      if (res.status === "timeout") return ok(res.text, { timeout: true });
+      return ok(res.text || "提问已取消。", { status: res.status || "aborted" });
+    },
+  }];
+}
 
 export function taskFileTools({
   fileSpace,
@@ -451,4 +552,4 @@ export function memoryTools({ memory, sessionId, botId = "main" } = {}) {
   ];
 }
 
-export default { taskFileTools, skillTools, memoryTools };
+export default { taskFileTools, skillTools, memoryTools, askUserTools, goalCriteriaTools };

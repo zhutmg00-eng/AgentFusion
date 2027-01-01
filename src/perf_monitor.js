@@ -4,7 +4,7 @@
  * Tracks host/process memory utilization (%), Node RSS/Heap, CPU load, and
  * real-time LLM token processing speed (TPS, tokens/sec) + TTFT (ms) +
  * DeepSeek/OpenAI/Anthropic KV-cache telemetry & prefix-break diagnostics in an
- * in-memory ring buffer exposed via GET /api/perf for the Recharts monitor UI.
+ * in-memory ring buffer exposed via GET /api/perf.
  */
 import os from "node:os";
 import { extractUsageCacheStats } from "./engine/cache_optimizer.js";

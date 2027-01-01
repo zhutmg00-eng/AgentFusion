@@ -2,7 +2,7 @@
  * Builtin `ls` tool (P6) — list a directory, sorted by name with a `/` suffix
  * on directories.
  *
- * Contract: docs/KERNEL_P6_CONTRACT.md §M.
+ * Contract: docs/KERNEL.md.
  *
  * @typedef {import("../../contracts.js").KernelToolDef} KernelToolDef
  * @typedef {import("../../contracts.js").KernelToolContext} KernelToolContext

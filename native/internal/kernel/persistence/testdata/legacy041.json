@@ -1,0 +1,496 @@
+{
+  "sourceCommit": "836aaf3e6747931ae6983418a12e3ae8dc0eb70c",
+  "source": "Node Store, approval and HarnessManager; synthetic database, normalized project root and VACUUM only",
+  "sha256": "146c0c5c916bdd0e1ac494a412b6bae51490d4f27ba8cd4c37454484f4ca1038",
+  "sqliteGzip": "H4sIAAAAAAACCu3df3Dc1oEfcGB3ub/4A1YkGmEYHcFVdMuVSInLXxLp7Cm0tFY1piibou4s2zkYC7wlYe4CK+AtJdZ2c0vZk9SZziSTdjKddDrTTnK9zmXSuU7bueZX/+mPPzo3l8n0r/5xnXrqJHedZiZ3+XFp2l6LB+wC2MVyLTeJY973MzYJvAc8vF/APuBBy9vPbuiUSFXTqitUWuQe43ie+5gkcRzHcxx3jfPFOI5LBNZ5bjCeu/D3/2DI2Vn4sbO+KPxM+PHIPxx9dfhzI3r2n2dfynw9s5H5XPrPMvn0XvprKW7oh8k/Tvwo9g8S/4J/MfYCP81Pc++t1cmkeDPPc7qhkQf2vZpOiaw0qcnW5V3FMohty1W9Rmy5GFr9cOvVD6bEuTn+4XmqVGqkHVkntq3sELt7feLqVnl9uyxtrz+5UZa6Y2eykmQT29ZNQ9Y1abv83La0eWtb2ryzsTHL4u5JNza3y9fLW+HwBlH2iMV2cNZV06DEoJ31Pd3wUrtWfmr9zsa2lPcOmXei64Qq8su2aXR2oHZn8ZmtGzfXt+5KT5fvzvh5m3XyUsgWrkwkxdtzg2quXT6/8tohH3p9/HFWf5/8eKj+vCPZ3etiZP21Y6PqL5B/VjKd1kincA2L2IR2VY1q1mpKxbQU6lZPwzJfJiptp8gqnCq0aXftp6hU33d3ceJJV7Su1dxIYlmm31Z1UyM1P2FCqW7s2OHmUC2iUKLJit+kzYbWHVRTbNqu2GA4K7Jsm01L7c6T01R5fxuL7OtO5fV0ss4e8/7GVLH3wtm0iKo0wkEsT2aDGG5WvXQ7Mc7xZXvXvG/I7s5eHWcLV8R30rHaDe93rHbIB1uvjqfEM2f4h1dYx9LqnT4XWHw81J0CEU5P0rVOPQQ6kbR+Z/vWjc2rW+Wb5U1WxopJo8/WwFkZiug+Palp1rpanJIaqRNqHYSDw50lomN6J2620HruZEo8fZp/GGfF9za1279PhQreDvVKHXXeGEqd9JbEMk0qNxS62xulEVu19AbVvez7nS7/iF3a7z5u0S6eSopXT/frGu2yyMX20vjh7gdSoijyb1xkddF0Wpj9OBmqBRb0Lht+1qmKur8WbijdaDSpTM09Ytidc0AymzQquB5YDlyHKa1S2Y/rd2o2bGmrvL4REX2BbaAq6q5zoita14H7JOhuf99yKnngDtnC5mNJcXKSb7KKprq6R6jt/ToRqmwvcCaqu0maQhUWXJg7kRTXJ/u1tZeIXPQWPvDEWFI8cYJX2eH39vf2hdBB9/Zn9iIOt+8e64yQFC+d6HesvX25uLf/WHkkKY6P8yY7QsWktvP/aOgoTsigcuVHk+IT4/2O5aQgF52fY63p4ZQ4McEfnmZHJPvEoLb7cyR0VDdspmuUcGT/pW5fcS9BDV0NfAoZWmA40VAOaqYSuMjssv7TuVY/k02K58/zd1kOvcLY5F6TGGr36nAoz12RM85FZtYZWLR+O5Nykjy03asXMTTd2JENk+oqsbtWs+FrWTjyUc7nhmIRg8qhM9k5BXb1mtYT2hlTuZfrB/SoT2vNUvTQNax1O5USp6f5w3usgCxxNqD0l9KhYvnhM+51tx75meNsERnRuUhHXZtZEZTuUUfE9Tg4GPTyMNs+ZiFbWEwnxevT/Xq1XwS56C9nWi8MpcR8nj9s+lXR/hgOrSR7KyT4cd23Tn5Bo+Y+Y+ROtbgD5NXkUbcWoUJ4tdJeTbXOxVPi2bP8oRismHqFWHZwORFVLSzmyFrpN2ppEKuue6OqUHeILKSbSiFbuJRIik+fHVBOlqtOMdna0OEczz6cX1/tlJIVz471lKu3QEcO7s37BrGCp2yf89u/9nWPUZwO8YDKDbOmqwddWzi3JkTLv6O7gchBfcTobfCgKFsoxJJiSTyqor0a5jhu6iMcx51+fNS5x32MAwAAAAAAAIBjLIv7fwAAAAAAAIBjD/P/AAAAAAAAAMcf5v8BAAAAAAAAjj/M/wMAAAAAAAAcf5j/BwAAAAAAADj+MP8PAAAAAAAAcPxh/h8AAAAAAADg+MP8PwAAAAAAAADu/wEAAAAAAAAA9/8AAAAAAAAAgPt/AAAAAAAAAHjv4fv/AAAAAAAAAI4/zP8DAAAAAAAAHH+Y/wcAAAAAAAA4/jD/DwAAAAAAAHD8Yf4fAAAAAAAA4PjD/D8AAAAAAADAX4/7f164xwn3UBcAAAAAAAAAPzetET4tnL07VSqVGt/5l5/+3j/7e3/6j/71d7/wlWtrL94+MOguobq6vkMM+lTT1k3jKf0BbVrkxYZlvkxUarc3WZhfuDQ3X5ybL24Xl9aWi2tLKxcuX158/lHDs+z+/2ec8DM0DQAAAAAAAMAxlIgLmQbe/wcAAAAAAAA4/pz7//jINW7sd0Z+OnIN9QEAAAAAAEdrLcRPTk6eESYmuanbpVJpPO2EqpZi7xKt/cus1ZSKaSmUNBSV6vvEahqGbuxQYtM506gdvJKziKLJzmJuLUeblpGbzd03rb0KMdTd3Norr70WeIl5fn6N/Xdhfn7++UcNV5rUfJiInRofn+AmTnNTrw93cl0hVHH+t8i+Tu67OVVUlTQo0QJZbdQUQ66bGsmtUatJZnM7plILBQRznlMaDcvcJ5rs7McCLKpXFZXKupZby2mmmpvNVfUacderudkc1WmN/L/l77z5pbc/++aFupabze0Ty3knPLe2MMsqyN3aWVrIvTaba+dTdjP/CzrOz7cZDl/jT4niGWFC5KYe2p1mUGqNXYX9iOg4RNEOHqktlFrNvC9XLPO+TazcWlWp2Z1Q1aw3mjQQHOyFNrFZRczmqGLvyazm7ls6JZ2tQ83cIIamGzvvp/p33v+PC29xwk+E7wtv4VoGAAAAAAAA8P40HJ/kvYdw8XR8nHeebsXScTHDHq848/9C9iuc8E+FjbEfjn1+7Mrofx/97OhHR94a+Tsj88N/NGwOj2S/gloEAAAAgPfCi0J6kh+fm7xS8ka0Q02bWN6y9PZnPvWdT31GWqoT21Z2yCs5I7e2NJuzVbPhzLB5m+X6zp8pY+lJfiqQekKxbd2mikG7DrEYPMTiIxzixdGuAsQjCrAQTH3hUQow0lWAWL8CFIOHKD7CIV4YTk9mggWIyP98MPH5R0j8djY9zo/nJ1dLzk0Ka1tnYVDDOtv0T/S5THqcn2on6jdpMOV+7Xl0yrfTwezGu7PbrxkHZDcVzG4sMrv9Wu/olLeS6fFMJ7vdue3XaEen+ZtDaZEfL0w+UWJ3k6zJ2NKgNmMbHdHNEmmRn+qk67daKPF+zTYg8d+MhzId78l0v5YblOlYKNOx6Ez3a7wBid/h02LGz3RPnvu134Bknfl/QXiaE34s/JnwJ8K3hX8vfF34A+F3hS8InxEeCk1hR7grPI1PHgAAAAAAAADPaGKSb8+0DwnBtcRYcC0+GlyLjYwkJjPtteFsYpxnU/RD2c5iItNZjKc7i7FUJjGeYYvJ4YTI8+4TmCF/OZHwl+NxfzkWyyTEjD//nxx7iRO+JuwLC2PfH/snYy+hKQEAAAAAAOBRlZOpSWFq4nz7dZFq59+5f++bn3v7k199IaeRmvOP+pVKjeQ+3m+aujyUmhQvjk61k9GNRpOyH/ZF22xaKrlAH9AXciyofzJPJlLjLDfOXfO7zMqT8dQ4y4qTxrvMx9VYSmT5YPfg7zIjV/mUyDLCEnmXOXHm/5PC73PCD4W3hf8s/EfhG8Lvo9cCAAAAAAAAvGdOJCZFPvj8Y2g0MSm0Q6rJscS4yHceSsSziXGBrVYTYwnR++f+LGo4IQrumwDVmDP//3jsbW7sW2NfGv3L0X8z8l9Hfnf4W8NfyH41u5v5t5nXMtsZMf3n6X+ctlPp5NzQ/0r879jbsS/yX+I17hOc9/cCVieT4s08z+mGRh7Y92o6JbLz3YJsXd5VLIPYNvvyRFsuhlY/3Kp8KCXm8/zDOHUedoQiQyuTV7fK69tlaXv9yY2yFIqayUqS90WNsq5J2+XntqXNW9vS5p2NjdmsJHnft9gb0VDoLgt1VjRiq5beoLppdMKosmPLL9uBkGZDU5xv2FRoJ+iZrRs317fuSk+X78742ZhtH7aQLVyZSIq35wbVj/fvNwJV1A75UOvVD6bEuTn+4flQLbXju9cnIuuqHTuoumxyT7qxuV2+Xt4KhzeIskesTrlV06DE8OthTze81K6Vn1q/s7Et5b1D5p3oOqFKuC6pPbAObXLPqT/xndSft1+g/tohH3x9/HFWf5/8eKj+2vHd62Jk/bVjo+ovkH9WMuc7PTuFa1jEJrSragJfa5p3NzJfJux7Qjv72VShTbtrP/crUPPteNIVrWs1N5JYlum3lfNlqDU/YUKpbnR3bdUi3V07orfXFJu2u1IwnBVZdh88dme5Sc28v43z5ahO5fV0ss4e8/7G7GtXQ9m0iKo0wkEsT2aDGG5WvXQ7Mc7xZXvXvG/I7s5eHWcLrVfHU+KZM/zDK6xfaPXOSRJYfDzUGwIRTkfQtU4xAn1AWr+zfevG5tWt8s3yJstixaTRJ1vgpApFdJ9d1DRrXQ1GSY3UCbUOwsHhto7oV955ly1cPJUUr57ud155e9pysb003nruZEo8fbp9tW6Ht3+fCtVUO9SrpqjzxFDqpLfolmlSuXNtDkV1X6T9TpZ/xC7sdxe3Lg53P5ASRZF/4yIrWtNpYfbjZKhQLOhdNvysU7K6vxZuKPbJLFNzjxh2pwtLZpNGBdcDy4HLKKVVKvtx/c6shi1tldc3IqIvsA1URd11zlNF6zpwnwTd7dn3Ig/eIVuYO5EU1yf7dTuqq3vE6XXewgc2H0uKk5N8k7WLF+j9OhFqGy9wJqqzSZpCFRZcOCMkxUsn+h1+b18u7u0/9sRYUjxxglfZQff29/aF0KH29mf2Ig6y7x4hP5oUnxjvd4SK6ZTO+TlWHkmK4+O8yY7ihDj/j4aO5IQMKlFrejglTkzwh6dZQmSfGNR2f46EEnPDZro+5I/sv9TtK+4lqKGrgQ8RQwuMBhrKQc1UAheZXdZ/OpfaZ7JJ8fx5/i7LoVcnNrnXJIbavTocynNX5IxzzZh1xgWt386knCQPbfdi5H33tmFSXSV212o2fGkKRz7K+dxQLGJQOXQmO6fArl7TekI7QyL3cv2AHvVhq1mKHrokLaaT4vXpft2IHcsbU/vLmdbtVEqcnuYP77Fa8WP8pXSoLvzwGffaW3+vB9FeHoIj6NXkUXcYbAd/+BxaTbVeGGJ3GIdNv0LakaGVZG+1BD/p+9bML2i83Gd03Kkcd2h8KZEUnz47oGLqFWL59cLWhlrn4inx7Fn+UAxWC4sLLieiKoXFHFkn/YY7DWLVdW+YHuoSkUV0UylkC4VYUiyJR5XSK54dP5zj2ef466udcrEC2bGekvQW4chhvHnfIFbw7O5zKfAvk92jE6cDPKByw6zp6kHXFs5NCNHy72jcHzl8jxjoDR4OZQvs7/+NvcIJnxj7q7FX8JAFAAAAAAAAfu5afFyYFDnutDh+mjvDFUvtl/vZwzT3b+gRq6o/IJpmGmSfWHpVJ9or3ivta0uvvfBKjh6wb7lzHkZqudc+/qh/Au9vxYTxUBacCfNf4vE/wQti6Pju3zz85WVgNPPH3FjsFDc2N3ph5H+MpIf/KD2W+UzSSH0j8YPkydipxDfHDK4y0sj+1cgT2QzHZX/yTps3OZtkvw9r59gDuDfcJ03On8KULedprk3t0Mpc6AlNKKrfHBKbFvOmU9wJFP+ZSPTTqeAzmcjHVF0PbRoKpcQy5D1y0E6WKP4xgs9qelPwnjPnZyWNqO6kp7eb8+WM3nKucpDr+8iG7agFA8iDhm4R2w+gtBaY8ymsn02Kdy72e1bW+XuU3p+YtOViT9DMG/lcSpya4t905xPaG9idhbPhlmoHO60U+IOXkc/Uoua5/7/e3ejXcP7Du75bHDT6buAct+dhXO9mwadyganviA13iEHzkVOYfXKnNi32eNFrlQFTcN5Wsmo2DTpgW2Vf0WtKRa/p9EAOvETQm5GmsWeY9418YK8a6c5RONKmpqXs+E9NQwdTd4m6F34g+QhTtt4/igo+vSyeSYrlqUGdPdDJ7V8/nJJS4vXr/MNS6F0Qi1RrRKWsDhVD050s2EdGnol8SyRy0xk2Seqt9TszjjoN2GsQkZMPEd2T9TKl+22bQEUHGi5Q115otnB3OinWrw963SayoP67N5HRHznc+LWUWCrxr4dfZGLF8/ew+4VPR1Z591YzP+/KDF7xo1rSCbzXJM2e2rWpYvXWufNZ3hVUVfRaz3b9Xory8l/IFm5NJUW1NKiluuvHb6TumNzhJz7M5lTfWA6/KNWsWM3Ae1Lu6q9FvyblRg5qBKvZp3FMsyarSq0WNdPi78MuLTuhF2QUe+/oV6e8Pzied5vUbtb8ncNvS7GXPLpeqrGDLePOo7+b16f6talbtEK2UDqdFJ89P/BdN7eSA6+6uQESx/H/5929itmyL7CJ44dFf5imNDWd+kvF3gEaC3/H8+edSc3u8VBgGBc9NGIvywTeAQsMwSJGaKHXbMJv4LgDynZA4XB1lpX69ZJfavY6i790sbfULHwmYnTod+VAOQKBA4ak5waOSc/l3Q5KbLlGqt2f9HgRFy/i/kq/iPtQ+EhKvHiRf+Nm6M6ic+vRE5CPvNPwb1Wi7jiCddVv9MyK3bRCnyftt1oD9e5+lrARrTzwjiPYvd/RLYrXcPKuYke862jrf5MMGMkbJiVHfQAFWzNQTbPtailkC86//48L3+KEHwhvCd/CQykAAAAAAACA94PglwSw1wjina8FYKsx/7sA2Lrz/j/3GOoNAAAAAAAA4DjL4v4fAAAAAAAA4NjD/D8AAAAAAADA8Yf5fwAAAAAAAIDjz5n/54XrnHAddQEAAAAAAAAwQGuFP3VSEIWpifEJcYLnp/jTpVKppJlqg33XXvU7b37p7c++eaGuuQvO3wpw/3gY+ys23/3iV//bNz8di3X+jlbMNpSGvWvSwN/tKy6tLRfXllYuXF4tPh8dPv/8o21ffD7L7v9/ygk/RSMCAAAAAAAAHDvJ+MmMZqrO/H9s7Huc0Bz7HioFAAAAAAAA3u9a2djoSV7kp4Sp1ig/6czMx2jTMhZimqle3F+4UNf8OfqFVXXpUlVTVhdXlxbIyvJlbb5YnS+Sy6tE1SqatriiViva0srKkrK86Kxcnp+fJ8uLq5X54vxCdfnUd7/85YXv/u1P9Zt0b6X50ZMZMRPIjJOXIstKMZSVS0uX1crl1RV1QV2urBQvFVfmlZXLpFi8vFBdvrS0XLlUrawsLyysqKRSnS8uLC4p1erScnWlepksXF645GSl2Dcr82z+PyZ8nxP+Uvg+egkAAAAAAADAcZBJnOR559FHLJU4menM/wu/xwn/Sfg91A8AAAAAAADAe+tcbOjkyckS2V/QTFUjNX2fWP1eLzjHe9sWB23bnv//ASf8VPgBahkAAAAAAADgmEjFT/JkfyHm/Pt/sl90v///25zwbVQNAAAAAAAAwPvHLD8knpwssT87oNh7Vf0BbVokcv7/8rL3/f8/4YSfoOYAAAAAAAAAjpl0XMywJwTO/D/3GCoEAAAAAAAA4DjL4v4fAAAAAAAA4NjD/D8AAAAAAADA8Yf5fwAAAAAAAIDjD/P/AAAAAAAAAMcf5v8BAAAAAAAAjj9n/v/D/Euc8A0hMfbvxpZH/+fIp0eeGT6V/S+ZP83cSv95+ovpu+lTqS+nppK7Q18bKib+VWIs/qm4EPu7MYn/D/xLqMGjkY+lxMVpvhXXDY080LUHstJoWLLS1HQqW6ZZ91evXd0qr2+XpRub18rPSRGbSrc2JT9oxgmSdW1Wonbht64kxYvTfD3qKNT2V64edQxqdx2B2gXrN1Li8jTfmgynrCrqLpEbikUP/PUnoxMPbNtJn4X5JaiYlP22VbNBCgellLia51tT4WNa5F6T2NT2q60dsh594NAOnUO3Q/2jqxZRKNFkhRbufzQlXsrzrdN9Dr1HDkIBHxtw5D1y0HvghkIpsQwnclayqUKbdqEVfyIlXsnzrbk+R24QQ9ONnVDglQFH9/bpzYF70FmpqwEKrbNrKbE4xR+m/FxYVK8qKrXlXbNOOmu/0Xvo0IbsmO2QzvGUfUWvKRW9ptMD2Qkks1LDMl8mqtv+NcWmskZq+j6xWINI18q3rwZbiAUUDlZT4qUpvlWIyKaXXiegdEROvW3DmT0yQ4VW6nJKvDUVaqhOejaxbd005KpeI3LNNPeajU7kR4/IR8R+XRXobeDkiW3kNNa5Synx2Sm+dW9QTrqr5AkvK3c2bzx75x3kKLKaIrI0K129tb5Rvn21HKrEfL5QaC2tpMRb1/mW3MmsRao1olInDVUxNF1TKOkceFexDGLb0Rut9VTlkWllJSfnR6YYKk3getDKLqfEq+f51mIn2+107GbFaho9GfaCV3uy2Ge/YNa8qH6ZqS6lxMUzwc8SrS7XiW0rO8SWKyYNrF7uOX7Xts5xA0Ez7UuwrhWuLibFsyJ/t3OYprOJTG32+1JPyu1oJ0m27Hxw3FhIinmRV7sSqZiULaz0ScXLmZuMd1XaKCbFgsjvdCXlXLzY0nKftNqXfTcx71pXeGE+KV6c4F/rpEb2iUFtme5aRNHclaWeFEMbOYm6ATNugPvhRe4VWuLFlFg6z7dud5I3TKqrpHMxZrlqL3txCz2Hi9rJ7cZdu840FIsY7vjAKZ30W3+jvFWWNEvRDfeCeeO2tHlnY6NlX0iJ09P8wyJVKjXif8r7S0UvG9vrT26Ug+OArCTpmnRjc7t8vbwlPbN14+b61l3p6fJdaf3O9q0bm1e3yjfLm9vOSETaLj+3PStpRNVZ73ZXqWnWvEX2Ee8t5yoHOW+xbmpeaFaSLKLYnX0Dn5ZeiFdWb83tJO0o9xOuHVBYnEuK16d5jrWGfa+mUyIrTWqy9eDwpOgvzx+uzrKqer3kVxWL8Zcu9laVO6TJSj0ZljZvbbMmCBY+EBgsTidYulZ+av3OxraUP5cPlTF6i6wkNW1iyzVSpZ2G6tmyGPokdWuMPGjoFrH9AL9RslKwrbuGLU5JegcQhdXzSfFm/sgK7wxPiqHVC4e1cykxn+ffEP1qb0eGVuZ6K78zsnG7KquoQN5DPVA3Gk0qv+z3sAENMLD+WfVHdNNgL3ZHQP1S8E7qfM+JE322ZKXednR21I5sWEprct1u947CamFgS9mEUt3YabdUe3W2NTrDWqp112+pdmRo5XxvS7WjZljR/JMk1Fqdq0HgNAlcLJoNLVj4QimfFJ8937co3pClfQ0vdgWca638eko8f54/POMWJxzdtVoIFykc6XQ/thRdrqzk79C+ZGUlaU83+vYtb+yZj2jzbGH9bFK8c3FgufeJ5XSpYMnbQTOY/wcAAAAAAAA4/nD/DwAAAAAAAID7fwAAAAAAAADA/T8AAAAAAAAA4P4fAAAAAAAAAH417v/jwuc54U+ErwufR30AAAAAAAAA/BJ9JDFZ4lVLsXeJtjC/cGluvjg3X9yen19j/12Yn59/Pj6dGC/xFUKVflvEphNiKaPUGrt9N8H8PwAAAAAAAMDx59z/88JfcMJfoC4AAAAAAAAAjpGRIVEQ3LcCqg33/v9HnPAjVAwAAAAAAADAsZJNiO0HAO79/1uc8BaqBQAAAAAAAOD963RCKGUagX//X1xaWy6uLa1cuLxafN69//9DTvhD1BQAAAAAAADAr5rrqYkpoVTKKCrV94myr+g1pVIjfe/zo8Px/X8AAAAAAAAAfx3g/h8AAAAAAAAA9/8AAAAAAAAAgPt/AAAAAAAAAMD9PwAAAAAAAADg/h8AAAAAAAAAfvH+L4ABsp0AQAQA",
+  "expected": {
+    "alpha": {
+      "session": {
+        "session_id": "alpha",
+        "title": "alpha",
+        "preset": "collaborate",
+        "project_id": "p",
+        "status": "active",
+        "state": "ready",
+        "error": null,
+        "model": "test-only",
+        "settings": {
+          "plan_mode": true,
+          "goal_mode": true,
+          "allow_browser": false,
+          "allow_computer": false,
+          "read_only": "session",
+          "task_file_write": false,
+          "workbench": {
+            "pending_review": {
+              "artifact_id": "doc",
+              "file_id": "f",
+              "title": "报告.md",
+              "version": 2,
+              "turn_id": "turn2"
+            }
+          }
+        },
+        "created_at": "2027-01-01T00:00:00.000Z",
+        "updated_at": "2027-01-01T00:00:00.000Z",
+        "last_message_at": "2027-01-01T00:00:00.000Z",
+        "title_source": "auto",
+        "title_revision": 0,
+        "title_task": null,
+        "recap": null,
+        "last_opened_at": null,
+        "last_auto_shown_recap_id": null
+      },
+      "project": {
+        "id": "p",
+        "name": "测试项目",
+        "root_path": "D:\\SyntheticAgentFusionFixture\\project",
+        "description": "synthetic",
+        "created_at": "2027-01-01T14:51:46.883Z",
+        "updated_at": "2027-01-01T14:51:46.883Z",
+        "last_opened_at": "2027-01-01T14:51:46.883Z"
+      },
+      "goal": null,
+      "messages": [
+        {
+          "session_id": "alpha",
+          "seq": 3,
+          "speaker": "user",
+          "content": "alpha 合成 2",
+          "kind": "message",
+          "meta": {
+            "n": 2,
+            "scope": "alpha"
+          },
+          "ts": "2027-01-01T00:00:00.000Z"
+        },
+        {
+          "session_id": "alpha",
+          "seq": 4,
+          "speaker": "assistant",
+          "content": "alpha 合成 3",
+          "kind": "message",
+          "meta": {
+            "n": 3,
+            "scope": "alpha"
+          },
+          "ts": "2027-01-01T00:00:00.000Z"
+        },
+        {
+          "session_id": "alpha",
+          "seq": 5,
+          "speaker": "user",
+          "content": "alpha 合成 4",
+          "kind": "message",
+          "meta": {
+            "n": 4,
+            "scope": "alpha"
+          },
+          "ts": "2027-01-01T00:00:00.000Z"
+        }
+      ],
+      "files": [
+        {
+          "session_id": "alpha",
+          "file_id": "f",
+          "path": "报告.md",
+          "description": "输出",
+          "tags": [
+            "deliverable"
+          ],
+          "updated_at": "2027-01-01T00:00:00.000Z"
+        },
+        {
+          "session_id": "alpha",
+          "file_id": "input",
+          "path": "inputs/source.txt",
+          "description": "",
+          "tags": [
+            "input"
+          ],
+          "updated_at": "2027-01-01T00:00:00.000Z"
+        }
+      ],
+      "subruns": [
+        {
+          "session_id": "alpha",
+          "run_id": "child",
+          "tool_call_id": null,
+          "parent_run_id": null,
+          "agent": "reviewer",
+          "task": "fixed",
+          "status": "done",
+          "result": "verified",
+          "error": null,
+          "usage": {
+            "input": 4
+          },
+          "ms": null,
+          "events": [
+            {
+              "type": "ended"
+            }
+          ],
+          "created_at": "2027-01-01T00:00:00.000Z",
+          "updated_at": "2027-01-01T00:00:00.000Z"
+        }
+      ],
+      "artifacts": [
+        {
+          "artifact_id": "doc",
+          "project_id": "p",
+          "session_id": "alpha",
+          "file_id": "f",
+          "path": "报告.md",
+          "title": "报告",
+          "type": "file",
+          "status": "active",
+          "source": "agent",
+          "description": "示例",
+          "current_version": 2,
+          "version_count": 2,
+          "availability_state": "available",
+          "available_version": 2,
+          "available_storage": "snapshot",
+          "availability_checked_at": "2027-01-01T14:51:46.891Z",
+          "created_at": "2027-01-01T14:51:46.890Z",
+          "updated_at": "2027-01-01T14:51:46.891Z",
+          "last_delivered_at": "2027-01-01T14:51:46.891Z",
+          "project_name": "测试项目"
+        }
+      ],
+      "versions": {
+        "doc": [
+          {
+            "artifact_id": "doc",
+            "version": 1,
+            "turn_id": "turn1",
+            "message_seq": 1,
+            "storage_path": "doc/v1.md",
+            "file_id": "f",
+            "path": "报告.md",
+            "content_hash": "748cb896c2c5b617160a68e1182f5745b7fb65226cebf01234aff45f6f8e2827",
+            "size": 20,
+            "note": "第1版",
+            "created_at": "2027-01-01T14:51:46.890Z"
+          },
+          {
+            "artifact_id": "doc",
+            "version": 2,
+            "turn_id": "turn2",
+            "message_seq": 2,
+            "storage_path": "doc/v2.md",
+            "file_id": "f",
+            "path": "报告.md",
+            "content_hash": "29c47fda93942e658d01f01e89ecdbdd36cfbd4664a5336cf8000e539b0102f5",
+            "size": 20,
+            "note": "第2版",
+            "created_at": "2027-01-01T14:51:46.891Z"
+          }
+        ]
+      },
+      "approval_mode": "ask",
+      "reopened": {
+        "session_id": "alpha",
+        "state": "ready",
+        "plan_mode": null,
+        "goal_mode": null,
+        "read_only": "session",
+        "pending_review": {
+          "artifact_id": "doc",
+          "file_id": "f",
+          "title": "报告.md",
+          "version": 2,
+          "turn_id": "turn2"
+        },
+        "accepted_review": null,
+        "plan_pending": null,
+        "approved_plan": null
+      }
+    },
+    "beta": {
+      "session": {
+        "session_id": "beta",
+        "title": "beta",
+        "preset": "review",
+        "project_id": null,
+        "status": "active",
+        "state": "accepted",
+        "error": null,
+        "model": "test-only",
+        "settings": {
+          "plan_mode": true,
+          "goal_mode": true,
+          "workbench": {
+            "approved_plan": {
+              "artifact_id": "doc",
+              "file_id": "f",
+              "title": "报告.md",
+              "version": 2,
+              "turn_id": "turn2"
+            },
+            "accepted_review": {
+              "artifact_id": "doc",
+              "file_id": "f",
+              "title": "报告.md",
+              "version": 2,
+              "turn_id": "turn2"
+            }
+          }
+        },
+        "created_at": "2027-01-01T00:00:00.000Z",
+        "updated_at": "2027-01-01T00:00:00.000Z",
+        "last_message_at": "2027-01-01T00:00:00.000Z",
+        "title_source": "auto",
+        "title_revision": 0,
+        "title_task": null,
+        "recap": null,
+        "last_opened_at": null,
+        "last_auto_shown_recap_id": null
+      },
+      "project": null,
+      "goal": null,
+      "messages": [
+        {
+          "session_id": "beta",
+          "seq": 3,
+          "speaker": "user",
+          "content": "beta 合成 2",
+          "kind": "message",
+          "meta": {
+            "n": 2,
+            "scope": "beta"
+          },
+          "ts": "2027-01-01T00:00:00.000Z"
+        },
+        {
+          "session_id": "beta",
+          "seq": 4,
+          "speaker": "assistant",
+          "content": "beta 合成 3",
+          "kind": "message",
+          "meta": {
+            "n": 3,
+            "scope": "beta"
+          },
+          "ts": "2027-01-01T00:00:00.000Z"
+        },
+        {
+          "session_id": "beta",
+          "seq": 5,
+          "speaker": "user",
+          "content": "beta 合成 4",
+          "kind": "message",
+          "meta": {
+            "n": 4,
+            "scope": "beta"
+          },
+          "ts": "2027-01-01T00:00:00.000Z"
+        }
+      ],
+      "files": [
+        {
+          "session_id": "beta",
+          "file_id": "f",
+          "path": "报告.md",
+          "description": "输出",
+          "tags": [
+            "deliverable"
+          ],
+          "updated_at": "2027-01-01T00:00:00.000Z"
+        },
+        {
+          "session_id": "beta",
+          "file_id": "input",
+          "path": "inputs/source.txt",
+          "description": "",
+          "tags": [
+            "input"
+          ],
+          "updated_at": "2027-01-01T00:00:00.000Z"
+        }
+      ],
+      "subruns": [
+        {
+          "session_id": "beta",
+          "run_id": "child",
+          "tool_call_id": null,
+          "parent_run_id": null,
+          "agent": "reviewer",
+          "task": "fixed",
+          "status": "done",
+          "result": "verified",
+          "error": null,
+          "usage": {
+            "input": 4
+          },
+          "ms": null,
+          "events": [
+            {
+              "type": "ended"
+            }
+          ],
+          "created_at": "2027-01-01T00:00:00.000Z",
+          "updated_at": "2027-01-01T00:00:00.000Z"
+        }
+      ],
+      "artifacts": [],
+      "versions": {},
+      "approval_mode": "smart",
+      "reopened": {
+        "session_id": "beta",
+        "state": "accepted",
+        "plan_mode": null,
+        "goal_mode": null,
+        "read_only": "preset",
+        "pending_review": null,
+        "accepted_review": {
+          "artifact_id": "doc",
+          "file_id": "f",
+          "title": "报告.md",
+          "version": 2,
+          "turn_id": "turn2"
+        },
+        "plan_pending": null,
+        "approved_plan": null
+      }
+    },
+    "crashed": {
+      "session": {
+        "session_id": "crashed",
+        "title": "crashed",
+        "preset": "collaborate",
+        "project_id": "p",
+        "status": "active",
+        "state": "running",
+        "error": null,
+        "model": "test-only",
+        "settings": {
+          "read_only": "turn",
+          "workbench": {}
+        },
+        "created_at": "2027-01-01T00:00:00.000Z",
+        "updated_at": "2027-01-01T00:00:00.000Z",
+        "last_message_at": "2027-01-01T00:00:00.000Z",
+        "title_source": "auto",
+        "title_revision": 0,
+        "title_task": null,
+        "recap": null,
+        "last_opened_at": null,
+        "last_auto_shown_recap_id": null
+      },
+      "project": {
+        "id": "p",
+        "name": "测试项目",
+        "root_path": "D:\\SyntheticAgentFusionFixture\\project",
+        "description": "synthetic",
+        "created_at": "2027-01-01T14:51:46.883Z",
+        "updated_at": "2027-01-01T14:51:46.883Z",
+        "last_opened_at": "2027-01-01T14:51:46.883Z"
+      },
+      "goal": null,
+      "messages": [
+        {
+          "session_id": "crashed",
+          "seq": 3,
+          "speaker": "user",
+          "content": "crashed 合成 2",
+          "kind": "message",
+          "meta": {
+            "n": 2,
+            "scope": "crashed"
+          },
+          "ts": "2027-01-01T00:00:00.000Z"
+        },
+        {
+          "session_id": "crashed",
+          "seq": 4,
+          "speaker": "assistant",
+          "content": "crashed 合成 3",
+          "kind": "message",
+          "meta": {
+            "n": 3,
+            "scope": "crashed"
+          },
+          "ts": "2027-01-01T00:00:00.000Z"
+        },
+        {
+          "session_id": "crashed",
+          "seq": 5,
+          "speaker": "user",
+          "content": "crashed 合成 4",
+          "kind": "message",
+          "meta": {
+            "n": 4,
+            "scope": "crashed"
+          },
+          "ts": "2027-01-01T00:00:00.000Z"
+        }
+      ],
+      "files": [
+        {
+          "session_id": "crashed",
+          "file_id": "f",
+          "path": "报告.md",
+          "description": "输出",
+          "tags": [
+            "deliverable"
+          ],
+          "updated_at": "2027-01-01T00:00:00.000Z"
+        },
+        {
+          "session_id": "crashed",
+          "file_id": "input",
+          "path": "inputs/source.txt",
+          "description": "",
+          "tags": [
+            "input"
+          ],
+          "updated_at": "2027-01-01T00:00:00.000Z"
+        }
+      ],
+      "subruns": [
+        {
+          "session_id": "crashed",
+          "run_id": "child",
+          "tool_call_id": null,
+          "parent_run_id": null,
+          "agent": "reviewer",
+          "task": "fixed",
+          "status": "done",
+          "result": "verified",
+          "error": null,
+          "usage": {
+            "input": 4
+          },
+          "ms": null,
+          "events": [
+            {
+              "type": "ended"
+            }
+          ],
+          "created_at": "2027-01-01T00:00:00.000Z",
+          "updated_at": "2027-01-01T00:00:00.000Z"
+        }
+      ],
+      "artifacts": [],
+      "versions": {},
+      "approval_mode": "smart",
+      "reopened": {
+        "session_id": "crashed",
+        "state": "interrupted",
+        "plan_mode": null,
+        "goal_mode": null,
+        "read_only": false,
+        "pending_review": null,
+        "accepted_review": null,
+        "plan_pending": null,
+        "approved_plan": null
+      }
+    }
+  },
+  "snapshots": {
+    "doc/v1.md": "55yf5a6eIE5vZGUg54mI5pysIDE=",
+    "doc/v2.md": "55yf5a6eIE5vZGUg54mI5pysIDI="
+  }
+}

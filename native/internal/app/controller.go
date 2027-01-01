@@ -77,6 +77,9 @@ type API interface {
 	Health(ctx context.Context) (*client.Health, error)
 	Presets(ctx context.Context) (*client.PresetsResponse, error)
 	Projects(ctx context.Context) (*client.ProjectList, error)
+	CreateProject(ctx context.Context, rootPath string) (*client.CreateProjectResult, error)
+	AnswerAsk(ctx context.Context, sessionID, askID, text string) error
+	ApprovePlan(ctx context.Context, sessionID string, binding client.ReviewBinding) (*client.SendMessageResult, error)
 	Sessions(ctx context.Context, projectID string) (*client.SessionList, error)
 	Session(ctx context.Context, id string) (*client.Session, error)
 	FilePreview(ctx context.Context, sessionID, fileID string) (*client.FilePreview, error)
@@ -95,6 +98,13 @@ type API interface {
 	DeleteSession(ctx context.Context, sessionID string) error
 	RenameSession(ctx context.Context, sessionID, title string) (*client.Session, error)
 	SendMessage(ctx context.Context, sessionID, content, markdown, thinkingLevel string) (*client.SendMessageResult, error)
+	SendMessageFull(ctx context.Context, sessionID string, opts client.SendMessageOptions) (*client.SendMessageResult, error)
+	SearchReferences(ctx context.Context, projectID, sessionID, query string, limit int) (*client.ReferenceSearchResponse, error)
+	ResolveReferences(ctx context.Context, projectID, sessionID string, refs []client.ReferenceInput) (*client.ReferenceResolveResponse, error)
+	SessionChanges(ctx context.Context, sessionID string, limit int) (*client.SessionChangesResponse, error)
+	TurnChangeDiff(ctx context.Context, sessionID, turnID, entryID, relPath string) (*client.TurnChangeDiffResponse, error)
+	SessionGoal(ctx context.Context, sessionID string) (*client.SessionGoalResponse, error)
+	RevalidateGoalCriterion(ctx context.Context, sessionID, criterionID, reason string) (*client.GoalChecklist, error)
 	Steer(ctx context.Context, sessionID, turnID, content string) error
 	Abort(ctx context.Context, sessionID, turnID string) (*client.AbortResult, error)
 	Accept(ctx context.Context, sessionID string) (*client.Session, error)
@@ -165,8 +175,13 @@ type Options struct {
 	// PickFiles opens an OS file picker to select input materials for a new task
 	// (wired to mygo.Dialog.Open in cmd).
 	PickFiles   func() ([]string, error)
+	PickImages  func() ([]string, error)
 	SavePreview func(string) (string, error)
 	OpenPreview func(string) error
+	// PickFolder opens an OS folder picker to register an existing local folder
+	// as a project (mygo.Dialog.Open with Directory in cmd). It returns "" when
+	// the user cancels, so a cancellation has no side effect.
+	PickFolder func() (string, error)
 
 	// HealthInterval is how often the controller probes /api/health.
 	HealthInterval time.Duration
@@ -269,6 +284,7 @@ type Controller struct {
 	refreshing bool
 	timer      *time.Timer
 
+	answering     sync.Map
 	approvalMu    sync.Mutex
 	approvalState map[string]string
 
@@ -317,20 +333,25 @@ func New(opts Options) *Controller {
 // state.Snapshot 里，切换会话时由 loadSession 重新拉取（GET /api/sessions/:id），
 // 所以这里不保留也不会丢用户可见数据。
 type fetchedSession struct {
-	PendingReview *client.ReviewBinding
-	Title         string
-	State         string
-	Busy          bool
-	PresetLabel   string
-	Model         string // "" = 服务端没有模型
-	ProjectID     string // "" = 未绑定项目
-	ActiveTurnID  string // "" = 没有在跑的回合
-	UpdatedAt     string
+	PendingReview                   *client.ReviewBinding
+	Title                           string
+	State                           string
+	Busy                            bool
+	PresetLabel                     string
+	Model                           string // "" = 服务端没有模型
+	ProjectID                       string // "" = 未绑定项目
+	ActiveTurnID                    string // "" = 没有在跑的回合
+	PlanMode, GoalMode, PlanPending bool
+	Asks                            []views.Ask
+	UpdatedAt                       string
 	// ReadOnly / ProjectUnavailable 是服务端 summary 的透传（01-natural-dialog.md
 	// §02/§03）：当前只读范围与不可用的项目目录路径。
 	ReadOnly           string
 	ProjectUnavailable string
 	Files              []client.File
+	TurnChanges        []client.TurnChangeRecord
+	GoalProgress       *client.GoalProgress
+	GoalChecklist      *client.GoalChecklist
 }
 
 // slimSession 把一次会话响应（列表行或全量快照）投影成驻留形态。
@@ -341,10 +362,17 @@ func slimSession(s *client.Session) fetchedSession {
 		State:              s.State,
 		Busy:               s.Busy,
 		PresetLabel:        s.PresetLabel,
+		PlanMode:           s.PlanMode,
+		GoalMode:           s.GoalMode,
+		PlanPending:        s.PlanPending,
 		UpdatedAt:          s.UpdatedAt,
 		ReadOnly:           readOnlyWireValue(s.ReadOnly),
 		ProjectUnavailable: s.ProjectUnavailable,
+		Asks:               asksView(s.PendingAsks),
 		Files:              append([]client.File(nil), s.Files...),
+		TurnChanges:        append([]client.TurnChangeRecord(nil), s.TurnChanges...),
+		GoalProgress:       s.GoalProgress,
+		GoalChecklist:      s.GoalChecklist,
 	}
 	if s.Model != nil {
 		out.Model = *s.Model
@@ -1058,8 +1086,9 @@ func (c *Controller) reqCtx() (context.Context, context.CancelFunc) {
 }
 
 // reloadAll refetches the session list, the current session snapshot, the
-// approvals and the projects, then publishes the merged view state. The four
-// list requests are independent and go out in parallel (hand-rolled
+// approvals, the projects and the account settings (default model + catalog,
+// the new-task composer reads them), then publishes the merged view state.
+// The six list requests are independent and go out in parallel (hand-rolled
 // goroutines + WaitGroup: no golang.org/x/sync dependency); their results are
 // installed in the original order so the selected session's authoritative
 // snapshot still lands last, via loadSession below.
@@ -1077,16 +1106,22 @@ func (c *Controller) reloadAll(ctx context.Context) {
 		listErr      error
 		projectList  *client.ProjectList
 		projectsErr  error
+		settingsResp *client.Settings
+		settingsErr  error
+		modelsResp   *client.ModelsResponse
+		modelsErr    error
 		presetList   *client.PresetsResponse
 		presetsErr   error
 		approvalList *client.Approvals
 		approvalsErr error
 	)
-	wg.Add(4)
+	wg.Add(6)
 	go func() { defer wg.Done(); list, listErr = api.Sessions(ctx, "") }()
 	go func() { defer wg.Done(); projectList, projectsErr = api.Projects(ctx) }()
 	go func() { defer wg.Done(); presetList, presetsErr = api.Presets(ctx) }()
 	go func() { defer wg.Done(); approvalList, approvalsErr = api.Approvals(ctx) }()
+	go func() { defer wg.Done(); settingsResp, settingsErr = api.Settings(ctx) }()
+	go func() { defer wg.Done(); modelsResp, modelsErr = api.Models(ctx) }()
 	wg.Wait()
 
 	// sel 的列表行 updated_at：与已安装快照比较，谁新谁权威。
@@ -1101,9 +1136,14 @@ func (c *Controller) reloadAll(ctx context.Context) {
 				continue
 			}
 			summaries = append(summaries, sessionToStateSnapshot(s).Summary)
-			// 列表行比已驻留的快照瘦（没有 files 等），只补缺不覆盖。
-			if _, ok := c.sessions[sid]; !ok {
+			// 列表行没有文件详情。仅同步后台会话的待答和待批准信息，当前会话由详情请求更新。
+			if cached, ok := c.sessions[sid]; !ok {
 				c.sessions[sid] = slimSession(s)
+			} else if sid != sel {
+				cached.Asks = asksView(s.PendingAsks)
+				cached.PlanPending = s.PlanPending
+				cached.PendingReview = s.PendingReview
+				c.sessions[sid] = cached
 			}
 			if sid == sel {
 				selUpdatedAt = s.UpdatedAt
@@ -1120,6 +1160,18 @@ func (c *Controller) reloadAll(ctx context.Context) {
 		c.mu.Lock()
 		c.projects = projectList.Projects
 		c.mu.Unlock()
+	}
+	// 账户设置（默认模型）与模型目录进 SettingsState：新对话工具条里的模型下拉
+	// 要在打开设置前就有数据。失败保持原状——反馈条只留给主动操作，启动拉取静默。
+	if settingsErr == nil && settingsResp != nil {
+		c.updateSettingsState(func(st *views.SettingsState) {
+			applyServerSettings(st, settingsResp)
+		}, false)
+	}
+	if modelsErr == nil && modelsResp != nil {
+		c.updateSettingsState(func(st *views.SettingsState) {
+			applyServerModels(st, modelsResp)
+		}, false)
 	}
 	if presetsErr == nil && presetList != nil && len(presetList.Presets) > 0 {
 		c.mu.Lock()
@@ -1316,9 +1368,18 @@ func (c *Controller) viewSessionsLocked() []views.SessionSummary {
 		}
 		if fetched, ok := c.sessions[s.SessionID]; ok {
 			row.Mode = fetched.PresetLabel
+			row.Questions = len(fetched.Asks)
+			row.PlanPending = fetched.PlanPending
 			row.Model = fetched.Model
 			row.ReadOnly = fetched.ReadOnly
 			row.ProjectUnavailable = fetched.ProjectUnavailable
+			if fetched.GoalProgress != nil && fetched.GoalProgress.Total > 0 {
+				if fetched.GoalProgress.PlanDraftOnly {
+					row.GoalLabel = "草稿"
+				} else {
+					row.GoalLabel = fetched.GoalProgress.Label
+				}
+			}
 		}
 		out = append(out, row)
 	}
@@ -1337,6 +1398,7 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 			detail.Title = s.Title
 			stateText = s.State
 			if s.ProjectID != nil {
+				detail.ProjectID = *s.ProjectID
 				detail.ProjectName = names[*s.ProjectID]
 			}
 			break
@@ -1352,15 +1414,22 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 		detail.Mode = fetched.PresetLabel
 		detail.Model = fetched.Model
 		detail.ReadOnly = fetched.ReadOnly
+		detail.PlanMode, detail.GoalMode, detail.PlanPending = fetched.PlanMode, fetched.GoalMode, fetched.PlanPending
+		detail.Asks = append([]views.Ask(nil), fetched.Asks...)
 		if fetched.PendingReview != nil {
 			detail.PendingArtifactID = fetched.PendingReview.ArtifactID
 			detail.PendingArtifactVersion = fetched.PendingReview.Version
 		}
 		detail.ProjectUnavailable = fetched.ProjectUnavailable
+		if detail.ProjectID == "" && fetched.ProjectID != "" {
+			detail.ProjectID = fetched.ProjectID
+		}
 		if detail.ProjectName == "" && fetched.ProjectID != "" {
 			detail.ProjectName = names[fetched.ProjectID]
 		}
 		detail.Inputs, detail.Deliverables = fileItems(fetched.Files)
+		detail.TurnChanges = viewTurnChanges(fetched.TurnChanges)
+		detail.GoalChecklist = viewGoalChecklist(fetched.GoalChecklist)
 		detail.UpdatedAt = timeLabel(fetched.UpdatedAt, time.Now())
 	}
 	detail.State = taskState(stateText)
@@ -1473,8 +1542,16 @@ func (c *Controller) pushStream(id, text string) {
 func (c *Controller) buildActions() views.Actions {
 	return views.Actions{
 		OnSubmit:                c.actionSubmit,
+		OnSubmitFull:            c.actionSubmitFull,
 		OnCreateTask:            c.actionCreateTask,
 		OnPickAttachments:       c.actionPickAttachments,
+		OnPickImages:            c.actionPickImages,
+		OnAddImageFiles:         c.actionAddImageFiles,
+		LoadSessionImageThumb:   c.loadSessionImageThumb,
+		SearchReferences:        c.searchReferences,
+		ResolveReference:        c.resolveReference,
+		OnOpenDiff:              c.actionOpenDiff,
+		OnRevalidateGoal:        c.actionRevalidateGoal,
 		OnStop:                  c.actionStop,
 		OnAccept:                c.actionAccept,
 		OnDeleteSession:         c.actionDeleteSession,
@@ -1482,6 +1559,9 @@ func (c *Controller) buildActions() views.Actions {
 		OnApproval:              c.actionApproval,
 		OnNewTask:               c.actionNewTask,
 		OnSelectSession:         c.actionSelectSession,
+		OnAddProject:            c.actionAddProject,
+		OnAnswerAsk:             c.actionAnswerAsk,
+		OnApprovePlan:           c.actionApprovePlan,
 		OnRefresh:               c.actionRefresh,
 		OnOpenSettings:          c.actionOpenSettings,
 		OnOpenSettingsSection:   c.actionOpenSettingsSection,
@@ -1547,7 +1627,7 @@ func (c *Controller) actionChangeEffort(e views.Effort) {
 // reused if the user retries the exact same payload after a failure.
 func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 	req.Prompt = strings.TrimSpace(req.Prompt)
-	if req.Prompt == "" && req.Markdown == "" && len(req.Inputs) == 0 {
+	if req.Prompt == "" && req.Markdown == "" && len(req.Inputs) == 0 && len(req.Images) == 0 && len(req.References) == 0 {
 		return
 	}
 	if !c.submitting.CompareAndSwap(false, true) {
@@ -1583,6 +1663,17 @@ func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 		ThinkingLevel: thinkingLevel(req.Effort),
 		RequestID:     reqID,
 		Inputs:        inputs,
+		Images:        toClientImages(req.Images),
+		ImagePolicy:   req.ImagePolicy,
+		Model:         strings.TrimSpace(req.Model),
+		References:    toClientRefs(req.References),
+		ConfirmStale:  req.ConfirmStale,
+	}
+	if req.PlanMode || req.GoalMode {
+		payload.Settings = &client.CreateSessionSettings{PlanMode: req.PlanMode, GoalMode: req.GoalMode}
+	}
+	if req.PlanMode || req.Preset == "plan" {
+		payload.ReadOnly = "turn"
 	}
 
 	go func() {
@@ -1591,6 +1682,33 @@ func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 		defer cancel()
 		sess, err := api.CreateSession(ctx, payload)
 		if err != nil || sess == nil {
+			if vc, ok := client.ParseVisionConflict(err); ok {
+				choice := &views.VisionChoiceState{
+					TargetModel:  vc.Model,
+					VisionModels: viewVisionModels(vc.VisionModels),
+					HasText:      req.Prompt != "" || req.Markdown != "" || len(req.References) > 0,
+					IsNewTask:    true,
+					NewTaskReq:   req,
+				}
+				c.postToMain(func() {
+					c.model.NewTaskSubmitting.Set(false)
+					c.model.VisionChoice.Set(choice)
+				})
+				return
+			}
+			if sc, ok := client.ParseStaleReferenceConflict(err); ok {
+				notice := &views.StaleRefNotice{
+					Message:    sc.Error,
+					Items:      viewStaleItems(sc.StaleReferences),
+					IsNewTask:  true,
+					NewTaskReq: req,
+				}
+				c.postToMain(func() {
+					c.model.NewTaskSubmitting.Set(false)
+					c.model.StaleRefChoice.Set(notice)
+				})
+				return
+			}
 			msg := friendlyError(err)
 			if msg == "" {
 				msg = "创建任务失败，请重试。"
@@ -1655,12 +1773,25 @@ func newTaskFingerprint(req views.NewTaskSubmit) string {
 	write(req.Prompt)
 	write(req.Markdown)
 	write(req.Preset)
+	write(fmt.Sprint(req.PlanMode))
+	write(fmt.Sprint(req.GoalMode))
 	write(req.ProjectID)
 	write(req.Title)
 	write(thinkingLevel(req.Effort))
 	for _, att := range req.Inputs {
 		write(att.Name)
 		write(att.Content)
+	}
+	write(req.ImagePolicy)
+	write(req.Model)
+	write(fmt.Sprint(req.ConfirmStale))
+	for _, img := range req.Images {
+		write(img.SHA256)
+		write(img.Name)
+	}
+	for _, rf := range req.References {
+		write(rf.ID)
+		write(rf.ContentHash)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -1717,6 +1848,105 @@ func readBoundedFile(path string, limit int64) ([]byte, error) {
 	}
 	defer func() { _ = f.Close() }()
 	return io.ReadAll(io.LimitReader(f, limit))
+}
+
+// actionAddProject 打开系统文件夹选择框，把选中的本地文件夹注册为项目
+// （POST /api/projects {root_path, activate}）。取消选择（空路径）没有任何副作用；
+// 服务端对同一 root_path 幂等（200 + existed 复用已有项目，不重复添加）。
+// 成功后把项目并入本地列表并发布，左栏筛选切到该项目（新对话随之「沿用当前项目」），
+// 反馈条区分「已添加 / 已存在 / 嵌套」三种说明；失败把服务端的中文错误写进反馈条。
+func (c *Controller) actionAddProject() {
+	if c.opts.PickFolder == nil {
+		return
+	}
+	c.mu.Lock()
+	api := c.api
+	c.mu.Unlock()
+	go func() {
+		folder, err := c.opts.PickFolder()
+		if err != nil {
+			c.postToMain(func() { c.model.SetWorkbenchError("打开文件夹选择器失败：" + friendlyError(err)) })
+			return
+		}
+		if folder == "" {
+			return // 用户取消：不产生任何副作用。
+		}
+		if api == nil {
+			c.postToMain(func() { c.model.SetWorkbenchError("服务未连接，无法添加项目。") })
+			return
+		}
+		ctx, cancel := c.reqCtx()
+		defer cancel()
+		res, err := api.CreateProject(ctx, folder)
+		if err != nil || res == nil {
+			c.postToMain(func() { c.model.SetWorkbenchError("添加项目失败：" + friendlyError(err)) })
+			return
+		}
+		c.mu.Lock()
+		others := make([]client.Project, 0, len(c.projects))
+		replaced := false
+		for _, p := range c.projects {
+			if p.ID == res.Project.ID {
+				replaced = true
+				others = append(others, res.Project)
+				continue
+			}
+			others = append(others, p)
+		}
+		if !replaced {
+			others = append(others, res.Project)
+		}
+		c.projects = others
+		note := projectPathNote(res.Project, others)
+		c.mu.Unlock()
+
+		var text string
+		if res.Existed {
+			text = "「" + res.Project.Name + "」已添加过，未重复添加，已切换到该项目。"
+		} else {
+			text = "已添加项目「" + res.Project.Name + "」，新对话会沿用当前项目。"
+		}
+		text += note
+		c.postToMain(func() {
+			c.model.SelectProject(res.Project.ID)
+			c.model.SetWorkbenchNotice(text)
+		})
+		c.markDirty()
+		c.publish()
+	}()
+}
+
+// projectPathNote 报告新加入的文件夹与其他已注册项目的嵌套关系（父子目录），
+// 供反馈条说明两个项目会同时保留、各自独立；没有嵌套返回空串。
+// 同一路径（大小写或分隔符差异）不算嵌套，由服务端去重，这里跳过。
+func projectPathNote(added client.Project, all []client.Project) string {
+	key := func(p string) string {
+		vol := strings.ToLower(filepath.VolumeName(p))
+		rest := strings.TrimPrefix(p[len(filepath.VolumeName(p)):], `\`)
+		rest = strings.TrimPrefix(rest, `/`)
+		parts := strings.FieldsFunc(rest, func(r rune) bool { return r == '\\' || r == '/' })
+		return vol + "|" + strings.Join(parts, "|")
+	}
+	addedKey := key(added.RootPath)
+	if addedKey == "|" || addedKey == "" {
+		return ""
+	}
+	for _, o := range all {
+		if o.ID == added.ID {
+			continue
+		}
+		oKey := key(o.RootPath)
+		if oKey == "" || oKey == "|" || oKey == addedKey {
+			continue
+		}
+		if strings.HasPrefix(addedKey, oKey+"|") {
+			return "；它位于项目「" + o.Name + "」目录内，两个项目会同时保留、各自独立。"
+		}
+		if strings.HasPrefix(oKey, addedKey+"|") {
+			return "；它的目录里已包含项目「" + o.Name + "」，两个项目会同时保留、各自独立。"
+		}
+	}
+	return ""
 }
 
 // actionSubmit 沿用 Harness 的会话和预设权限。
@@ -2066,8 +2296,90 @@ func (c *Controller) actionAccept() {
 	}()
 }
 
+// actionAnswerAsk 回答一条挂起的 ask_user 提问（06-interactive-paradigms.md §1）。
+// 答案注入挂起回合；成功后清掉回答草稿并让刷新带走已解决的提问卡。
+func (c *Controller) actionAnswerAsk(askID, text string) {
+	askID = strings.TrimSpace(askID)
+	if askID == "" {
+		return
+	}
+	c.invalidateFreshInstall()
+	c.mu.Lock()
+	api, sel := c.api, c.selected
+	c.mu.Unlock()
+	d := c.model.Current()
+	if api == nil || sel == "" || d == nil || d.ID != sel || strings.TrimSpace(text) == "" {
+		return
+	}
+	if _, exists := c.answering.LoadOrStore(askID, true); exists {
+		return
+	}
+	go func() {
+		defer c.answering.Delete(askID)
+		ctx, cancel := c.reqCtx()
+		defer cancel()
+		err := api.AnswerAsk(ctx, sel, askID, text)
+		c.postToMain(func() {
+			if c.model.Selected.Peek() != sel {
+				return
+			}
+			if err != nil {
+				c.model.SessionError.Set("回答未送达：" + friendlyError(err))
+			} else {
+				c.model.SessionError.Set("")
+			}
+		})
+		c.markDirty()
+		c.publish()
+	}()
+}
+
+// actionApprovePlan 只提交当前展示的正式计划版本。
+func (c *Controller) actionApprovePlan() {
+	c.invalidateFreshInstall()
+	c.mu.Lock()
+	api, sel := c.api, c.selected
+	offline := c.conn.Offline()
+	turn := c.activeTurnLocked(sel)
+	c.mu.Unlock()
+	if api == nil || sel == "" || offline {
+		c.postToMain(func() { c.model.SessionError.Set("服务未连接，无法批准计划。") })
+		return
+	}
+	d := c.model.Current()
+	if d == nil || d.ID != sel || !d.PlanPending || d.State != views.StateReady {
+		return
+	}
+	binding := client.ReviewBinding{ArtifactID: d.PendingArtifactID, Version: d.PendingArtifactVersion}
+	if turn != "" {
+		c.postToMain(func() { c.model.SessionError.Set("回合仍在执行，等它结束后再批准。") })
+		return
+	}
+	if !c.submitting.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer c.submitting.Store(false)
+		ctx, cancel := c.reqCtx()
+		defer cancel()
+		res, err := api.ApprovePlan(ctx, sel, binding)
+		c.postToMain(func() {
+			if c.model.Selected.Peek() != sel {
+				return
+			}
+			if err != nil || res == nil {
+				c.model.SessionError.Set("批准未送达：" + friendlyError(err))
+			} else {
+				c.model.SessionError.Set("")
+			}
+		})
+		c.markDirty()
+		c.publish()
+	}()
+}
+
 // actionApproval 裁决一条审批：请求 ID 去重，失败/409 的裁决绝不重放授权，
-// 并同时刷新待办与审批审计（MYGO_NEXT_PROMPT §2.C）。
+// 并同时刷新待办与审批审计。
 func (c *Controller) actionApproval(id string, d views.ApprovalDecision) {
 	if id == "" {
 		return

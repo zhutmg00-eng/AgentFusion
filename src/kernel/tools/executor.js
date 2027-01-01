@@ -1,7 +1,7 @@
 /**
  * Kernel tool executor (P1) — turns a tool call into a {@link KernelToolResult}.
  *
- * Contract: docs/KERNEL_P1_CONTRACT.md §C. The pipeline order is fixed:
+ * Contract: docs/KERNEL.md. The pipeline order is fixed:
  *
  *   1. unknown tool          -> isError, durationMs 0 (never calls guard/execute);
  *                               the message carries a `Did you mean` hint when a
@@ -271,7 +271,7 @@ export class ToolExecutor {
    * @param {{ timeoutMs?: number }} [options.defaults] Reserved; P1 does not enforce per-call timeouts.
    * @param {() => number} [options.now] Injectable clock for `durationMs` (tests).
    */
-  constructor({ registry, guard, clamp, defaults = {}, now = () => Date.now() } = {}) {
+  constructor({ registry, guard, clamp, hooks = null, defaults = {}, now = () => Date.now() } = {}) {
     if (!registry || typeof registry.get !== "function") {
       throw new Error("ToolExecutor 需要 ToolRegistry 实例");
     }
@@ -286,6 +286,7 @@ export class ToolExecutor {
     this.registry = registry;
     this.guard = guard || null;
     this.clamp = clamp || null;
+    this.hooks = hooks || null;
     this.defaults = { ...defaults };
     this.now = now;
   }
@@ -334,11 +335,14 @@ export class ToolExecutor {
 
     /* 3. context completion ------------------------------------------ */
     const contextIn = context && typeof context === "object" ? context : {};
+    const resolvedHooks = typeof this.hooks === "function" ? this.hooks() : this.hooks;
     /** @type {KernelToolContext} */
     const ctx = {
       sessionId: "",
       cwd: "",
       meta: {},
+      ...(resolvedHooks?.onBeforeFileWrite ? { onBeforeFileWrite: resolvedHooks.onBeforeFileWrite } : {}),
+      ...(resolvedHooks?.onAfterFileWrite ? { onAfterFileWrite: resolvedHooks.onAfterFileWrite } : {}),
       ...contextIn,
       toolCallId,
       signal: signal || contextIn.signal || new AbortController().signal,
@@ -398,6 +402,11 @@ export class ToolExecutor {
       cause = err;
       const message = err && err.message !== undefined ? err.message : String(err);
       normalized = { content: [textBlock(`工具执行失败：${message}`)], isError: true };
+    }
+    try {
+      await resolvedHooks?.onToolExecuted?.({ tool, args: effectiveArgs, result: normalized, context: ctx });
+    } catch {
+      /* observer hook must never fail a completed tool call */
     }
 
     /** @type {KernelToolResult} */

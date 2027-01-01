@@ -1,0 +1,298 @@
+[
+  {
+    "name": "invalid argument syntax",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 200,
+    "contentType": "text/event-stream",
+    "wire": "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"x\",\"delta\":\"{\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "tool_call_start",
+        "id": "call_0",
+        "name": ""
+      },
+      {
+        "type": "tool_call_delta",
+        "id": "call_0",
+        "delta": "{"
+      },
+      {
+        "type": "tool_call_end",
+        "id": "call_0",
+        "name": "",
+        "args": {},
+        "argumentsError": "<invalid-json>"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "tool_calls",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "id": "call_0",
+              "name": "",
+              "args": {},
+              "argumentsError": "<invalid-json>"
+            }
+          ],
+          "stopReason": "tool_calls",
+          "model": "offline",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "incomplete max_output_tokens",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 200,
+    "contentType": "text/event-stream",
+    "wire": "data: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"A\"}\n\ndata: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "thinking_delta",
+        "delta": "A"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "length",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "text": "A"
+            }
+          ],
+          "stopReason": "length",
+          "model": "offline",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "incomplete content_filter",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 200,
+    "contentType": "text/event-stream",
+    "wire": "data: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"A\"}\n\ndata: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"}}}\n\n",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "thinking_delta",
+        "delta": "A"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "unknown",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "text": "A"
+            }
+          ],
+          "stopReason": "unknown",
+          "model": "offline",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "event fallback, comment skipped, normal EOF flush",
+    "model": {
+      "id": "offline",
+      "api": "openai-responses"
+    },
+    "request": {
+      "messages": []
+    },
+    "wantBody": {
+      "model": "offline",
+      "stream": true,
+      "input": []
+    },
+    "status": 200,
+    "contentType": "text/event-stream",
+    "wire": ": keepalive\r\n\r\ndata: not-json\r\n\r\nevent: response.output_text.done\ndata: {\"text\":\"末帧\"}\n\nevent: response.completed\ndata: {}",
+    "want": [
+      {
+        "type": "start",
+        "model": "offline"
+      },
+      {
+        "type": "text_delta",
+        "delta": "末帧"
+      },
+      {
+        "type": "usage",
+        "usage": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheMiss": 0,
+          "cacheWrite": 0,
+          "totalPromptTokens": 0,
+          "total": 0,
+          "cost": 0,
+          "cacheHitRatePct": 0,
+          "reasoning": 0
+        }
+      },
+      {
+        "type": "finish",
+        "reason": "stop",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "末帧"
+            }
+          ],
+          "stopReason": "stop",
+          "model": "offline",
+          "usage": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheMiss": 0,
+            "cacheWrite": 0,
+            "totalPromptTokens": 0,
+            "total": 0,
+            "cost": 0,
+            "cacheHitRatePct": 0,
+            "reasoning": 0
+          }
+        }
+      }
+    ]
+  }
+]

@@ -1,7 +1,7 @@
 /**
  * Artifacts 收录规则（src/artifacts/rules.js）：三道判断的纯决策逻辑。
  *
- * 构造输入直接测，不读文件、不查库、不启动服务（PRODUCT_UPDATE_PLAN 验收 A）：
+ * 构造输入直接测，不读文件、不查库、不启动服务：
  *   ① 有交付动作 —— agent_marked / user_added；自称完成、粘贴路径不触发。
  *   ② 有可用内容 —— 非空、可解析（JSON/魔数）、纯文本排除空白与占位。
  *   ③ 有明确归属 —— 有项目 ID 进全局视图；没有则 unassigned 留在对话内。

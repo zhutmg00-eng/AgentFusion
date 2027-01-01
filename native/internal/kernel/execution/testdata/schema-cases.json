@@ -1,0 +1,4446 @@
+[
+ {
+  "tool": "read",
+  "name": "all fields",
+  "args": {
+   "path": "sample",
+   "offset": 1,
+   "limit": 1
+  },
+  "valid": true
+ },
+ {
+  "tool": "read",
+  "name": "only required fields",
+  "args": {
+   "path": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "read",
+  "name": "missing path",
+  "args": {
+   "offset": 1,
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "read",
+  "name": "unregistered field",
+  "args": {
+   "path": "sample",
+   "offset": 1,
+   "limit": 1,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "read",
+  "name": "invalid path",
+  "args": {
+   "path": {},
+   "offset": 1,
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "read",
+  "name": "invalid offset",
+  "args": {
+   "path": "sample",
+   "offset": "bad-value",
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "read",
+  "name": "canonical string offset",
+  "args": {
+   "path": "sample",
+   "offset": "1",
+   "limit": 1
+  },
+  "valid": true,
+  "want": {
+   "path": "sample",
+   "offset": 1,
+   "limit": 1
+  }
+ },
+ {
+  "tool": "read",
+  "name": "invalid limit",
+  "args": {
+   "path": "sample",
+   "offset": 1,
+   "limit": "bad-value"
+  },
+  "valid": false
+ },
+ {
+  "tool": "read",
+  "name": "canonical string limit",
+  "args": {
+   "path": "sample",
+   "offset": 1,
+   "limit": "1"
+  },
+  "valid": true,
+  "want": {
+   "path": "sample",
+   "offset": 1,
+   "limit": 1
+  }
+ },
+ {
+  "tool": "write",
+  "name": "all fields",
+  "args": {
+   "path": "sample",
+   "content": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "write",
+  "name": "only required fields",
+  "args": {
+   "path": "sample",
+   "content": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "write",
+  "name": "missing path",
+  "args": {
+   "content": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "write",
+  "name": "missing content",
+  "args": {
+   "path": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "write",
+  "name": "unregistered field",
+  "args": {
+   "path": "sample",
+   "content": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "write",
+  "name": "invalid path",
+  "args": {
+   "path": {},
+   "content": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "write",
+  "name": "invalid content",
+  "args": {
+   "path": "sample",
+   "content": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "edit",
+  "name": "all fields",
+  "args": {
+   "path": "sample",
+   "edits": [
+    {
+     "oldText": "sample",
+     "newText": "sample"
+    }
+   ]
+  },
+  "valid": true
+ },
+ {
+  "tool": "edit",
+  "name": "only required fields",
+  "args": {
+   "path": "sample",
+   "edits": [
+    {
+     "oldText": "sample",
+     "newText": "sample"
+    }
+   ]
+  },
+  "valid": true
+ },
+ {
+  "tool": "edit",
+  "name": "missing path",
+  "args": {
+   "edits": [
+    {
+     "oldText": "sample",
+     "newText": "sample"
+    }
+   ]
+  },
+  "valid": false
+ },
+ {
+  "tool": "edit",
+  "name": "missing edits",
+  "args": {
+   "path": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "edit",
+  "name": "unregistered field",
+  "args": {
+   "path": "sample",
+   "edits": [
+    {
+     "oldText": "sample",
+     "newText": "sample"
+    }
+   ],
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "edit",
+  "name": "invalid path",
+  "args": {
+   "path": {},
+   "edits": [
+    {
+     "oldText": "sample",
+     "newText": "sample"
+    }
+   ]
+  },
+  "valid": false
+ },
+ {
+  "tool": "edit",
+  "name": "invalid edits",
+  "args": {
+   "path": "sample",
+   "edits": 17
+  },
+  "valid": false
+ },
+ {
+  "tool": "bash",
+  "name": "all fields",
+  "args": {
+   "command": "sample",
+   "timeout": 1
+  },
+  "valid": true
+ },
+ {
+  "tool": "bash",
+  "name": "only required fields",
+  "args": {
+   "command": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "bash",
+  "name": "missing command",
+  "args": {
+   "timeout": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "bash",
+  "name": "unregistered field",
+  "args": {
+   "command": "sample",
+   "timeout": 1,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "bash",
+  "name": "invalid command",
+  "args": {
+   "command": {},
+   "timeout": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "bash",
+  "name": "invalid timeout",
+  "args": {
+   "command": "sample",
+   "timeout": "bad-value"
+  },
+  "valid": false
+ },
+ {
+  "tool": "bash",
+  "name": "canonical string timeout",
+  "args": {
+   "command": "sample",
+   "timeout": "1"
+  },
+  "valid": true,
+  "want": {
+   "command": "sample",
+   "timeout": 1
+  }
+ },
+ {
+  "tool": "powershell",
+  "name": "all fields",
+  "args": {
+   "command": "sample",
+   "timeout": 1
+  },
+  "valid": true
+ },
+ {
+  "tool": "powershell",
+  "name": "only required fields",
+  "args": {
+   "command": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "powershell",
+  "name": "missing command",
+  "args": {
+   "timeout": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "powershell",
+  "name": "unregistered field",
+  "args": {
+   "command": "sample",
+   "timeout": 1,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "powershell",
+  "name": "invalid command",
+  "args": {
+   "command": {},
+   "timeout": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "powershell",
+  "name": "invalid timeout",
+  "args": {
+   "command": "sample",
+   "timeout": "bad-value"
+  },
+  "valid": false
+ },
+ {
+  "tool": "powershell",
+  "name": "canonical string timeout",
+  "args": {
+   "command": "sample",
+   "timeout": "1"
+  },
+  "valid": true,
+  "want": {
+   "command": "sample",
+   "timeout": 1
+  }
+ },
+ {
+  "tool": "grep",
+  "name": "all fields",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": 1
+  },
+  "valid": true
+ },
+ {
+  "tool": "grep",
+  "name": "only required fields",
+  "args": {
+   "pattern": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "grep",
+  "name": "missing pattern",
+  "args": {
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "grep",
+  "name": "unregistered field",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": 1,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "grep",
+  "name": "invalid pattern",
+  "args": {
+   "pattern": {},
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "grep",
+  "name": "invalid path",
+  "args": {
+   "pattern": "sample",
+   "path": {},
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "grep",
+  "name": "invalid glob",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": {},
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "grep",
+  "name": "invalid ignoreCase",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": "sometimes",
+   "literal": true,
+   "context": 0,
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "grep",
+  "name": "canonical string ignoreCase",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": "true",
+   "literal": true,
+   "context": 0,
+   "limit": 1
+  },
+  "valid": true,
+  "want": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": 1
+  }
+ },
+ {
+  "tool": "grep",
+  "name": "invalid literal",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": "sometimes",
+   "context": 0,
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "grep",
+  "name": "canonical string literal",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": "true",
+   "context": 0,
+   "limit": 1
+  },
+  "valid": true,
+  "want": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": 1
+  }
+ },
+ {
+  "tool": "grep",
+  "name": "invalid context",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": "bad-value",
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "grep",
+  "name": "canonical string context",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": "0",
+   "limit": 1
+  },
+  "valid": true,
+  "want": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": 1
+  }
+ },
+ {
+  "tool": "grep",
+  "name": "invalid limit",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": "bad-value"
+  },
+  "valid": false
+ },
+ {
+  "tool": "grep",
+  "name": "canonical string limit",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": "1"
+  },
+  "valid": true,
+  "want": {
+   "pattern": "sample",
+   "path": "sample",
+   "glob": "sample",
+   "ignoreCase": true,
+   "literal": true,
+   "context": 0,
+   "limit": 1
+  }
+ },
+ {
+  "tool": "find",
+  "name": "all fields",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "limit": 1
+  },
+  "valid": true
+ },
+ {
+  "tool": "find",
+  "name": "only required fields",
+  "args": {
+   "pattern": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "find",
+  "name": "missing pattern",
+  "args": {
+   "path": "sample",
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "find",
+  "name": "unregistered field",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "limit": 1,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "find",
+  "name": "invalid pattern",
+  "args": {
+   "pattern": {},
+   "path": "sample",
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "find",
+  "name": "invalid path",
+  "args": {
+   "pattern": "sample",
+   "path": {},
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "find",
+  "name": "invalid limit",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "limit": "bad-value"
+  },
+  "valid": false
+ },
+ {
+  "tool": "find",
+  "name": "canonical string limit",
+  "args": {
+   "pattern": "sample",
+   "path": "sample",
+   "limit": "1"
+  },
+  "valid": true,
+  "want": {
+   "pattern": "sample",
+   "path": "sample",
+   "limit": 1
+  }
+ },
+ {
+  "tool": "ls",
+  "name": "all fields",
+  "args": {
+   "path": "sample",
+   "limit": 1
+  },
+  "valid": true
+ },
+ {
+  "tool": "ls",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "ls",
+  "name": "unregistered field",
+  "args": {
+   "path": "sample",
+   "limit": 1,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "ls",
+  "name": "invalid path",
+  "args": {
+   "path": {},
+   "limit": 1
+  },
+  "valid": false
+ },
+ {
+  "tool": "ls",
+  "name": "invalid limit",
+  "args": {
+   "path": "sample",
+   "limit": "bad-value"
+  },
+  "valid": false
+ },
+ {
+  "tool": "ls",
+  "name": "canonical string limit",
+  "args": {
+   "path": "sample",
+   "limit": "1"
+  },
+  "valid": true,
+  "want": {
+   "path": "sample",
+   "limit": 1
+  }
+ },
+ {
+  "tool": "ask_user",
+  "name": "all fields",
+  "args": {
+   "question": "sample",
+   "options": [
+    "sample"
+   ]
+  },
+  "valid": true
+ },
+ {
+  "tool": "ask_user",
+  "name": "only required fields",
+  "args": {
+   "question": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "ask_user",
+  "name": "missing question",
+  "args": {
+   "options": [
+    "sample"
+   ]
+  },
+  "valid": false
+ },
+ {
+  "tool": "ask_user",
+  "name": "unregistered field",
+  "args": {
+   "question": "sample",
+   "options": [
+    "sample"
+   ],
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "ask_user",
+  "name": "invalid question",
+  "args": {
+   "question": {},
+   "options": [
+    "sample"
+   ]
+  },
+  "valid": false
+ },
+ {
+  "tool": "ask_user",
+  "name": "invalid options",
+  "args": {
+   "question": "sample",
+   "options": 17
+  },
+  "valid": false
+ },
+ {
+  "tool": "goal_criteria",
+  "name": "all fields",
+  "args": {
+   "action": "sample",
+   "criteria": [
+    {
+     "id": "sample",
+     "description": "sample",
+     "source": "sample"
+    }
+   ],
+   "criterion_id": "sample",
+   "status": "sample",
+   "reason": "sample",
+   "evidence": [
+    {
+     "kind": "sample",
+     "summary": "sample",
+     "command": "sample",
+     "exit_code": 0,
+     "output_excerpt": "sample",
+     "artifact_id": "sample",
+     "version": 0,
+     "path": "sample",
+     "url": "sample",
+     "line_range": "sample"
+    }
+   ]
+  },
+  "valid": true
+ },
+ {
+  "tool": "goal_criteria",
+  "name": "only required fields",
+  "args": {
+   "action": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "goal_criteria",
+  "name": "missing action",
+  "args": {
+   "criteria": [
+    {
+     "id": "sample",
+     "description": "sample",
+     "source": "sample"
+    }
+   ],
+   "criterion_id": "sample",
+   "status": "sample",
+   "reason": "sample",
+   "evidence": [
+    {
+     "kind": "sample",
+     "summary": "sample",
+     "command": "sample",
+     "exit_code": 0,
+     "output_excerpt": "sample",
+     "artifact_id": "sample",
+     "version": 0,
+     "path": "sample",
+     "url": "sample",
+     "line_range": "sample"
+    }
+   ]
+  },
+  "valid": false
+ },
+ {
+  "tool": "goal_criteria",
+  "name": "unregistered field",
+  "args": {
+   "action": "sample",
+   "criteria": [
+    {
+     "id": "sample",
+     "description": "sample",
+     "source": "sample"
+    }
+   ],
+   "criterion_id": "sample",
+   "status": "sample",
+   "reason": "sample",
+   "evidence": [
+    {
+     "kind": "sample",
+     "summary": "sample",
+     "command": "sample",
+     "exit_code": 0,
+     "output_excerpt": "sample",
+     "artifact_id": "sample",
+     "version": 0,
+     "path": "sample",
+     "url": "sample",
+     "line_range": "sample"
+    }
+   ],
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "goal_criteria",
+  "name": "invalid action",
+  "args": {
+   "action": {},
+   "criteria": [
+    {
+     "id": "sample",
+     "description": "sample",
+     "source": "sample"
+    }
+   ],
+   "criterion_id": "sample",
+   "status": "sample",
+   "reason": "sample",
+   "evidence": [
+    {
+     "kind": "sample",
+     "summary": "sample",
+     "command": "sample",
+     "exit_code": 0,
+     "output_excerpt": "sample",
+     "artifact_id": "sample",
+     "version": 0,
+     "path": "sample",
+     "url": "sample",
+     "line_range": "sample"
+    }
+   ]
+  },
+  "valid": false
+ },
+ {
+  "tool": "goal_criteria",
+  "name": "invalid criteria",
+  "args": {
+   "action": "sample",
+   "criteria": 17,
+   "criterion_id": "sample",
+   "status": "sample",
+   "reason": "sample",
+   "evidence": [
+    {
+     "kind": "sample",
+     "summary": "sample",
+     "command": "sample",
+     "exit_code": 0,
+     "output_excerpt": "sample",
+     "artifact_id": "sample",
+     "version": 0,
+     "path": "sample",
+     "url": "sample",
+     "line_range": "sample"
+    }
+   ]
+  },
+  "valid": false
+ },
+ {
+  "tool": "goal_criteria",
+  "name": "invalid criterion_id",
+  "args": {
+   "action": "sample",
+   "criteria": [
+    {
+     "id": "sample",
+     "description": "sample",
+     "source": "sample"
+    }
+   ],
+   "criterion_id": {},
+   "status": "sample",
+   "reason": "sample",
+   "evidence": [
+    {
+     "kind": "sample",
+     "summary": "sample",
+     "command": "sample",
+     "exit_code": 0,
+     "output_excerpt": "sample",
+     "artifact_id": "sample",
+     "version": 0,
+     "path": "sample",
+     "url": "sample",
+     "line_range": "sample"
+    }
+   ]
+  },
+  "valid": false
+ },
+ {
+  "tool": "goal_criteria",
+  "name": "invalid status",
+  "args": {
+   "action": "sample",
+   "criteria": [
+    {
+     "id": "sample",
+     "description": "sample",
+     "source": "sample"
+    }
+   ],
+   "criterion_id": "sample",
+   "status": {},
+   "reason": "sample",
+   "evidence": [
+    {
+     "kind": "sample",
+     "summary": "sample",
+     "command": "sample",
+     "exit_code": 0,
+     "output_excerpt": "sample",
+     "artifact_id": "sample",
+     "version": 0,
+     "path": "sample",
+     "url": "sample",
+     "line_range": "sample"
+    }
+   ]
+  },
+  "valid": false
+ },
+ {
+  "tool": "goal_criteria",
+  "name": "invalid reason",
+  "args": {
+   "action": "sample",
+   "criteria": [
+    {
+     "id": "sample",
+     "description": "sample",
+     "source": "sample"
+    }
+   ],
+   "criterion_id": "sample",
+   "status": "sample",
+   "reason": {},
+   "evidence": [
+    {
+     "kind": "sample",
+     "summary": "sample",
+     "command": "sample",
+     "exit_code": 0,
+     "output_excerpt": "sample",
+     "artifact_id": "sample",
+     "version": 0,
+     "path": "sample",
+     "url": "sample",
+     "line_range": "sample"
+    }
+   ]
+  },
+  "valid": false
+ },
+ {
+  "tool": "goal_criteria",
+  "name": "invalid evidence",
+  "args": {
+   "action": "sample",
+   "criteria": [
+    {
+     "id": "sample",
+     "description": "sample",
+     "source": "sample"
+    }
+   ],
+   "criterion_id": "sample",
+   "status": "sample",
+   "reason": "sample",
+   "evidence": 17
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_list",
+  "name": "all fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "task_file_list",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "task_file_list",
+  "name": "unregistered field",
+  "args": {
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_read",
+  "name": "all fields",
+  "args": {
+   "file_id": "sample",
+   "start_line": 1,
+   "line_count": 1,
+   "start_column": 1,
+   "contains": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "task_file_read",
+  "name": "only required fields",
+  "args": {
+   "file_id": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "task_file_read",
+  "name": "missing file_id",
+  "args": {
+   "start_line": 1,
+   "line_count": 1,
+   "start_column": 1,
+   "contains": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_read",
+  "name": "unregistered field",
+  "args": {
+   "file_id": "sample",
+   "start_line": 1,
+   "line_count": 1,
+   "start_column": 1,
+   "contains": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_read",
+  "name": "invalid file_id",
+  "args": {
+   "file_id": {},
+   "start_line": 1,
+   "line_count": 1,
+   "start_column": 1,
+   "contains": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_read",
+  "name": "invalid start_line",
+  "args": {
+   "file_id": "sample",
+   "start_line": "bad-value",
+   "line_count": 1,
+   "start_column": 1,
+   "contains": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_read",
+  "name": "canonical string start_line",
+  "args": {
+   "file_id": "sample",
+   "start_line": "1",
+   "line_count": 1,
+   "start_column": 1,
+   "contains": "sample"
+  },
+  "valid": true,
+  "want": {
+   "file_id": "sample",
+   "start_line": 1,
+   "line_count": 1,
+   "start_column": 1,
+   "contains": "sample"
+  }
+ },
+ {
+  "tool": "task_file_read",
+  "name": "invalid line_count",
+  "args": {
+   "file_id": "sample",
+   "start_line": 1,
+   "line_count": "bad-value",
+   "start_column": 1,
+   "contains": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_read",
+  "name": "canonical string line_count",
+  "args": {
+   "file_id": "sample",
+   "start_line": 1,
+   "line_count": "1",
+   "start_column": 1,
+   "contains": "sample"
+  },
+  "valid": true,
+  "want": {
+   "file_id": "sample",
+   "start_line": 1,
+   "line_count": 1,
+   "start_column": 1,
+   "contains": "sample"
+  }
+ },
+ {
+  "tool": "task_file_read",
+  "name": "invalid start_column",
+  "args": {
+   "file_id": "sample",
+   "start_line": 1,
+   "line_count": 1,
+   "start_column": "bad-value",
+   "contains": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_read",
+  "name": "canonical string start_column",
+  "args": {
+   "file_id": "sample",
+   "start_line": 1,
+   "line_count": 1,
+   "start_column": "1",
+   "contains": "sample"
+  },
+  "valid": true,
+  "want": {
+   "file_id": "sample",
+   "start_line": 1,
+   "line_count": 1,
+   "start_column": 1,
+   "contains": "sample"
+  }
+ },
+ {
+  "tool": "task_file_read",
+  "name": "invalid contains",
+  "args": {
+   "file_id": "sample",
+   "start_line": 1,
+   "line_count": 1,
+   "start_column": 1,
+   "contains": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_save",
+  "name": "all fields",
+  "args": {
+   "name": "sample",
+   "content": "sample",
+   "source_path": "sample",
+   "description": "sample",
+   "tags": [
+    "sample"
+   ],
+   "deliver": true
+  },
+  "valid": true
+ },
+ {
+  "tool": "task_file_save",
+  "name": "only required fields",
+  "args": {
+   "name": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "task_file_save",
+  "name": "missing name",
+  "args": {
+   "content": "sample",
+   "source_path": "sample",
+   "description": "sample",
+   "tags": [
+    "sample"
+   ],
+   "deliver": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_save",
+  "name": "unregistered field",
+  "args": {
+   "name": "sample",
+   "content": "sample",
+   "source_path": "sample",
+   "description": "sample",
+   "tags": [
+    "sample"
+   ],
+   "deliver": true,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_save",
+  "name": "invalid name",
+  "args": {
+   "name": {},
+   "content": "sample",
+   "source_path": "sample",
+   "description": "sample",
+   "tags": [
+    "sample"
+   ],
+   "deliver": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_save",
+  "name": "invalid content",
+  "args": {
+   "name": "sample",
+   "content": {},
+   "source_path": "sample",
+   "description": "sample",
+   "tags": [
+    "sample"
+   ],
+   "deliver": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_save",
+  "name": "invalid source_path",
+  "args": {
+   "name": "sample",
+   "content": "sample",
+   "source_path": {},
+   "description": "sample",
+   "tags": [
+    "sample"
+   ],
+   "deliver": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_save",
+  "name": "invalid description",
+  "args": {
+   "name": "sample",
+   "content": "sample",
+   "source_path": "sample",
+   "description": {},
+   "tags": [
+    "sample"
+   ],
+   "deliver": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_save",
+  "name": "invalid tags",
+  "args": {
+   "name": "sample",
+   "content": "sample",
+   "source_path": "sample",
+   "description": "sample",
+   "tags": 17,
+   "deliver": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_save",
+  "name": "invalid deliver",
+  "args": {
+   "name": "sample",
+   "content": "sample",
+   "source_path": "sample",
+   "description": "sample",
+   "tags": [
+    "sample"
+   ],
+   "deliver": "sometimes"
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_save",
+  "name": "canonical string deliver",
+  "args": {
+   "name": "sample",
+   "content": "sample",
+   "source_path": "sample",
+   "description": "sample",
+   "tags": [
+    "sample"
+   ],
+   "deliver": "true"
+  },
+  "valid": true,
+  "want": {
+   "name": "sample",
+   "content": "sample",
+   "source_path": "sample",
+   "description": "sample",
+   "tags": [
+    "sample"
+   ],
+   "deliver": true
+  }
+ },
+ {
+  "tool": "task_file_move",
+  "name": "all fields",
+  "args": {
+   "file_id": "sample",
+   "path": "sample",
+   "description": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "task_file_move",
+  "name": "only required fields",
+  "args": {
+   "file_id": "sample",
+   "path": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "task_file_move",
+  "name": "missing file_id",
+  "args": {
+   "path": "sample",
+   "description": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_move",
+  "name": "missing path",
+  "args": {
+   "file_id": "sample",
+   "description": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_move",
+  "name": "unregistered field",
+  "args": {
+   "file_id": "sample",
+   "path": "sample",
+   "description": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_move",
+  "name": "invalid file_id",
+  "args": {
+   "file_id": {},
+   "path": "sample",
+   "description": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_move",
+  "name": "invalid path",
+  "args": {
+   "file_id": "sample",
+   "path": {},
+   "description": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "task_file_move",
+  "name": "invalid description",
+  "args": {
+   "file_id": "sample",
+   "path": "sample",
+   "description": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "skill_list",
+  "name": "all fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "skill_list",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "skill_list",
+  "name": "unregistered field",
+  "args": {
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "skill_invoke",
+  "name": "all fields",
+  "args": {
+   "name": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "skill_invoke",
+  "name": "only required fields",
+  "args": {
+   "name": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "skill_invoke",
+  "name": "missing name",
+  "args": {},
+  "valid": false
+ },
+ {
+  "tool": "skill_invoke",
+  "name": "unregistered field",
+  "args": {
+   "name": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "skill_invoke",
+  "name": "invalid name",
+  "args": {
+   "name": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "memory",
+  "name": "all fields",
+  "args": {
+   "action": "sample",
+   "content": "sample",
+   "query": "sample",
+   "id": "sample",
+   "scope": "sample",
+   "target": "sample",
+   "tags": "sample",
+   "pinned": true
+  },
+  "valid": true
+ },
+ {
+  "tool": "memory",
+  "name": "only required fields",
+  "args": {
+   "action": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "memory",
+  "name": "missing action",
+  "args": {
+   "content": "sample",
+   "query": "sample",
+   "id": "sample",
+   "scope": "sample",
+   "target": "sample",
+   "tags": "sample",
+   "pinned": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "memory",
+  "name": "unregistered field",
+  "args": {
+   "action": "sample",
+   "content": "sample",
+   "query": "sample",
+   "id": "sample",
+   "scope": "sample",
+   "target": "sample",
+   "tags": "sample",
+   "pinned": true,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "memory",
+  "name": "invalid action",
+  "args": {
+   "action": {},
+   "content": "sample",
+   "query": "sample",
+   "id": "sample",
+   "scope": "sample",
+   "target": "sample",
+   "tags": "sample",
+   "pinned": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "memory",
+  "name": "invalid content",
+  "args": {
+   "action": "sample",
+   "content": {},
+   "query": "sample",
+   "id": "sample",
+   "scope": "sample",
+   "target": "sample",
+   "tags": "sample",
+   "pinned": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "memory",
+  "name": "invalid query",
+  "args": {
+   "action": "sample",
+   "content": "sample",
+   "query": {},
+   "id": "sample",
+   "scope": "sample",
+   "target": "sample",
+   "tags": "sample",
+   "pinned": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "memory",
+  "name": "invalid id",
+  "args": {
+   "action": "sample",
+   "content": "sample",
+   "query": "sample",
+   "id": {},
+   "scope": "sample",
+   "target": "sample",
+   "tags": "sample",
+   "pinned": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "memory",
+  "name": "invalid scope",
+  "args": {
+   "action": "sample",
+   "content": "sample",
+   "query": "sample",
+   "id": "sample",
+   "scope": {},
+   "target": "sample",
+   "tags": "sample",
+   "pinned": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "memory",
+  "name": "invalid target",
+  "args": {
+   "action": "sample",
+   "content": "sample",
+   "query": "sample",
+   "id": "sample",
+   "scope": "sample",
+   "target": {},
+   "tags": "sample",
+   "pinned": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "memory",
+  "name": "invalid tags",
+  "args": {
+   "action": "sample",
+   "content": "sample",
+   "query": "sample",
+   "id": "sample",
+   "scope": "sample",
+   "target": "sample",
+   "tags": {},
+   "pinned": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "memory",
+  "name": "invalid pinned",
+  "args": {
+   "action": "sample",
+   "content": "sample",
+   "query": "sample",
+   "id": "sample",
+   "scope": "sample",
+   "target": "sample",
+   "tags": "sample",
+   "pinned": "sometimes"
+  },
+  "valid": false
+ },
+ {
+  "tool": "memory",
+  "name": "canonical string pinned",
+  "args": {
+   "action": "sample",
+   "content": "sample",
+   "query": "sample",
+   "id": "sample",
+   "scope": "sample",
+   "target": "sample",
+   "tags": "sample",
+   "pinned": "true"
+  },
+  "valid": true,
+  "want": {
+   "action": "sample",
+   "content": "sample",
+   "query": "sample",
+   "id": "sample",
+   "scope": "sample",
+   "target": "sample",
+   "tags": "sample",
+   "pinned": true
+  }
+ },
+ {
+  "tool": "subagent",
+  "name": "all fields",
+  "args": {
+   "agent": "sample",
+   "task": "sample",
+   "tasks": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "chain": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "handoff": {
+    "goal": "sample",
+    "context": [
+     "sample"
+    ],
+    "constraints": [
+     "sample"
+    ],
+    "deliverable": "sample",
+    "acceptanceCriteria": [
+     "sample"
+    ],
+    "artifactRefs": [
+     "sample"
+    ],
+    "writeBack": "summary",
+    "harness": {
+     "enabled": true,
+     "maxIterationsPerSprint": 1,
+     "resume": true
+    }
+   }
+  },
+  "valid": true
+ },
+ {
+  "tool": "subagent",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "subagent",
+  "name": "unregistered field",
+  "args": {
+   "agent": "sample",
+   "task": "sample",
+   "tasks": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "chain": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "handoff": {
+    "goal": "sample",
+    "context": [
+     "sample"
+    ],
+    "constraints": [
+     "sample"
+    ],
+    "deliverable": "sample",
+    "acceptanceCriteria": [
+     "sample"
+    ],
+    "artifactRefs": [
+     "sample"
+    ],
+    "writeBack": "summary",
+    "harness": {
+     "enabled": true,
+     "maxIterationsPerSprint": 1,
+     "resume": true
+    }
+   },
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "subagent",
+  "name": "invalid agent",
+  "args": {
+   "agent": {},
+   "task": "sample",
+   "tasks": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "chain": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "handoff": {
+    "goal": "sample",
+    "context": [
+     "sample"
+    ],
+    "constraints": [
+     "sample"
+    ],
+    "deliverable": "sample",
+    "acceptanceCriteria": [
+     "sample"
+    ],
+    "artifactRefs": [
+     "sample"
+    ],
+    "writeBack": "summary",
+    "harness": {
+     "enabled": true,
+     "maxIterationsPerSprint": 1,
+     "resume": true
+    }
+   }
+  },
+  "valid": false
+ },
+ {
+  "tool": "subagent",
+  "name": "invalid task",
+  "args": {
+   "agent": "sample",
+   "task": {},
+   "tasks": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "chain": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "handoff": {
+    "goal": "sample",
+    "context": [
+     "sample"
+    ],
+    "constraints": [
+     "sample"
+    ],
+    "deliverable": "sample",
+    "acceptanceCriteria": [
+     "sample"
+    ],
+    "artifactRefs": [
+     "sample"
+    ],
+    "writeBack": "summary",
+    "harness": {
+     "enabled": true,
+     "maxIterationsPerSprint": 1,
+     "resume": true
+    }
+   }
+  },
+  "valid": false
+ },
+ {
+  "tool": "subagent",
+  "name": "invalid tasks",
+  "args": {
+   "agent": "sample",
+   "task": "sample",
+   "tasks": 17,
+   "chain": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "handoff": {
+    "goal": "sample",
+    "context": [
+     "sample"
+    ],
+    "constraints": [
+     "sample"
+    ],
+    "deliverable": "sample",
+    "acceptanceCriteria": [
+     "sample"
+    ],
+    "artifactRefs": [
+     "sample"
+    ],
+    "writeBack": "summary",
+    "harness": {
+     "enabled": true,
+     "maxIterationsPerSprint": 1,
+     "resume": true
+    }
+   }
+  },
+  "valid": false
+ },
+ {
+  "tool": "subagent",
+  "name": "invalid chain",
+  "args": {
+   "agent": "sample",
+   "task": "sample",
+   "tasks": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "chain": 17,
+   "handoff": {
+    "goal": "sample",
+    "context": [
+     "sample"
+    ],
+    "constraints": [
+     "sample"
+    ],
+    "deliverable": "sample",
+    "acceptanceCriteria": [
+     "sample"
+    ],
+    "artifactRefs": [
+     "sample"
+    ],
+    "writeBack": "summary",
+    "harness": {
+     "enabled": true,
+     "maxIterationsPerSprint": 1,
+     "resume": true
+    }
+   }
+  },
+  "valid": false
+ },
+ {
+  "tool": "subagent",
+  "name": "invalid handoff",
+  "args": {
+   "agent": "sample",
+   "task": "sample",
+   "tasks": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "chain": [
+    {
+     "agent": "sample",
+     "task": "sample",
+     "handoff": {
+      "goal": "sample",
+      "context": [
+       "sample"
+      ],
+      "constraints": [
+       "sample"
+      ],
+      "deliverable": "sample",
+      "acceptanceCriteria": [
+       "sample"
+      ],
+      "artifactRefs": [
+       "sample"
+      ],
+      "writeBack": "summary",
+      "harness": {
+       "enabled": true,
+       "maxIterationsPerSprint": 1,
+       "resume": true
+      }
+     }
+    }
+   ],
+   "handoff": []
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_open",
+  "name": "all fields",
+  "args": {
+   "url": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_open",
+  "name": "only required fields",
+  "args": {
+   "url": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_open",
+  "name": "missing url",
+  "args": {},
+  "valid": false
+ },
+ {
+  "tool": "browser_open",
+  "name": "unregistered field",
+  "args": {
+   "url": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_open",
+  "name": "invalid url",
+  "args": {
+   "url": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_snapshot",
+  "name": "all fields",
+  "args": {
+   "ref": "sample",
+   "depth": 1,
+   "boxes": true
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_snapshot",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "browser_snapshot",
+  "name": "unregistered field",
+  "args": {
+   "ref": "sample",
+   "depth": 1,
+   "boxes": true,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_snapshot",
+  "name": "invalid ref",
+  "args": {
+   "ref": {},
+   "depth": 1,
+   "boxes": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_snapshot",
+  "name": "invalid depth",
+  "args": {
+   "ref": "sample",
+   "depth": "bad-value",
+   "boxes": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_snapshot",
+  "name": "canonical string depth",
+  "args": {
+   "ref": "sample",
+   "depth": "1",
+   "boxes": true
+  },
+  "valid": true,
+  "want": {
+   "ref": "sample",
+   "depth": 1,
+   "boxes": true
+  }
+ },
+ {
+  "tool": "browser_snapshot",
+  "name": "invalid boxes",
+  "args": {
+   "ref": "sample",
+   "depth": 1,
+   "boxes": "sometimes"
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_snapshot",
+  "name": "canonical string boxes",
+  "args": {
+   "ref": "sample",
+   "depth": 1,
+   "boxes": "true"
+  },
+  "valid": true,
+  "want": {
+   "ref": "sample",
+   "depth": 1,
+   "boxes": true
+  }
+ },
+ {
+  "tool": "browser_find",
+  "name": "all fields",
+  "args": {
+   "text": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_find",
+  "name": "only required fields",
+  "args": {
+   "text": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_find",
+  "name": "missing text",
+  "args": {},
+  "valid": false
+ },
+ {
+  "tool": "browser_find",
+  "name": "unregistered field",
+  "args": {
+   "text": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_find",
+  "name": "invalid text",
+  "args": {
+   "text": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_wait",
+  "name": "all fields",
+  "args": {
+   "text": "sample",
+   "timeout_ms": 500
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_wait",
+  "name": "only required fields",
+  "args": {
+   "text": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_wait",
+  "name": "missing text",
+  "args": {
+   "timeout_ms": 500
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_wait",
+  "name": "unregistered field",
+  "args": {
+   "text": "sample",
+   "timeout_ms": 500,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_wait",
+  "name": "invalid text",
+  "args": {
+   "text": {},
+   "timeout_ms": 500
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_wait",
+  "name": "invalid timeout_ms",
+  "args": {
+   "text": "sample",
+   "timeout_ms": "bad-value"
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_wait",
+  "name": "canonical string timeout_ms",
+  "args": {
+   "text": "sample",
+   "timeout_ms": "500"
+  },
+  "valid": true,
+  "want": {
+   "text": "sample",
+   "timeout_ms": 500
+  }
+ },
+ {
+  "tool": "browser_tab_list",
+  "name": "all fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "browser_tab_list",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "browser_tab_list",
+  "name": "unregistered field",
+  "args": {
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_tab_select",
+  "name": "all fields",
+  "args": {
+   "index": 0
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_tab_select",
+  "name": "only required fields",
+  "args": {
+   "index": 0
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_tab_select",
+  "name": "missing index",
+  "args": {},
+  "valid": false
+ },
+ {
+  "tool": "browser_tab_select",
+  "name": "unregistered field",
+  "args": {
+   "index": 0,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_tab_select",
+  "name": "invalid index",
+  "args": {
+   "index": "bad-value"
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_tab_select",
+  "name": "canonical string index",
+  "args": {
+   "index": "0"
+  },
+  "valid": true,
+  "want": {
+   "index": 0
+  }
+ },
+ {
+  "tool": "browser_screenshot",
+  "name": "all fields",
+  "args": {
+   "full_page": true
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_screenshot",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "browser_screenshot",
+  "name": "unregistered field",
+  "args": {
+   "full_page": true,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_screenshot",
+  "name": "invalid full_page",
+  "args": {
+   "full_page": "sometimes"
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_screenshot",
+  "name": "canonical string full_page",
+  "args": {
+   "full_page": "true"
+  },
+  "valid": true,
+  "want": {
+   "full_page": true
+  }
+ },
+ {
+  "tool": "browser_click",
+  "name": "all fields",
+  "args": {
+   "ref": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_click",
+  "name": "only required fields",
+  "args": {
+   "ref": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_click",
+  "name": "missing ref",
+  "args": {},
+  "valid": false
+ },
+ {
+  "tool": "browser_click",
+  "name": "unregistered field",
+  "args": {
+   "ref": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_click",
+  "name": "invalid ref",
+  "args": {
+   "ref": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_type",
+  "name": "all fields",
+  "args": {
+   "ref": "sample",
+   "text": "sample",
+   "submit": true
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_type",
+  "name": "only required fields",
+  "args": {
+   "ref": "sample",
+   "text": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_type",
+  "name": "missing ref",
+  "args": {
+   "text": "sample",
+   "submit": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_type",
+  "name": "missing text",
+  "args": {
+   "ref": "sample",
+   "submit": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_type",
+  "name": "unregistered field",
+  "args": {
+   "ref": "sample",
+   "text": "sample",
+   "submit": true,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_type",
+  "name": "invalid ref",
+  "args": {
+   "ref": {},
+   "text": "sample",
+   "submit": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_type",
+  "name": "invalid text",
+  "args": {
+   "ref": "sample",
+   "text": {},
+   "submit": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_type",
+  "name": "invalid submit",
+  "args": {
+   "ref": "sample",
+   "text": "sample",
+   "submit": "sometimes"
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_type",
+  "name": "canonical string submit",
+  "args": {
+   "ref": "sample",
+   "text": "sample",
+   "submit": "true"
+  },
+  "valid": true,
+  "want": {
+   "ref": "sample",
+   "text": "sample",
+   "submit": true
+  }
+ },
+ {
+  "tool": "browser_press",
+  "name": "all fields",
+  "args": {
+   "key": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_press",
+  "name": "only required fields",
+  "args": {
+   "key": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_press",
+  "name": "missing key",
+  "args": {},
+  "valid": false
+ },
+ {
+  "tool": "browser_press",
+  "name": "unregistered field",
+  "args": {
+   "key": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_press",
+  "name": "invalid key",
+  "args": {
+   "key": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_scroll",
+  "name": "all fields",
+  "args": {
+   "direction": "sample",
+   "amount": 0
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_scroll",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "browser_scroll",
+  "name": "unregistered field",
+  "args": {
+   "direction": "sample",
+   "amount": 0,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_scroll",
+  "name": "invalid direction",
+  "args": {
+   "direction": {},
+   "amount": 0
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_scroll",
+  "name": "invalid amount",
+  "args": {
+   "direction": "sample",
+   "amount": "bad-value"
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_scroll",
+  "name": "canonical string amount",
+  "args": {
+   "direction": "sample",
+   "amount": "0"
+  },
+  "valid": true,
+  "want": {
+   "direction": "sample",
+   "amount": 0
+  }
+ },
+ {
+  "tool": "browser_table_rows",
+  "name": "all fields",
+  "args": {
+   "keys": [
+    "sample"
+   ]
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_table_rows",
+  "name": "only required fields",
+  "args": {
+   "keys": [
+    "sample"
+   ]
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_table_rows",
+  "name": "missing keys",
+  "args": {},
+  "valid": false
+ },
+ {
+  "tool": "browser_table_rows",
+  "name": "unregistered field",
+  "args": {
+   "keys": [
+    "sample"
+   ],
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_table_rows",
+  "name": "invalid keys",
+  "args": {
+   "keys": 17
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_eval",
+  "name": "all fields",
+  "args": {
+   "expression": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_eval",
+  "name": "only required fields",
+  "args": {
+   "expression": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "browser_eval",
+  "name": "missing expression",
+  "args": {},
+  "valid": false
+ },
+ {
+  "tool": "browser_eval",
+  "name": "unregistered field",
+  "args": {
+   "expression": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_eval",
+  "name": "invalid expression",
+  "args": {
+   "expression": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "browser_close",
+  "name": "all fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "browser_close",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "browser_close",
+  "name": "unregistered field",
+  "args": {
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_list_windows",
+  "name": "all fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "computer_list_windows",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "computer_list_windows",
+  "name": "unregistered field",
+  "args": {
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_focus_window",
+  "name": "all fields",
+  "args": {
+   "query": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_focus_window",
+  "name": "only required fields",
+  "args": {
+   "query": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_focus_window",
+  "name": "missing query",
+  "args": {},
+  "valid": false
+ },
+ {
+  "tool": "computer_focus_window",
+  "name": "unregistered field",
+  "args": {
+   "query": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_focus_window",
+  "name": "invalid query",
+  "args": {
+   "query": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_screenshot",
+  "name": "all fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "computer_screenshot",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "computer_screenshot",
+  "name": "unregistered field",
+  "args": {
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_click",
+  "name": "all fields",
+  "args": {
+   "x": 0,
+   "y": 0,
+   "button": "sample",
+   "clicks": 0,
+   "target_window": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_click",
+  "name": "only required fields",
+  "args": {
+   "x": 0,
+   "y": 0
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_click",
+  "name": "missing x",
+  "args": {
+   "y": 0,
+   "button": "sample",
+   "clicks": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_click",
+  "name": "missing y",
+  "args": {
+   "x": 0,
+   "button": "sample",
+   "clicks": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_click",
+  "name": "unregistered field",
+  "args": {
+   "x": 0,
+   "y": 0,
+   "button": "sample",
+   "clicks": 0,
+   "target_window": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_click",
+  "name": "invalid x",
+  "args": {
+   "x": "bad-value",
+   "y": 0,
+   "button": "sample",
+   "clicks": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_click",
+  "name": "canonical string x",
+  "args": {
+   "x": "0",
+   "y": 0,
+   "button": "sample",
+   "clicks": 0,
+   "target_window": "sample"
+  },
+  "valid": true,
+  "want": {
+   "x": 0,
+   "y": 0,
+   "button": "sample",
+   "clicks": 0,
+   "target_window": "sample"
+  }
+ },
+ {
+  "tool": "computer_click",
+  "name": "invalid y",
+  "args": {
+   "x": 0,
+   "y": "bad-value",
+   "button": "sample",
+   "clicks": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_click",
+  "name": "canonical string y",
+  "args": {
+   "x": 0,
+   "y": "0",
+   "button": "sample",
+   "clicks": 0,
+   "target_window": "sample"
+  },
+  "valid": true,
+  "want": {
+   "x": 0,
+   "y": 0,
+   "button": "sample",
+   "clicks": 0,
+   "target_window": "sample"
+  }
+ },
+ {
+  "tool": "computer_click",
+  "name": "invalid button",
+  "args": {
+   "x": 0,
+   "y": 0,
+   "button": {},
+   "clicks": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_click",
+  "name": "invalid clicks",
+  "args": {
+   "x": 0,
+   "y": 0,
+   "button": "sample",
+   "clicks": "bad-value",
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_click",
+  "name": "canonical string clicks",
+  "args": {
+   "x": 0,
+   "y": 0,
+   "button": "sample",
+   "clicks": "0",
+   "target_window": "sample"
+  },
+  "valid": true,
+  "want": {
+   "x": 0,
+   "y": 0,
+   "button": "sample",
+   "clicks": 0,
+   "target_window": "sample"
+  }
+ },
+ {
+  "tool": "computer_click",
+  "name": "invalid target_window",
+  "args": {
+   "x": 0,
+   "y": 0,
+   "button": "sample",
+   "clicks": 0,
+   "target_window": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_drag",
+  "name": "all fields",
+  "args": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_drag",
+  "name": "only required fields",
+  "args": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": 0
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_drag",
+  "name": "missing from_x",
+  "args": {
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_drag",
+  "name": "missing from_y",
+  "args": {
+   "from_x": 0,
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_drag",
+  "name": "missing to_x",
+  "args": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_drag",
+  "name": "missing to_y",
+  "args": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_drag",
+  "name": "unregistered field",
+  "args": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_drag",
+  "name": "invalid from_x",
+  "args": {
+   "from_x": "bad-value",
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_drag",
+  "name": "canonical string from_x",
+  "args": {
+   "from_x": "0",
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  },
+  "valid": true,
+  "want": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  }
+ },
+ {
+  "tool": "computer_drag",
+  "name": "invalid from_y",
+  "args": {
+   "from_x": 0,
+   "from_y": "bad-value",
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_drag",
+  "name": "canonical string from_y",
+  "args": {
+   "from_x": 0,
+   "from_y": "0",
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  },
+  "valid": true,
+  "want": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  }
+ },
+ {
+  "tool": "computer_drag",
+  "name": "invalid to_x",
+  "args": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": "bad-value",
+   "to_y": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_drag",
+  "name": "canonical string to_x",
+  "args": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": "0",
+   "to_y": 0,
+   "target_window": "sample"
+  },
+  "valid": true,
+  "want": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  }
+ },
+ {
+  "tool": "computer_drag",
+  "name": "invalid to_y",
+  "args": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": "bad-value",
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_drag",
+  "name": "canonical string to_y",
+  "args": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": "0",
+   "target_window": "sample"
+  },
+  "valid": true,
+  "want": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": "sample"
+  }
+ },
+ {
+  "tool": "computer_drag",
+  "name": "invalid target_window",
+  "args": {
+   "from_x": 0,
+   "from_y": 0,
+   "to_x": 0,
+   "to_y": 0,
+   "target_window": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_type",
+  "name": "all fields",
+  "args": {
+   "text": "sample",
+   "target_window": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_type",
+  "name": "only required fields",
+  "args": {
+   "text": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_type",
+  "name": "missing text",
+  "args": {
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_type",
+  "name": "unregistered field",
+  "args": {
+   "text": "sample",
+   "target_window": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_type",
+  "name": "invalid text",
+  "args": {
+   "text": {},
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_type",
+  "name": "invalid target_window",
+  "args": {
+   "text": "sample",
+   "target_window": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_list",
+  "name": "all fields",
+  "args": {
+   "target_window": "sample",
+   "pid": 0
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_uia_list",
+  "name": "only required fields",
+  "args": {
+   "target_window": "sample",
+   "pid": 0
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_uia_list",
+  "name": "missing target_window",
+  "args": {
+   "pid": 0
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_list",
+  "name": "missing pid",
+  "args": {
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_list",
+  "name": "unregistered field",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_list",
+  "name": "invalid target_window",
+  "args": {
+   "target_window": {},
+   "pid": 0
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_list",
+  "name": "invalid pid",
+  "args": {
+   "target_window": "sample",
+   "pid": "bad-value"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_list",
+  "name": "canonical string pid",
+  "args": {
+   "target_window": "sample",
+   "pid": "0"
+  },
+  "valid": true,
+  "want": {
+   "target_window": "sample",
+   "pid": 0
+  }
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "all fields",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "only required fields",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "missing target_window",
+  "args": {
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "missing pid",
+  "args": {
+   "target_window": "sample",
+   "automation_id": "sample",
+   "control_type": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "missing automation_id",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "control_type": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "missing control_type",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "unregistered field",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "invalid target_window",
+  "args": {
+   "target_window": {},
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "invalid pid",
+  "args": {
+   "target_window": "sample",
+   "pid": "bad-value",
+   "automation_id": "sample",
+   "control_type": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "canonical string pid",
+  "args": {
+   "target_window": "sample",
+   "pid": "0",
+   "automation_id": "sample",
+   "control_type": "sample"
+  },
+  "valid": true,
+  "want": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample"
+  }
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "invalid automation_id",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": {},
+   "control_type": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_inspect",
+  "name": "invalid control_type",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "all fields",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "only required fields",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "missing target_window",
+  "args": {
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "missing pid",
+  "args": {
+   "target_window": "sample",
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "missing automation_id",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "missing control_type",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "value": "sample",
+   "expected_token": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "missing value",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample",
+   "expected_token": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "missing expected_token",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "unregistered field",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "invalid target_window",
+  "args": {
+   "target_window": {},
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "invalid pid",
+  "args": {
+   "target_window": "sample",
+   "pid": "bad-value",
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "canonical string pid",
+  "args": {
+   "target_window": "sample",
+   "pid": "0",
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": "sample"
+  },
+  "valid": true,
+  "want": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": "sample"
+  }
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "invalid automation_id",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": {},
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "invalid control_type",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": {},
+   "value": "sample",
+   "expected_token": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "invalid value",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": {},
+   "expected_token": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_uia_set_value",
+  "name": "invalid expected_token",
+  "args": {
+   "target_window": "sample",
+   "pid": 0,
+   "automation_id": "sample",
+   "control_type": "sample",
+   "value": "sample",
+   "expected_token": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "all fields",
+  "args": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "target_window": "sample",
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": true
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "only required fields",
+  "args": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "target_window": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": true
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "missing workbook",
+  "args": {
+   "sheet": "sample",
+   "target_window": "sample",
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "missing sheet",
+  "args": {
+   "workbook": "sample",
+   "target_window": "sample",
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "missing target_window",
+  "args": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "missing rows",
+  "args": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "target_window": "sample",
+   "start_cell": "sample",
+   "save": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "missing save",
+  "args": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "target_window": "sample",
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ]
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "unregistered field",
+  "args": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "target_window": "sample",
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": true,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "invalid workbook",
+  "args": {
+   "workbook": {},
+   "sheet": "sample",
+   "target_window": "sample",
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "invalid sheet",
+  "args": {
+   "workbook": "sample",
+   "sheet": {},
+   "target_window": "sample",
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "invalid target_window",
+  "args": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "target_window": {},
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "invalid start_cell",
+  "args": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "target_window": "sample",
+   "start_cell": {},
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "invalid rows",
+  "args": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "target_window": "sample",
+   "start_cell": "sample",
+   "rows": 17,
+   "save": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "invalid save",
+  "args": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "target_window": "sample",
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": "sometimes"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_fill_table",
+  "name": "canonical string save",
+  "args": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "target_window": "sample",
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": "true"
+  },
+  "valid": true,
+  "want": {
+   "workbook": "sample",
+   "sheet": "sample",
+   "target_window": "sample",
+   "start_cell": "sample",
+   "rows": [
+    [
+     "sample"
+    ]
+   ],
+   "save": true
+  }
+ },
+ {
+  "tool": "computer_hotkey",
+  "name": "all fields",
+  "args": {
+   "combo": "sample",
+   "target_window": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_hotkey",
+  "name": "only required fields",
+  "args": {
+   "combo": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_hotkey",
+  "name": "missing combo",
+  "args": {
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_hotkey",
+  "name": "unregistered field",
+  "args": {
+   "combo": "sample",
+   "target_window": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_hotkey",
+  "name": "invalid combo",
+  "args": {
+   "combo": {},
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_hotkey",
+  "name": "invalid target_window",
+  "args": {
+   "combo": "sample",
+   "target_window": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_scroll",
+  "name": "all fields",
+  "args": {
+   "x": 0,
+   "y": 0,
+   "delta_y": 0,
+   "target_window": "sample"
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_scroll",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "computer_scroll",
+  "name": "unregistered field",
+  "args": {
+   "x": 0,
+   "y": 0,
+   "delta_y": 0,
+   "target_window": "sample",
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_scroll",
+  "name": "invalid x",
+  "args": {
+   "x": "bad-value",
+   "y": 0,
+   "delta_y": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_scroll",
+  "name": "canonical string x",
+  "args": {
+   "x": "0",
+   "y": 0,
+   "delta_y": 0,
+   "target_window": "sample"
+  },
+  "valid": true,
+  "want": {
+   "x": 0,
+   "y": 0,
+   "delta_y": 0,
+   "target_window": "sample"
+  }
+ },
+ {
+  "tool": "computer_scroll",
+  "name": "invalid y",
+  "args": {
+   "x": 0,
+   "y": "bad-value",
+   "delta_y": 0,
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_scroll",
+  "name": "canonical string y",
+  "args": {
+   "x": 0,
+   "y": "0",
+   "delta_y": 0,
+   "target_window": "sample"
+  },
+  "valid": true,
+  "want": {
+   "x": 0,
+   "y": 0,
+   "delta_y": 0,
+   "target_window": "sample"
+  }
+ },
+ {
+  "tool": "computer_scroll",
+  "name": "invalid delta_y",
+  "args": {
+   "x": 0,
+   "y": 0,
+   "delta_y": "bad-value",
+   "target_window": "sample"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_scroll",
+  "name": "canonical string delta_y",
+  "args": {
+   "x": 0,
+   "y": 0,
+   "delta_y": "0",
+   "target_window": "sample"
+  },
+  "valid": true,
+  "want": {
+   "x": 0,
+   "y": 0,
+   "delta_y": 0,
+   "target_window": "sample"
+  }
+ },
+ {
+  "tool": "computer_scroll",
+  "name": "invalid target_window",
+  "args": {
+   "x": 0,
+   "y": 0,
+   "delta_y": 0,
+   "target_window": {}
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_wait",
+  "name": "all fields",
+  "args": {
+   "ms": 0
+  },
+  "valid": true
+ },
+ {
+  "tool": "computer_wait",
+  "name": "only required fields",
+  "args": {},
+  "valid": true
+ },
+ {
+  "tool": "computer_wait",
+  "name": "unregistered field",
+  "args": {
+   "ms": 0,
+   "unexpected": true
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_wait",
+  "name": "invalid ms",
+  "args": {
+   "ms": "bad-value"
+  },
+  "valid": false
+ },
+ {
+  "tool": "computer_wait",
+  "name": "canonical string ms",
+  "args": {
+   "ms": "0"
+  },
+  "valid": true,
+  "want": {
+   "ms": 0
+  }
+ },
+ {
+  "tool": "edit",
+  "name": "nested container: duplicate",
+  "args": {
+   "path": "x",
+   "edits": "[{\"oldText\":\"a\",\"oldText\":\"b\",\"newText\":\"c\"}]"
+  },
+  "valid": false
+ },
+ {
+  "tool": "edit",
+  "name": "nested container: valid",
+  "args": {
+   "path": "x",
+   "edits": "[{\"oldText\":\"a\",\"newText\":\"b\"}]"
+  },
+  "valid": true,
+  "want": {
+   "path": "x",
+   "edits": [
+    {
+     "oldText": "a",
+     "newText": "b"
+    }
+   ]
+  }
+ },
+ {
+  "tool": "read",
+  "name": "unsafe integer",
+  "args": {
+   "path": "a",
+   "offset": "9007199254740995"
+  },
+  "valid": false
+ }
+]

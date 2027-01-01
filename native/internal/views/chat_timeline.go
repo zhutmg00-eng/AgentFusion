@@ -3,6 +3,8 @@
 package views
 
 import (
+	"context"
+	"fmt"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -44,7 +46,7 @@ func chatRowsEqual(a, b []chatRow) bool {
 	for i := range a {
 		x, y := a[i], b[i]
 		if x.Key != y.Key || x.Kind != y.Kind || x.Turn != y.Turn || x.Steps != y.Steps ||
-			x.Digest != y.Digest || x.FoldKey != y.FoldKey || !x.Row.Equal(y.Row) || x.Block != y.Block {
+			x.Digest != y.Digest || x.FoldKey != y.FoldKey || !x.Row.Equal(y.Row) || !x.Block.Equal(y.Block) {
 			return false
 		}
 	}
@@ -226,7 +228,7 @@ func chatTimeline(m *Model, a Actions) {
 						}).
 						Children(func() {
 							list = ui.List(items, func(r chatRow) string { return r.Key }, func(r chatRow, _ ui.ListRow) {
-								chatRowView(m, r, folds, hold)
+								chatRowView(m, a, r, folds, hold)
 							}).FollowEnd().Label("消息时间线").
 								RowStyle(s.Padding(0, components.SpaceS, 0, components.SpaceS)).
 								Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
@@ -258,7 +260,7 @@ func chatTimeline(m *Model, a Actions) {
 }
 
 // chatRowView 渲染自然时间轴的一行。
-func chatRowView(m *Model, r chatRow, folds *foldSet, hold func()) {
+func chatRowView(m *Model, a Actions, r chatRow, folds *foldSet, hold func()) {
 	switch r.Kind {
 	case chatParallel:
 		parallelCards(m, r.FoldKey, folds, hold)
@@ -269,7 +271,50 @@ func chatRowView(m *Model, r chatRow, folds *foldSet, hold func()) {
 				s.Padding(components.WashPadY, components.WashPadX), s.Gap(components.SpaceXS), s.Shrink(0),
 			).Children(func() {
 				ui.Text("我的要求").Unselectable().Style(components.MetaText)
-				ui.Text(r.Row.Block.Body).Selectable().Style(components.ReadingText)
+				if r.Row.Block.Body != "" {
+					ui.Text(r.Row.Block.Body).Selectable().Style(components.ReadingText)
+				}
+				// AF01: persisted user image attachments (survive restart!)
+				if len(r.Row.Block.Images) > 0 {
+					sessionID := m.Selected.Peek()
+					ui.Row().Style(s.Direction(s.Horizontal), s.Wrap(true), s.Gap(components.SpaceS), s.MarginTop(components.SpaceXS)).Children(func() {
+						for _, img := range r.Row.Block.Images {
+							chatUserImageThumb(m, a, sessionID, img)
+						}
+					})
+				}
+				// AF02: persisted `@` material reference badges
+				if len(r.Row.Block.References) > 0 {
+					ui.Row().Style(s.Direction(s.Horizontal), s.Wrap(true), s.Gap(components.SpaceXS), s.MarginTop(components.SpaceXS)).Children(func() {
+						for _, ref := range r.Row.Block.References {
+							rf := ref
+							label := "@" + rf.Label
+							if rf.StartLine > 0 && rf.LineCount > 0 && !strings.Contains(label, "行") {
+								label += fmt.Sprintf("（%d 行）", rf.LineCount)
+							}
+							if rf.Kind == "artifact" && rf.ArtifactID != "" && a.OnOpenArtifact != nil {
+								ui.Button("").Label(label).OnClick(func() {
+									a.OnOpenArtifact(rf.ArtifactID)
+									if rf.Version > 0 && a.OnSelectArtifactVersion != nil {
+										a.OnSelectArtifactVersion(rf.ArtifactID, rf.Version)
+									}
+								}).Style(components.ListRow, components.HRow, s.Padding(components.Space2XS, components.SpaceS),
+									s.Background(components.LayerColor), s.BorderWidth(1), s.BorderColor(components.DividerColor),
+									s.Radius(components.RadiusControl)).Children(func() {
+									components.Icon(components.IconReview, components.IconSm, components.Text2Color)
+									ui.Text(label).Style(components.MetaText, s.SingleLine(true))
+								})
+							} else {
+								ui.Row().Style(components.HRow, s.Padding(components.Space2XS, components.SpaceS),
+									s.Background(components.LayerColor), s.BorderWidth(1), s.BorderColor(components.DividerColor),
+									s.Radius(components.RadiusControl)).Children(func() {
+									components.Icon(components.IconDoc, components.IconSm, components.Text2Color)
+									ui.Text(label).Style(components.MetaText, s.SingleLine(true))
+								})
+							}
+						}
+					})
+				}
 			})
 		})
 	case chatFold:
@@ -357,6 +402,53 @@ func chatTextRow(m *Model, r chatRow) {
 					markdown.View(AlignNumericTables(r.Row.Block.Body), &mdChunkOptions)
 				}
 			})
+		})
+	})
+}
+
+func chatUserImageThumb(m *Model, a Actions, sessionID string, img MessageImage) {
+	ctxUI := ui.Current()
+	post := func(fn func()) {
+		if a.PostToMain != nil {
+			a.PostToMain(fn)
+		} else if ctxUI != nil {
+			ctxUI.Post(fn)
+		} else {
+			fn()
+		}
+	}
+	bmp := ui.NewSignal[*ui.Bitmap](nil)
+	if a.LoadSessionImageThumb != nil && sessionID != "" && img.FileID != "" {
+		go func() {
+			loaded := a.LoadSessionImageThumb(context.Background(), sessionID, img.FileID)
+			if loaded != nil {
+				post(func() { bmp.Set(loaded) })
+			}
+		}()
+	}
+	sub := fmt.Sprintf("%d×%d · %s", img.Width, img.Height, attachmentSizeLabel(img.Bytes))
+	ui.Button("").Label("查看图片 "+img.Name).Tooltip(img.Name+"（"+sub+"）").OnClick(func() {
+		m.ImageLightbox.Set(&ImageLightbox{
+			Name:      img.Name,
+			Subtitle:  sub,
+			Bitmap:    bmp.Peek(),
+			SessionID: sessionID,
+			FileID:    img.FileID,
+		})
+	}).Style(
+		s.Padding(0), s.Background(components.LayerColor),
+		s.BorderWidth(1), s.BorderColor(components.StrokeColor), s.Radius(components.RadiusControl),
+		s.Width(chatImageThumbWidth), s.Height(chatImageThumbHeight), s.Overflow(s.Clip),
+	).Children(func() {
+		ui.Dynamic(func() {
+			if b := bmp.Get(); b != nil {
+				ui.Image(b).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+			} else {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(components.SpaceXS)).Children(func() {
+					components.Icon(components.IconEye, components.IconMd, components.Text2Color)
+					ui.Text(img.Name).Style(components.MetaText, s.SingleLine(true))
+				})
+			}
 		})
 	})
 }

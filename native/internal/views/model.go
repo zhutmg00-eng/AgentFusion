@@ -35,6 +35,15 @@ type Model struct {
 	// 长粘贴独立于输入框，切换任务时和正文一起保存。
 	Markdown       *ui.Signal[string]
 	markdownDrafts *Draft
+	// AF01 / AF02: 按会话隔离的图片草稿与 `@` 材料引用草稿。
+	DraftImages    *ui.Signal[[]DraftImage]
+	draftImages    map[string][]DraftImage
+	DraftRefs      *ui.Signal[[]DraftReference]
+	draftRefs      map[string][]DraftReference
+	ImageLightbox  *ui.Signal[*ImageLightbox]
+	VisionChoice   *ui.Signal[*VisionChoiceState]
+	StaleRefChoice *ui.Signal[*StaleRefNotice]
+	DiffPreview    *ui.Signal[*DiffPreviewState]
 	// Effort 是本轮思考强度。
 	Effort *ui.Signal[Effort]
 	// Inspector 是检查器标签页下标（ui.Tabs 要求 *ui.Signal[int]）；
@@ -110,6 +119,12 @@ type Model struct {
 	ApprovalAlwaysConfirm *ui.Signal[*Approval]
 	ExitConfirmOpen       *ui.Signal[bool]
 
+	// 工作台就地反馈（中栏顶部，非阻塞）：覆盖不是会话表单自身的操作结果——
+	// 添加项目（已添加 / 已存在 / 嵌套说明）、新对话里切换默认模型的失败原因等。
+	// 空串都不显示；与 SessionNotice/SessionError 同一套反馈条。
+	WorkbenchNotice *ui.Signal[string]
+	WorkbenchError  *ui.Signal[string]
+
 	// details 缓存各会话最近一次快照，切换会话时先显示缓存，再由调用方刷新。
 	details map[string]*SessionDetail
 }
@@ -139,6 +154,14 @@ func newModelWithEffort(e Effort) *Model {
 		Drafts:                      NewDraft(),
 		Markdown:                    ui.NewSignal(""),
 		markdownDrafts:              NewDraft(),
+		DraftImages:                 ui.NewSignalFunc[[]DraftImage](nil, draftImagesEqual),
+		draftImages:                 map[string][]DraftImage{},
+		DraftRefs:                   ui.NewSignalFunc[[]DraftReference](nil, slices.Equal[[]DraftReference]),
+		draftRefs:                   map[string][]DraftReference{},
+		ImageLightbox:               ui.NewSignal[*ImageLightbox](nil),
+		VisionChoice:                ui.NewSignal[*VisionChoiceState](nil),
+		StaleRefChoice:              ui.NewSignal[*StaleRefNotice](nil),
+		DiffPreview:                 ui.NewSignal[*DiffPreviewState](nil),
 		Effort:                      ui.NewSignal(e),
 		Inspector:                   ui.NewSignal(int(InspectorFiles)),
 		InspectorOpen:               ui.NewSignal(false),
@@ -182,6 +205,8 @@ func newModelWithEffort(e Effort) *Model {
 		RenameDraft:               ui.NewSignal(""),
 		ApprovalAlwaysConfirm:     ui.NewSignal[*Approval](nil),
 		ExitConfirmOpen:           ui.NewSignal(false),
+		WorkbenchNotice:           ui.NewSignal(""),
+		WorkbenchError:            ui.NewSignal(""),
 		Artifacts:                 NewArtifactsModel(),
 		ArtifactPreview:           ui.NewSignal[*ArtifactPreviewState](nil),
 		ArtifactPreviewOpen:       ui.NewSignal(false),
@@ -199,6 +224,18 @@ func (m *Model) SetProjects(ps []Project) { m.Projects.Set(slices.Clone(ps)) }
 
 // SelectProject 切换项目筛选（"" 表示全部项目）。筛选只影响列表显示，不重发请求。
 func (m *Model) SelectProject(id string) { m.ProjectID.Set(id) }
+
+// SetWorkbenchNotice 设置工作台操作的中性反馈（空串隐藏反馈条），并清掉失败提示。
+func (m *Model) SetWorkbenchNotice(text string) {
+	m.WorkbenchError.Set("")
+	m.WorkbenchNotice.Set(text)
+}
+
+// SetWorkbenchError 设置工作台操作的失败原因（空串隐藏反馈条），并清掉中性反馈。
+func (m *Model) SetWorkbenchError(text string) {
+	m.WorkbenchNotice.Set("")
+	m.WorkbenchError.Set(text)
+}
 
 // SetSessions 换入最近会话列表。
 func (m *Model) SetSessions(ss []SessionSummary) { m.Sessions.Set(slices.Clone(ss)) }
@@ -233,9 +270,16 @@ func (m *Model) SelectSession(id string) bool {
 	}
 	m.Drafts.Set(draftKey(cur), m.Draft.Peek())
 	m.markdownDrafts.Set(draftKey(cur), m.Markdown.Peek())
+	m.draftImages[draftKey(cur)] = slices.Clone(m.DraftImages.Peek())
+	m.draftRefs[draftKey(cur)] = slices.Clone(m.DraftRefs.Peek())
 	m.Selected.Set(id)
 	m.Draft.Set(m.Drafts.Get(draftKey(id)))
 	m.Markdown.Set(m.markdownDrafts.Get(draftKey(id)))
+	m.DraftImages.Set(slices.Clone(m.draftImages[draftKey(id)]))
+	m.DraftRefs.Set(slices.Clone(m.draftRefs[draftKey(id)]))
+	m.VisionChoice.Set(nil)
+	m.StaleRefChoice.Set(nil)
+	m.DiffPreview.Set(nil)
 	m.SessionNotice.Set("")
 	m.SessionError.Set("")
 	m.DeleteConfirmOpen.Set(false)
@@ -256,11 +300,15 @@ func (m *Model) ForgetSession(id string) {
 	delete(m.details, id)
 	m.Drafts.Clear(id)
 	m.markdownDrafts.Clear(id)
+	delete(m.draftImages, id)
+	delete(m.draftRefs, id)
 	if m.Selected.Peek() == id {
 		m.Selected.Set("")
 		m.Detail.Set(nil)
 		m.Draft.Set(m.Drafts.Get(NewTaskKey))
 		m.Markdown.Set(m.markdownDrafts.Get(NewTaskKey))
+		m.DraftImages.Set(slices.Clone(m.draftImages[NewTaskKey]))
+		m.DraftRefs.Set(slices.Clone(m.draftRefs[NewTaskKey]))
 	}
 }
 
@@ -321,14 +369,20 @@ func (m *Model) ClearNewTaskForm() {
 	m.NewTaskProjectID.Set(inheritProject)
 	m.Drafts.Clear(NewTaskKey)
 	m.markdownDrafts.Clear(NewTaskKey)
+	delete(m.draftImages, NewTaskKey)
+	delete(m.draftRefs, NewTaskKey)
 	if m.Selected.Peek() == "" {
 		m.Draft.Set("")
 		m.Markdown.Set("")
+		m.DraftImages.Set(nil)
+		m.DraftRefs.Set(nil)
 	}
 	m.NewTaskTitle.Set("")
 	m.NewTaskInputs.Set(nil)
 	m.NewTaskError.Set("")
 	m.NewTaskSubmitting.Set(false)
+	m.VisionChoice.Set(nil)
+	m.StaleRefChoice.Set(nil)
 }
 
 // OpenSettings opens the Settings dialog on the requested section and resets
@@ -398,10 +452,15 @@ func (m *Model) SetDraft(text string) {
 
 // ClearDraft 清空当前草稿。只在服务端受理成功之后调用。
 func (m *Model) ClearDraft() {
+	key := draftKey(m.Selected.Peek())
 	m.Draft.Set("")
 	m.Markdown.Set("")
-	m.Drafts.Clear(draftKey(m.Selected.Peek()))
-	m.markdownDrafts.Clear(draftKey(m.Selected.Peek()))
+	m.DraftImages.Set(nil)
+	m.DraftRefs.Set(nil)
+	m.Drafts.Clear(key)
+	m.markdownDrafts.Clear(key)
+	delete(m.draftImages, key)
+	delete(m.draftRefs, key)
 }
 
 // SetEffort 设置本轮思考强度。

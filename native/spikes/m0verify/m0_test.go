@@ -1,6 +1,6 @@
 // Package m0verify holds reproducible M0 risk-verification spikes for W3
 // (fonts + 100 deltas/sec Chinese stream, IME composition Enter guard,
-// 100/125/150/200% zoom layout check, and ui/syntax coverage vs web/js/ui.js).
+// 100/125/150/200% zoom layout check, and ui/syntax coverage).
 // None of this package is imported by production code.
 package m0verify
 
@@ -237,15 +237,15 @@ func TestM0ZoomLevels100To200(t *testing.T) {
 	}
 }
 
-// TestM0SyntaxCoverageVsWebUI audits all 99 extension rules in web/js/ui.js
+// TestM0SyntaxCoverage audits all 99 extension rules
 // FILE_KINDS against MyGo's built-in ui/syntax package to decide whether chroma
 // is needed.
-func TestM0SyntaxCoverageVsWebUI(t *testing.T) {
+func TestM0SyntaxCoverage(t *testing.T) {
 	type extRule struct {
 		ext  string
 		kind string // code / web / data / note / text / doc / img / media / pkg
 	}
-	// Exact 99 extensions from web/js/ui.js FILE_KINDS.
+	// Supported file extensions.
 	rules := []extRule{
 		{"md", "note"}, {"markdown", "note"}, {"mdx", "note"}, {"mdown", "note"},
 		{"py", "code"}, {"pyw", "code"}, {"ipynb", "code"},

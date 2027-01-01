@@ -1,21 +1,15 @@
 /**
- * Kernel P3 — the TaskManager-backed `subagent` tool.
- *
- * The parent's delegation entry point keeps the
- * pi tool's name / label / description / parameters (and the result shape:
- * `content` + `details.runs` + `isError` + `usage`), but every child job is a
- * durable kernel task instead of an ad-hoc `HarnessRunner`:
+ * The TaskManager-backed subagent tool returns content, details.runs, isError
+ * and usage. Each child job is a durable kernel task:
  *
  *   createTask({ description, prompt, lane: agent })  →  TaskManager.start()
  *     → TaskRunner (own KernelSession `task:<id>`, lane profile, leaf tool set)
  *     → kernel_tasks row (status / result / usage)
  *
- * The HarnessSession / UI contract is bridged through
- * `runner._handleSubagentLifecycle()` with the very same payloads the pi tool
- * emitted, so subruns, `subagent_call` timeline entries and live streaming work
- * unchanged. `run_id` is the task id — the same value the TaskStore persists.
+ * The runner forwards lifecycle events to the session timeline. Each run_id
+ * is the task id persisted by the TaskStore.
  *
- * Limits (`SUBAGENT_LIMITS`) stay identical to the pi tool: 8 tasks / 12000
+ * Limits (SUBAGENT_LIMITS): 8 tasks / 12000
  * chars per task / 50KB per section / 120KB total.
  *
  * P4 adds the delegation ledger: every job is registered with the Crew service
@@ -46,7 +40,7 @@ import { normalizeHandoffPacket, taskPromptWithHandoff } from "../kernel/mission
 import { SUBAGENT_LIMITS, SUBAGENT_TOOL_NAME, subagentToolSpec, sumPiUsage } from "./subagent.js";
 import { createKernelSprintRunner } from "./kernel_sprint_runner.js";
 
-/** Kernel task status → the pi tool's subrun status vocabulary. */
+/** Kernel task status → the subrun status vocabulary. */
 const TASK_STATUS_TO_RUN_STATUS = Object.freeze({
   completed: "done",
   failed: "error",
@@ -83,7 +77,7 @@ const HANDOFF_SCHEMA = Object.freeze({
   additionalProperties: false,
 });
 
-/** Guidance appended to the pi tool description so the parent knows `handoff` exists. */
+/** Guidance appended to the tool description so the parent knows `handoff` exists. */
 const HANDOFF_DESCRIPTION = [
   "可选 handoff（结构化委派契约）：{ goal, context, constraints, deliverable, acceptanceCriteria, artifactRefs, writeBack, harness }。",
   "它会被渲染成 <handoff>…</handoff> 块附在子代理 prompt 末尾；单任务模式放在顶层参数，并行/链式模式放在每个 tasks[]/chain[] 条目里。",
@@ -157,7 +151,7 @@ function validateJob(raw, agents, label) {
   return { agent: agent.name, task };
 }
 
-/** One `## 子代理 …` / `## 子任务 i/n · …` section, like the pi tool's formatter. */
+/** One `## 子代理 …` / `## 子任务 i/n · …` section. */
 function formatSection(job, outcome, index, total) {
   const title = total > 1 ? `## 子任务 ${index + 1}/${total} · ${job.agent}` : `## 子代理 ${job.agent}`;
   const header = `${title}\n任务：${capText(job.task.replace(/\s+/g, " "), 240, "任务")}`;
@@ -180,7 +174,7 @@ function describeTask(agent, taskText, index, total) {
   return trimmed.length >= 3 ? trimmed : "子代理任务";
 }
 
-/** Kernel usage of a task → the pi-shaped usage the store/UI read. */
+/** Kernel usage of a task → the usage format the store/UI read. */
 function runUsage(task, result) {
   const source = task?.usage || result?.usage || null;
   if (!source || typeof source !== "object") return null;
@@ -451,7 +445,7 @@ export function createKernelSubagentTool({ runner, taskManager, availableAgents 
         signal,
         onEvent: (evt) => {
           if (!evt || typeof evt !== "object") return;
-          // Streaming deltas are forwarded live (like the pi tool) but never
+          // Streaming deltas are forwarded live but never
           // fill the persisted activity log.
           if (evt.type !== "text_delta" && evt.type !== "thinking_delta") {
             if (activity.length < caps.activityLimit) {

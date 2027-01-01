@@ -1,7 +1,7 @@
 /**
  * Kernel P4 — MissionStore: the mission / crew ledger on node:sqlite.
  *
- * Contract: docs/KERNEL_P4_P5_CONTRACT.md §4.2. Six tables, all snake_case in
+ * Contract: docs/KERNEL.md. Six tables, all snake_case in
  * the database and camelCase in JS:
  *
  *   agent_missions      one mission per (thread, root message)

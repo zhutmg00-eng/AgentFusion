@@ -1,0 +1,15 @@
+{
+ "sessions":["A","B"],
+ "seed":[
+ {"id":"root","kind":"message","payload":{"role":"user","text":"测试"}},
+ {"id":"left","kind":"message","payload":{"role":"assistant"}},
+ {"id":"fork","parent":"root","kind":"message","payload":{"role":"user"}},
+ {"id":"summary","kind":"compaction","payload":{"keepFromEntryId":"fork","summary":"开始"}},
+ {"id":"tail","kind":"message","payload":null}
+ ],
+ "branches":[
+ {"leaf":"tail","context":false,"expected":["root","fork","summary","tail"]},
+ {"leaf":"tail","context":true,"expected":["fork","summary","tail"]},
+ {"leaf":"left","context":true,"expected":["root","left"]}
+ ]
+}

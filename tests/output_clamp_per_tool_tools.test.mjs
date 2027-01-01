@@ -1,7 +1,7 @@
 /**
  * H-8 — per-tool output thresholds for the kernel output clamp.
  *
- * Acceptance (UPGRADE-CHECKLIST §三 H-8):
+ * Acceptance:
  *   - a bash tool result of 20k chars is NOT spooled,
  *   - a grep tool result of 6k chars IS spooled,
  *   - the `FUSION_SPOOL_THRESHOLD_CHARS` env override still applies and beats

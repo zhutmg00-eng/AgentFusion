@@ -1,5 +1,5 @@
 /**
- * 持久记忆（memory）测试 —— docs/hermes/CONTRACT.md §3.4 / docs/hermes/MEMORY.md。
+ * 持久记忆（memory）测试。
  *
  * 覆盖：save/get/list/search（中文与英文两套）/ FTS 命中与 LIKE 退化路径 / 触发器同步 /
  * pinned 加成 / 时间衰减 / 去重 / 替换 / 删除 / contextBlock 预算截断 / audit / stats /

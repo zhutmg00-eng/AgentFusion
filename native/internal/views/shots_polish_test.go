@@ -112,6 +112,21 @@ func TestShotsPolish(t *testing.T) {
 				shot(tt, "p09-newtask-inbox")
 				tt.Close()
 			}
+			// 新任务工具条带模型下拉（目录来自启动拉取的 SettingsState）。
+			{
+				m := emptySample()
+				m.SetSettings(SettingsState{
+					Model: "gpt-x",
+					Models: []ModelOption{
+						{ID: "gpt-x", Name: "GPT X", Source: "catalog"},
+						{ID: "gpt-y", Name: "GPT Y", Source: "catalog"},
+						{ID: "deepseek-v4.1-long-name-preview", Name: "DeepSeek V4.1 (Long Name, Preview)", Source: "catalog"},
+					},
+				}, false)
+				tt := openShell(t, m, mode.dark, 1320, 860)
+				shot(tt, "p09b-newtask-modelmenu", "GPT X")
+				tt.Close()
+			}
 			// 审阅队列。
 			{
 				m := navShotModel()

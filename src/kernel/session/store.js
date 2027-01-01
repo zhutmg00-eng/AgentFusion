@@ -1,7 +1,7 @@
 /**
  * Kernel v1 session storage — append-only entry tree on node:sqlite.
  *
- * Contract: docs/KERNEL_P1_CONTRACT.md §A. Everything here is plain ESM JS with
+ * Contract: docs/KERNEL.md. Everything here is plain ESM JS with
  * JSDoc; the only dependencies are Node built-ins and the shared shapes in
  * ../contracts.js.
  *

@@ -230,7 +230,7 @@ func missionDetail(n int) *SessionDetail {
 	blocks := []Block{
 		{ID: "u1", Kind: KindText, User: true, Status: StatusDone, Body: "把旧网页的「模型连接」和「审批」两个设置区迁移成 MyGo 原生视图，保留只写密钥语义，补齐离线测试。"},
 		{ID: "t1", Kind: KindTool, Status: StatusDone, Title: "读取 docs/MYGO_SCREENS.md", Elapsed: ms(18), Body: "1,204 行 · 命中 §2 设置、§3 审批"},
-		{ID: "t2", Kind: KindTool, Status: StatusDone, Title: "读取 web/js/settings.js", Elapsed: ms(22), Body: "612 行"},
+		{ID: "t2", Kind: KindTool, Status: StatusDone, Title: "读取 native/internal/views/settings.go", Elapsed: ms(22), Body: "612 行"},
 		{ID: "th1", Kind: KindThinking, Status: StatusDone, Elapsed: ms(12400), Body: "两个区相互独立：模型连接涉及服务商目录、网关、只写密钥和验证；审批区复用内联审批组件。\n原生版需要区分保持 / 替换 / 清除三种意图。"},
 		{ID: "c1", Kind: KindText, Status: StatusDone, Body: "范围确认：**模型连接**（服务商、网关地址、只写密钥、模型验证）和 **审批模式**（smart / ask / yolo）。两区相互独立，适合并行。"},
 		{ID: "t3", Kind: KindTool, Status: StatusDone, Title: "读取 native/internal/views/settings.go", Elapsed: ms(31), Body: "743 行"},
@@ -240,7 +240,7 @@ func missionDetail(n int) *SessionDetail {
 	}
 	subs := []Block{
 		{ID: "sa1", Kind: KindSubagent, Status: StatusStreaming, Title: "worker", Model: "gpt-5.1-codex", Target: "实现模型连接区", Elapsed: ms(126000), Body: "读取 provider_catalog.go\n生成 connectionSection()\n请求写入 settings.go"},
-		{ID: "sa2", Kind: KindSubagent, Status: StatusDone, Title: "explore", Model: "gpt-5.1-mini", Target: "盘点旧网页审批交互", Elapsed: ms(108000), Body: "检索 web/js/approval*.js\n4 种裁决，永久需二次确认"},
+		{ID: "sa2", Kind: KindSubagent, Status: StatusDone, Title: "explore", Model: "gpt-5.1-mini", Target: "盘点原生审批交互", Elapsed: ms(108000), Body: "检索 native/internal/views/approval.go\n4 种裁决，永久需二次确认"},
 		{ID: "sa3", Kind: KindSubagent, Status: StatusStreaming, Title: "reviewer", Model: "claude-sonnet-4.5", Target: "审查只写密钥处理", Elapsed: ms(52000), Body: "读取 model.go\n比对 SettingsAPIKey 清空时机…"},
 		{ID: "sa4", Kind: KindSubagent, Status: StatusFailed, Title: "worker·2", Model: "gpt-5.1-codex", Target: "迁移审批区", Elapsed: ms(41000), Body: "路径不在授权范围"},
 		{ID: "sa5", Kind: KindSubagent, Status: StatusDone, Title: "researcher", Model: "gpt-5.1-mini", Target: "收集 Win11 设置页规范", Elapsed: ms(73000), Body: "SettingsCard 最小高 64"},

@@ -17,9 +17,9 @@ import (
 
 const (
 	// DataRootConfigName is the sidecar file the installer writes next to the
-	// executable (desktop/data-root.cjs CONFIG_NAME).
+	// executable (src/desktop/data-root.cjs CONFIG_NAME).
 	DataRootConfigName = "agentfusion-data-root.txt"
-	// DataRootConfigMaxBytes mirrors MAX_BYTES in desktop/data-root.cjs.
+	// DataRootConfigMaxBytes mirrors MAX_BYTES in src/desktop/data-root.cjs.
 	DataRootConfigMaxBytes = 4096
 	// DefaultDataRoot is the portable default (MYGO_DESKTOP.md §3.1).
 	DefaultDataRoot = `D:\AgentFusion`
@@ -27,7 +27,7 @@ const (
 	EnvDataRoot = "FUSION_DATA_ROOT"
 )
 
-// Resolution errors. They wrap the same cases desktop/data-root.cjs throws for,
+// Resolution errors. They wrap the same cases src/desktop/data-root.cjs throws for,
 // so an invalid configuration never silently falls back to a default.
 var (
 	ErrDataRootTooShort     = errors.New("数据目录配置为空或过长")
@@ -71,7 +71,7 @@ func (OSFileSystem) Stat(name string) (FileInfo, error) {
 // ReadFile implements FileSystem.
 func (OSFileSystem) ReadFile(name string) ([]byte, error) { return os.ReadFile(name) }
 
-// DataRootOptions mirrors the options of desktop/data-root.cjs
+// DataRootOptions mirrors the options of src/desktop/data-root.cjs
 // resolveDesktopDataRoot().
 type DataRootOptions struct {
 	// Override is the FUSION_DATA_ROOT value (usually os.Getenv(EnvDataRoot)).
@@ -93,7 +93,7 @@ type DataRootOptions struct {
 	FileSystem FileSystem
 }
 
-// ResolveDataRoot reproduces desktop/data-root.cjs resolveDesktopDataRoot():
+// ResolveDataRoot reproduces src/desktop/data-root.cjs resolveDesktopDataRoot():
 //
 //	FUSION_DATA_ROOT (trimmed, non-empty)
 //	  -> <installDir>/agentfusion-data-root.txt on Windows when configured
@@ -178,7 +178,7 @@ func VerifyDataRoot(value string) (string, error) {
 // DecodeInstalledDataRoot decodes the installer sidecar file: UTF-8 (optionally
 // with a BOM) or UTF-16LE with a BOM, at most DataRootConfigMaxBytes, holding
 // one absolute local drive path. It mirrors decodeInstalledDataRoot in
-// desktop/data-root.cjs, including the "not a drive root" rule.
+// src/desktop/data-root.cjs, including the "not a drive root" rule.
 func DecodeInstalledDataRoot(data []byte) (string, error) {
 	if len(data) == 0 || len(data) > DataRootConfigMaxBytes {
 		return "", ErrDataRootTooShort

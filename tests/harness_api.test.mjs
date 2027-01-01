@@ -51,7 +51,7 @@ test("catalog and health expose the single-harness surface and removed group-cha
   const presets = await http("/api/presets");
   assert.equal(presets.status, 200);
   assert.equal(presets.json.default_preset, "collaborate");
-  assert.deepEqual(presets.json.presets.map((preset) => preset.key), ["collaborate", "document", "review", "research", "operate"]);
+  assert.deepEqual(presets.json.presets.map((preset) => preset.key), ["collaborate", "document", "review", "research", "plan", "goal", "operate"]);
   for (const preset of presets.json.presets) {
     assert.ok(preset.label && preset.tagline && preset.description);
     assert.equal(typeof preset.read_only, "boolean");
@@ -75,7 +75,7 @@ test("catalog and health expose the single-harness surface and removed group-cha
   assert.equal(health.json.wiring.harness, "ok");
   assert.equal(health.json.sessions, 0);
   assert.equal(health.json.agents, 4);
-  assert.equal(health.json.presets, 5);
+  assert.equal(health.json.presets, 7);
   for (const legacy of ["rooms", "bots", "dms"]) assert.equal(Object.hasOwn(health.json, legacy), false, `health should not expose ${legacy}`);
   assert.equal(Object.hasOwn(health.json.wiring, "rooms"), false);
   assert.equal(Object.hasOwn(health.json.wiring, "chief"), false);

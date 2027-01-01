@@ -2,7 +2,7 @@
  * Kernel P2-B — tool output clamp / spool middleware (the output half of the
  * `ToolExecutor.guard` / `ToolExecutor.clamp` pair).
  *
- * Contract: docs/KERNEL_P2_P3_CONTRACT.md §P2-B. The heavy lifting lives in
+ * Contract: docs/KERNEL.md. The heavy lifting lives in
  * `src/engine/clamp.js` (`clampToolOutput` / `spoolToolOutput`); this module only
  * decides *which* result blocks to hand over and how to flag the result.
  *

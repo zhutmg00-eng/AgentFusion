@@ -1,0 +1,92 @@
+{
+  "modes": [
+    {
+      "text": "ordinary",
+      "plain": "ordinary",
+      "plan": false,
+      "goal": false
+    },
+    {
+      "text": "/plan inspect",
+      "plain": "inspect",
+      "plan": true,
+      "goal": false
+    },
+    {
+      "text": "/goal verify",
+      "plain": "verify",
+      "plan": false,
+      "goal": true
+    },
+    {
+      "text": "/GOAL /plan inspect",
+      "plain": "inspect",
+      "plan": true,
+      "goal": true
+    },
+    {
+      "text": "/planet q",
+      "plain": "/planet q",
+      "plan": false,
+      "goal": false
+    }
+  ],
+  "ended": [
+    {
+      "preset": "collaborate",
+      "goal": false,
+      "plan": false,
+      "text": "generate notes",
+      "result": "idle"
+    },
+    {
+      "preset": "collaborate",
+      "goal": false,
+      "plan": false,
+      "text": "交付后等我验收",
+      "result": "ready"
+    },
+    {
+      "preset": "goal",
+      "goal": true,
+      "plan": false,
+      "text": "generate",
+      "result": "ready"
+    },
+    {
+      "preset": "plan",
+      "goal": false,
+      "plan": true,
+      "text": "generate plan",
+      "result": "ready"
+    },
+    {
+      "preset": "plan",
+      "goal": true,
+      "plan": true,
+      "text": "generate plan",
+      "result": "ready"
+    }
+  ],
+  "asks": [
+    {
+      "question": " choose ",
+      "options": [
+        "A",
+        "A",
+        "B",
+        "",
+        "C",
+        "D",
+        "E"
+      ],
+      "answer": " yes ",
+      "expect": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ]
+    }
+  ]
+}

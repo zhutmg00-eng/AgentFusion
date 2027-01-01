@@ -6,7 +6,7 @@
  * `node_modules`), filter by a glob or regex and never throw: every failure
  * comes back as `{ isError: true, content }`.
  *
- * Contract: docs/KERNEL_P6_CONTRACT.md §M.
+ * Contract: docs/KERNEL.md.
  *
  * @typedef {import("../../contracts.js").KernelToolDef} KernelToolDef
  * @typedef {import("../../contracts.js").KernelToolContext} KernelToolContext

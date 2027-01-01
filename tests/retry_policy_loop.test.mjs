@@ -114,34 +114,47 @@ test("H-15 createEventLoopLagMonitor：sample() 返回近期最大延迟且不�
 
 /* -------------------------------------------------------- inactivity watchdog */
 
-test("H-15 createInactivityWatchdog：无 touch 超时触发一次；touch 续命；dispose 取消", async () => {
+test("H-15 createInactivityWatchdog：无 touch 超时触发一次；touch 续命；dispose 取消", (t) => {
+  // Advance the clock used by the real watchdog; wall-clock sleeps can
+  // overshoot their deadlines under a fully parallel test run.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
+  const clock = t.mock.timers;
+  const timers = { setTimeout, clearTimeout };
   let fired = 0;
-  const watchdog = createInactivityWatchdog({ timeoutMs: 30, onInactivity: () => { fired += 1; } });
+  const watchdog = createInactivityWatchdog({ ...timers, timeoutMs: 30, onInactivity: () => { fired += 1; } });
   watchdog.touch();
-  await new Promise((r) => setTimeout(r, 15));
+  clock.tick(15);
   watchdog.touch(); // re-arm
-  await new Promise((r) => setTimeout(r, 15));
+  clock.tick(15); // original deadline
   assert.equal(fired, 0, "touch 续命后不应触发");
-  await new Promise((r) => setTimeout(r, 45));
+  clock.tick(14);
+  assert.equal(fired, 0);
+  assert.equal(watchdog.idleMs(), 29);
+  clock.tick(1);
   assert.equal(fired, 1);
   assert.equal(watchdog.fired, true);
   assert.equal(watchdog.running, false);
 
   // After a fire, touch() is inert until start() re-arms.
   watchdog.touch();
-  await new Promise((r) => setTimeout(r, 45));
+  clock.tick(30);
   assert.equal(fired, 1);
   watchdog.start();
-  await new Promise((r) => setTimeout(r, 45));
+  clock.tick(29);
+  assert.equal(fired, 1);
+  clock.tick(1);
   assert.equal(fired, 2);
 
-  const cancelled = createInactivityWatchdog({ timeoutMs: 20, onInactivity: () => { fired += 100; } });
+  const cancelled = createInactivityWatchdog({ ...timers, timeoutMs: 20, onInactivity: () => { fired += 100; } });
   cancelled.touch();
+  clock.tick(19);
+  assert.equal(cancelled.running, true);
   cancelled.dispose();
   assert.equal(cancelled.running, false);
-  await new Promise((r) => setTimeout(r, 35));
+  clock.tick(1);
   assert.equal(fired, 2, "dispose 后不应触发");
   assert.ok(cancelled.idleMs() >= 0);
+  assert.equal(cancelled.idleMs(), 20);
 });
 
 test("H-15 createInactivityWatchdog：onInactivity 抛错不泄漏；缺少回调为编程错误；使用注入的计时器", () => {

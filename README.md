@@ -8,15 +8,15 @@ AgentFusion 是面向本地项目的智能体桌面工作台，采用 **Go + MyG
 
 ## 核心特性
 
-- **Go + MyGo 全原生桌面（`native/`，无 Electron / 无 WebView2）** 基于 `github.com/egoist/mygo v1.0.0-beta.19` 构建，采用 Windows 11 Fluent 明暗主题、Mica 窗口背景、自绘标题栏和自适应检查器。
+- **Go + MyGo 全原生桌面（`native/`）** 基于 `github.com/egoist/mygo v1.0.0-beta.19` 构建，采用 Windows 11 Fluent 明暗主题、Mica 窗口背景、自绘标题栏和自适应检查器。
 - **[原生文档预览](docs/FRONTEND_ARCHITECTURE.md#7-原生文档预览)** 支持 PDF 连续滚动与缩放、DOCX 语义阅读和 PPTX 翻页。可以另存原文件，或点击后交给默认应用打开。
-- **单一 Harness + 自研内核**：每个任务是一个持久的 **AgentFusion Kernel** 会话（SQLite 会话树、多协议模型网关、内置工具、上下文预算与压缩、审批闸门），配合五种任务方式预设（协作执行 / 文档交付 / 资料审阅 / 深度调研 / 桌面操作）与原生 `subagent` 并行/链式委派。
+- **单一 Harness + 自研内核**：每个任务是一个持久的 **AgentFusion Kernel** 会话（SQLite 会话树、多协议模型网关、内置工具、上下文预算与压缩、审批闸门），支持独立提问工具 `ask_user`、可组合的 `/plan` 和 `/goal`、浏览器按需调用与原生 `subagent` 并行/链式委派。
 - **安全与隔离设计**：
   - 受控子进程协议（`src/desktop/entry.js`）：回环 `127.0.0.1:0` + 每实例 32 字节随机 Bearer 令牌 + 关闭静态根/CORS + Windows Job Object 进程树回收。
   - **Windows DPAPI 凭据桥**：API Key 只写不读，通过宿主 DPAPI 加密持久化，绝不回显、落明文或进日志。
   - **非 C 盘数据根隔离 + 单实例双锁**：OS 排他锁（`.agentfusion.lock`）+ MyGo 单实例聚焦，支持独立数据目录运行。
 - **长回复分块时间线与完整闭环**：
-  - M1 闭环已打通：**设置模型（DPAPI 持久化）→ 新建任务（预设/项目/资料条/幂等 `request_id`）→ 流式回复 → 停止/审批/验收 → 删除/重命名 → 退出保护 → 重启回看历史**。
+  - **设置模型（DPAPI 持久化）→ 新建任务（项目/资料条/幂等 `request_id`）→ 流式回复 → 停止/审批/验收 → 删除/重命名 → 退出保护 → 重启回看历史**。
   - 长 Markdown 回复按 CommonMark/GFM 顶层块边界切为 2–4 KB 虚拟列表块行（100 KB 样本节点数 9,774 → 1,101、常驻堆 +21.87 MB → +2.63 MB），并支持源文 rune 偏移跨块复制。
 
 ## 快速开始（从源码运行）
@@ -34,9 +34,7 @@ Windows 上可以在项目根目录的 `agentfusion-data-root.txt` 中写入一�
 npm ci
 
 # 启动原生桌面（隔离数据目录示例）
-cd native
-$env:AGENTFUSION_INSTALL_DIR = (Resolve-Path ..).Path
-go run ./cmd/agentfusion --data-root D:\AgentFusion-dev
+npm start -- --data-root D:\AgentFusion-dev
 ```
 
 修改 Go 界面后，请退出旧实例并在**项目根目录**构建。脚本将产物写入同级的 `<项目目录名>Build\release`，再替换根目录的程序。可用 `FUSION_BUILD_ROOT` 指定其他构建目录。保留根目录中的 `src` 和 `node_modules` 供本机服务使用。
@@ -46,16 +44,11 @@ npm run build:native
 .\AgentFusion.exe
 ```
 
-`npm run desktop` 和 `npm run build` 仍供旧 Electron 工具链使用。原生桌面构建请使用上面的 `build:native`。
+### 2. Windows x64 便携版
 
-### 2. 运行本机服务 / 浏览器工作台（对照与无界面模式）
+在根目录运行 `npm run build` 生成 `dist\AgentFusion-win64`，运行 `npm run smoke` 检查包内服务启动、鉴权与退出。复制完整目录后双击 `AgentFusion.exe`。原生桌面自动启动随包的 Node 本机服务。
 
-```powershell
-npm ci
-npm start -- --data-root D:\AgentFusion-dev
-```
-
-默认监听 [http://127.0.0.1:8720](http://127.0.0.1:8720)。工作台无需连接模型即可启动与阅读历史；需要发起任务时，在 **设置 → 模型连接** 配置服务商、网关地址与 API Key。
+工作台无需连接模型即可启动与阅读历史。发起任务前，在 **设置 → 模型连接** 配置服务商、网关地址与 API Key。
 
 ### 3. Windows 安装版（Releases）
 
@@ -65,7 +58,7 @@ npm start -- --data-root D:\AgentFusion-dev
 
 | 区域 | 能力 |
 | --- | --- |
-| 新建任务 | 超过 4,000 字的长文本自动转为 Markdown（最多 2 MB）、5 种任务方式预设、项目绑定、可选标题、思考强度（默认/低/中/高）、最多 3 份参考资料（每份 ≤100 KB，支持 `txt/md/csv/json/yaml/yml/log`） |
+| 新建任务 | 超过 4,000 字的长文本自动转为 Markdown（最多 2 MB）、输入 `/` 选择模式、项目绑定、思考强度（默认/低/中/高）、最多 3 份参考资料（每份 ≤100 KB，支持 `txt/md/csv/json/yaml/yml/log`） |
 | 任务会话 | 流式 Markdown 正文与长回复分块虚拟列表、思考/工具/子代理折叠卡片、内联审批（含多条计数、前台接管单次限制与永久授权二次确认）、停止当前回合、验收、重命名、删除确认 |
 | 审阅队列 | 逐项查看待验收任务的交付结论、交付物和执行回顾，可退回修改或标记已验收 |
 | 右侧检查器 | 分组列出输入资料与交付物，支持文本预览和 Markdown 渲染，可查看上下文水位、主/子代理 token 用量与压缩状态 |
@@ -90,7 +83,7 @@ npm test
 node --test tests/desktop_protocol.test.mjs tests/desktop_credentials.test.mjs
 ```
 
-其他打包与过渡期 Electron 命令见[操作与部署手册](docs/OPERATIONS.md)。
+安装包构建与服务调试见[操作与部署手册](docs/OPERATIONS.md)。
 
 ## 目录结构
 
@@ -108,14 +101,16 @@ src/desktop/           Node 桌面受控启动入口、NDJSON 控制帧协议与
 src/kernel/            自研 AgentFusion Kernel（存储、网关、工具、压缩、守卫、Mission）
 src/harness/           单一 harness 会话状态机、原生 subagent、预设与任务文件空间
 src/api/               本机 HTTP + SSE 接口与桌面鉴权门
-docs/                  架构设计、桌面协议、开发规范、M0 风险调研与里程碑进度
+docs/                  架构设计、桌面协议、开发规范、技术调研与功能规划
 ```
 
 ## 项目文档
 
+- [功能待办](docs/product-update/07-agent-backlog.md) · [内核执行与验证](docs/KERNEL.md)
+- [Go 迁移清单及交接](docs/go-migration/README.md) · [迁移执行规范](docs/go-migration/RULES.md)
 - [全原生桌面架构设计](docs/MYGO_DESKTOP.md) · [原生界面与验收清单](docs/MYGO_SCREENS.md)
 - [桌面受控启动协议 v1（含 DPAPI 凭据桥）](docs/DESKTOP_PROTOCOL.md)
-- [MyGo 重写任务进度（W1–W3）](docs/MYGO_TASKS.md) · [开发规范与资源登记](docs/DEV_CONVENTIONS.md)
+- [Agent 开发指南](AGENTS.md) · [开发规范与资源登记](docs/DEV_CONVENTIONS.md)
 - [M0 风险验证调研报告集](docs/research/)（长 Markdown、字体长流、IME、多屏缩放、Windows 构建、`ui/syntax` 覆盖）
 - [单一 Harness 架构说明](docs/HARNESS_ARCH.md) · [本机 HTTP 与事件接口](docs/API.md)
 - [操作与部署手册](docs/OPERATIONS.md) · [安全说明](SECURITY.md) · [文档总索引](docs/INDEX.md)

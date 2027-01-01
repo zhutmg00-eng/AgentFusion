@@ -13,7 +13,7 @@ const { ComputerDriver, createComputerTools, psEncoded } = await import(pathToFi
 const { isDesktopForegroundTool, withDesktopForeground } = await import(pathToFileURL(path.join(modules,"desktop-consent.js")));
 if (process.env.AF_TEST_ALLOW_FOREGROUND !== "1") throw Error("This legacy native smoke uses real input. Set AF_TEST_ALLOW_FOREGROUND=1 only on a disposable test desktop. For background acceptance use verify_background_workflow.mjs.");
 const build = JSON.parse(fs.readFileSync(metadata, "utf8"));
-const fields = ["product", "version", "electron", "pi", "builtAt"];
+const fields = ["product", "version", "node", "kernel", "builtAt"];
 const rows = fields.map(key => [key, String(build[key])]);
 const server = http.createServer((_req, res) => {
   res.writeHead(200, {"Content-Type":"text/plain; charset=utf-8"});

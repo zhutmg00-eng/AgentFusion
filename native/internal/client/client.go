@@ -64,7 +64,10 @@ type Error struct {
 	Status int
 	// Body is a bounded, whitespace-collapsed summary of the response body.
 	Body string
-	Err  error
+	// RawBody retains up to 64 KiB of token-redacted response body for typed
+	// conflict parsing (e.g. VISION_MODEL_REQUIRED, REFERENCE_STALE).
+	RawBody []byte
+	Err     error
 }
 
 // Error implements the error interface.
@@ -123,8 +126,9 @@ func (e *Error) Is(target error) bool {
 const (
 	defaultRequestTimeout = 30 * time.Second
 	defaultDialTimeout    = 5 * time.Second
-	maxResponseBytes      = 8 << 20
+	maxResponseBytes      = 12 << 20
 	maxErrorBodyBytes     = 512
+	maxErrorRawBytes      = 64 << 10
 )
 
 // Client talks to one desktop service instance over loopback.
@@ -355,7 +359,7 @@ func errorForResponse(op string, resp *http.Response, token string) error {
 	if status >= 200 && status < 300 {
 		return nil
 	}
-	body := summarizeBody(resp.Body, token)
+	body, raw := readErrorBody(resp.Body, token)
 	kind := KindStatus
 	switch {
 	case status == http.StatusUnauthorized:
@@ -369,28 +373,29 @@ func errorForResponse(op string, resp *http.Response, token string) error {
 	case status >= 500:
 		kind = KindServer
 	}
-	return &Error{Kind: kind, Op: op, Status: status, Body: body}
+	return &Error{Kind: kind, Op: op, Status: status, Body: body, RawBody: raw}
 }
 
-// summarizeBody reads a bounded summary of an error body. The token is removed
-// so a misbehaving response can never echo it back into a log.
-func summarizeBody(r io.Reader, token string) string {
+// readErrorBody reads a bounded token-redacted error body and its short log summary.
+func readErrorBody(r io.Reader, token string) (string, []byte) {
 	if r == nil {
-		return ""
+		return "", nil
 	}
-	data, err := io.ReadAll(io.LimitReader(r, maxErrorBodyBytes))
+	data, err := io.ReadAll(io.LimitReader(r, maxErrorRawBytes))
 	if err != nil {
-		return ""
+		return "", nil
 	}
-	summary := strings.Join(strings.Fields(string(data)), " ")
+	text := string(data)
 	if token != "" {
-		summary = strings.ReplaceAll(summary, token, "<token>")
+		text = strings.ReplaceAll(text, token, "<token>")
 	}
+	raw := []byte(text)
+	summary := strings.Join(strings.Fields(text), " ")
 	if len(summary) > maxErrorBodyBytes {
 		summary = strings.ToValidUTF8(summary[:maxErrorBodyBytes], "")
 		summary += "…"
 	}
-	return summary
+	return summary, raw
 }
 
 // Redact removes the access token from any string before it is logged.

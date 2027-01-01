@@ -177,6 +177,7 @@ func sameSessions(a, b []SessionSummary) bool {
 func reviewBody(m *Model, a Actions, rs *reviewState, c *ui.Context) {
 	detail := func() *SessionDetail { return m.Detail.Get() }
 	ready := func() bool { d := detail(); return d != nil && d.State == StateReady }
+	planning := func() bool { return ready() && detail().PlanPending }
 	accepted := func() bool { d := detail(); return d != nil && d.State == StateAccepted }
 
 	// 与会话页共用元信息行，任务标题和状态在工具栏内。
@@ -189,6 +190,7 @@ func reviewBody(m *Model, a Actions, rs *reviewState, c *ui.Context) {
 		ui.Column().Style(s.Gap(components.SpaceM), s.MinWidth(0),
 			s.Padding(components.SpaceS, components.Space2XL, components.PadPanelY, components.Space2XL)).Children(func() {
 			verdictCard(m)
+			goalChecklistCard(m, a)
 			previewCard(m, rs, a)
 			recapCard(m)
 		})
@@ -208,25 +210,46 @@ func reviewBody(m *Model, a Actions, rs *reviewState, c *ui.Context) {
 		}, func() {
 			ui.Column().Label("确认交付结果").Style(components.WashSurface, s.Padding(components.WashPadY, components.WashPadX, components.SpaceSPlus, components.WashPadX),
 				s.Gap(components.SpaceXS), components.MotionAppear).Children(func() {
-				components.BodyText("确认交付结果")
+				ui.Show(planning, func() {
+					components.BodyText("确认执行计划")
+				}, func() { components.BodyText("确认交付结果") })
 				ui.Show(func() bool {
 					d := detail()
 					return d != nil && d.PendingArtifactID != "" && d.PendingArtifactVersion > 0
 				}, func() {
-					ui.Text(func() string { return "待验收版本 · v" + itoa(detail().PendingArtifactVersion) }).Style(components.MetaText)
+					ui.Text(func() string {
+						if planning() {
+							return planApprovalHint(detail())
+						}
+						return "待验收版本 · v" + itoa(detail().PendingArtifactVersion)
+					}).Style(components.MetaText)
 				})
-				ui.Text("验收后交付物保留；退回修改会回到会话，在输入框写下意见后发送。").Style(components.MetaText)
+				ui.Text(func() string {
+					if planning() {
+						return "批准后开始执行。如需调整，请退回会话发送修改意见。"
+					}
+					return "验收后保留交付物。退回修改后，请在会话里发送修改意见。"
+				}).Style(components.MetaText)
 				ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.MarginTop(components.SpaceXS)).Children(func() {
 					ui.Spacer()
 					components.ButtonOf(components.ButtonSubtle, "退回修改", components.IconEdit, func() {
 						rs.open.Set(false)
 						c.Announce("已回到会话，请在输入框写下修改意见后发送")
 					})
-					components.ButtonOf(components.ButtonAccent, "标记已验收", components.IconCheckC, func() {
-						if a.OnAccept != nil {
-							a.OnAccept()
-						}
-					}).Disabled(func() bool { return !ready() })
+					ui.Show(planning, func() {
+						components.ButtonOf(components.ButtonAccent, "按计划执行", components.IconCheck, func() {
+							if a.OnApprovePlan != nil {
+								rs.open.Set(false)
+								a.OnApprovePlan()
+							}
+						})
+					}, func() {
+						components.ButtonOf(components.ButtonAccent, "标记已验收", components.IconCheckC, func() {
+							if a.OnAccept != nil {
+								a.OnAccept()
+							}
+						}).Disabled(func() bool { return !ready() })
+					})
 				})
 			})
 		})

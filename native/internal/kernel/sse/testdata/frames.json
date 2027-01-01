@@ -1,0 +1,107 @@
+[
+  {
+    "name": "split-utf8-bom",
+    "wire": "﻿event: token\r\ndata: 中文🙂\r\n\r\n",
+    "want": [
+      {
+        "event": "token",
+        "data": "中文🙂"
+      }
+    ],
+    "fault": false
+  },
+  {
+    "name": "multiline",
+    "wire": "event: old\nevent: chosen\ndata:  one\ndata:\ndata:three\n\n",
+    "want": [
+      {
+        "event": "chosen",
+        "data": " one\n\nthree"
+      }
+    ],
+    "fault": false
+  },
+  {
+    "name": "comments",
+    "wire": ": heartbeat\r\rid: x\r\rblah\r\revent: only\r\rdata\r\r",
+    "want": [
+      {
+        "event": "only",
+        "data": ""
+      },
+      {
+        "event": "",
+        "data": ""
+      }
+    ],
+    "fault": false
+  },
+  {
+    "name": "tail",
+    "wire": "data: hello\n\ndata: tail",
+    "want": [
+      {
+        "event": "",
+        "data": "hello"
+      },
+      {
+        "event": "",
+        "data": "tail"
+      }
+    ],
+    "fault": false
+  },
+  {
+    "name": "empty",
+    "wire": "",
+    "want": [],
+    "fault": false
+  },
+  {
+    "name": "spaces",
+    "wire": "\n \r\n\t",
+    "want": [],
+    "fault": false
+  },
+  {
+    "name": "mixed",
+    "wire": "ignored: 3\r\ndata: 12\n\n: comment\r\rdata: done\r\n\r\n",
+    "want": [
+      {
+        "event": "",
+        "data": "12"
+      },
+      {
+        "event": "",
+        "data": "done"
+      }
+    ],
+    "fault": false
+  },
+  {
+    "name": "partial-error",
+    "wire": "data: kept\r\n\r\ndata: never",
+    "want": [
+      {
+        "event": "",
+        "data": "kept"
+      }
+    ],
+    "fault": true
+  },
+  {
+    "name": "bom-later",
+    "wire": "data: a\n\n﻿data: not-first\n\ndata: ok",
+    "want": [
+      {
+        "event": "",
+        "data": "a"
+      },
+      {
+        "event": "",
+        "data": "ok"
+      }
+    ],
+    "fault": false
+  }
+]

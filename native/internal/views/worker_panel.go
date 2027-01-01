@@ -55,7 +55,7 @@ func workerRows(b Block) []workerRow {
 
 // Keep the expansion outside the virtual row's lifetime, keyed by run ID.
 func workerPanel(m *Model, id string, open *ui.Signal[bool], folds *foldSet, hold func()) {
-	run := ui.NewMemo(func() Block {
+	run := ui.NewMemoFunc(func() Block {
 		if d := m.Detail.Get(); d != nil {
 			for _, b := range d.Blocks {
 				if b.Kind == KindSubagent && b.RunID == id {
@@ -64,7 +64,7 @@ func workerPanel(m *Model, id string, open *ui.Signal[bool], folds *foldSet, hol
 			}
 		}
 		return Block{}
-	})
+	}, func(a, b Block) bool { return a.Equal(b) })
 	ui.Column().Style(s.BorderWidth(1), s.BorderColor(components.StrokeColor), s.Radius(components.RadiusControl), s.Width(s.Fill), s.MinWidth(0), s.MarginTop(components.SpaceS)).Children(func() {
 		parts := ui.CollapsibleBase(open)
 		parts.Trigger.Label("子代理详情 "+id).Tooltip(func() string { return run.Get().Target }).Style(

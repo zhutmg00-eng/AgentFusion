@@ -4,7 +4,7 @@ import "strings"
 
 // ActiveTaskCounts reports how many sessions are currently running/queued and
 // how many approvals are pending across the shell. Used by exit protection
-// (MYGO_NEXT_PROMPT §2.E) without touching any UI widgets.
+// without touching any UI widgets.
 func (c *Controller) ActiveTaskCounts() (running, pendingApprovals int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

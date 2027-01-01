@@ -1,0 +1,238 @@
+[
+  {
+    "name": "local",
+    "provider": "custom",
+    "base": "http://127.0.0.1:3425/v1",
+    "key": "",
+    "pages": [
+      {
+        "data": [
+          "zcode/sonnet-4",
+          "deepseek-v4",
+          {
+            "id": "deepseek-v4"
+          },
+          {
+            "id": "not chat",
+            "reasoning": true
+          },
+          {
+            "id": "embed",
+            "type": "embedding"
+          },
+          {
+            "id": "special",
+            "input": [
+              "text",
+              "image/png",
+              "image"
+            ],
+            "context_length": 5000,
+            "tool_call": false,
+            "reasoning": false
+          }
+        ]
+      }
+    ],
+    "want": [
+      [
+        "zcode/sonnet-4",
+        "anthropic-messages",
+        true,
+        true,
+        200000
+      ],
+      [
+        "deepseek-v4",
+        "openai-completions",
+        true,
+        true,
+        128000
+      ],
+      [
+        "special",
+        "openai-completions",
+        false,
+        false,
+        5000
+      ]
+    ]
+  },
+  {
+    "name": "opencode",
+    "provider": "opencode-go",
+    "base": "https://opencode.ai/inference/go/openai/v1",
+    "key": "fixture-secret",
+    "pages": [
+      {
+        "models": [
+          {
+            "id": "supports-r",
+            "api": {
+              "responses": {
+                "base_url": "https://opencode.ai/inference/go/openai/v1"
+              }
+            }
+          },
+          {
+            "id": "supports-c",
+            "api": {
+              "chat-completions": {
+                "base_url": "https://opencode.ai/inference/go/openai/v1"
+              }
+            }
+          },
+          {
+            "id": "wrong",
+            "api": {
+              "responses": {
+                "base_url": "https://other.invalid"
+              }
+            }
+          },
+          {
+            "id": "no-map"
+          },
+          {
+            "id": "fixture-secret",
+            "api": {
+              "responses": {
+                "base_url": "https://opencode.ai/inference/go/openai/v1"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "want": [
+      [
+        "supports-r",
+        "openai-responses",
+        false,
+        true,
+        128000
+      ],
+      [
+        "supports-c",
+        "openai-completions",
+        false,
+        true,
+        128000
+      ]
+    ]
+  },
+  {
+    "name": "gemini-pages",
+    "provider": "gemini",
+    "base": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "key": "fixture-secret",
+    "pages": [
+      {
+        "data": []
+      },
+      {
+        "models": [
+          {
+            "name": "models/gemini-3-pro",
+            "supportedGenerationMethods": [
+              "generateContent"
+            ]
+          }
+        ],
+        "nextPageToken": "two"
+      },
+      {
+        "models": [
+          {
+            "name": "models/embedding",
+            "supportedGenerationMethods": [
+              "embedContent"
+            ]
+          },
+          {
+            "name": "models/gemini-flash",
+            "supportedGenerationMethods": [
+              "generateContent"
+            ],
+            "inputTokenLimit": 6000
+          }
+        ]
+      }
+    ],
+    "want": [
+      [
+        "gemini-3-pro",
+        "openai-completions",
+        true,
+        true,
+        1000000
+      ],
+      [
+        "gemini-flash",
+        "openai-completions",
+        false,
+        true,
+        6000
+      ]
+    ]
+  },
+  {
+    "name": "deepseek",
+    "provider": "deepseek",
+    "base": "https://api.deepseek.com/v1",
+    "key": "fixture-secret",
+    "pages": [
+      {
+        "items": [
+          {
+            "id": "deepseek-v4-flash",
+            "type": "language"
+          },
+          {
+            "id": "voice-tts"
+          },
+          {
+            "id": "image-maker",
+            "type": "image"
+          },
+          {
+            "id": "not-chat",
+            "capabilities": {
+              "completion_chat": false
+            }
+          }
+        ]
+      }
+    ],
+    "want": [
+      [
+        "deepseek-v4-flash",
+        "openai-completions",
+        true,
+        true,
+        128000
+      ]
+    ]
+  },
+  {
+    "name": "gemini-repeat",
+    "provider": "gemini",
+    "base": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "key": "fixture-secret",
+    "pages": [
+      {
+        "data": []
+      },
+      {
+        "models": [],
+        "nextPageToken": "same"
+      },
+      {
+        "models": [],
+        "nextPageToken": "same"
+      }
+    ],
+    "want": [],
+    "err": "pagination"
+  }
+]

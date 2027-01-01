@@ -3,7 +3,7 @@
  *
  * 为什么：群聊里每个成员每回合都要重新认识世界。Hermes 把"跨会话仍然成立的事实"分成两个小库
  * （memory = 世界/项目事实，user = 用户画像），每回合注入提示，模型通过带写入闸门与审计的
- * memory 工具增量维护（docs/hermes/MEMORY.md §1）。这里只取内核：mem_entries（条目）+
+ * memory 工具增量维护。这里只取内核：mem_entries（条目）+
  * mem_fts（FTS5 外部内容表）+ mem_audit（留痕）。
  *
  * 关键取舍（§4）：FTS5 的 unicode61 把一整段连续汉字切成一个 token，中文子串几乎必然零命中
@@ -171,7 +171,7 @@ function oneLine(content) {
 /**
  * @param {{store:object, now?:()=>number, halfLifeDays?:number, pinnedBonus?:number,
  *          decayWeight?:number, dedupeThreshold?:number, log?:object}} options
- * @returns {object} Memory（接口见 docs/hermes/CONTRACT.md §3.4）
+ * @returns {object} Memory
  */
 export function createMemory({
   store, now = () => Date.now(), halfLifeDays = DEFAULT_HALF_LIFE_DAYS, pinnedBonus = 0.25,

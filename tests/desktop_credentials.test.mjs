@@ -155,15 +155,21 @@ test("crypto bridge: error responses reject without leaking payloads", async () 
   assert.equal(bridge.pending, 0);
 });
 
-test("crypto bridge: a silent host times out and the pending slot is cleared", async () => {
+test("crypto bridge: a silent host times out and the pending slot is cleared", async (t) => {
+  // The real deadline is unreferenced: only an active desktop host owns process lifetime.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const bridge = createCryptoBridge({ send: () => {}, timeoutMs: 60 });
   const promise = bridge.providerCrypto.encrypt("sk-test-timeout");
   assert.equal(bridge.pending, 1);
-  await assert.rejects(promise, (err) => {
+  const rejected = assert.rejects(promise, (err) => {
     assert.match(err.message, /timed out/);
     assert.equal(err.message.includes("sk-test-timeout"), false);
     return true;
   });
+  t.mock.timers.tick(59);
+  assert.equal(bridge.pending, 1, "not before the configured deadline");
+  t.mock.timers.tick(1);
+  await rejected;
   assert.equal(bridge.pending, 0, "the timed out request must be dropped");
 
   /* a late response for the timed out id is ignored, not thrown */

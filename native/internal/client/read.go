@@ -121,6 +121,9 @@ type ReviewBinding struct {
 }
 type Session struct {
 	PendingReview *ReviewBinding `json:"pending_review"`
+	PlanMode      bool           `json:"plan_mode"`
+	GoalMode      bool           `json:"goal_mode"`
+	PlanPending   bool           `json:"plan_pending"`
 	SessionID     string         `json:"session_id"`
 	ID            string         `json:"id"`
 	Title         string         `json:"title"`
@@ -145,13 +148,28 @@ type Session struct {
 	// 字符串混用，所以用 RawMessage 接收，由 app/mapping.go 归一成范围字符串。
 	ReadOnly json.RawMessage `json:"read_only"`
 	// ProjectUnavailable 是已绑定但不可用的项目目录路径（null → 空串）。
-	ProjectUnavailable string          `json:"project_unavailable"`
-	Usage              json.RawMessage `json:"usage"`
-	Settings           json.RawMessage `json:"settings"`
-	Subagents          json.RawMessage `json:"subagents"`
-	Messages           []Message       `json:"messages"`
-	Files              []File          `json:"files"`
-	Subruns            json.RawMessage `json:"subruns"`
+	ProjectUnavailable string `json:"project_unavailable"`
+	// PendingAsks 是模型 ask_user 挂起中的提问（06-interactive-paradigms.md §1）。
+	PendingAsks []Ask `json:"pending_asks"`
+	// AF03 / AF04: turn changes summary/list and Goal acceptance checklist.
+	LatestTurnChanges *TurnChangeSummary `json:"latest_turn_changes,omitempty"`
+	TurnChanges       []TurnChangeRecord `json:"turn_changes,omitempty"`
+	GoalProgress      *GoalProgress      `json:"goal_progress,omitempty"`
+	GoalChecklist     *GoalChecklist     `json:"goal_checklist,omitempty"`
+	Usage             json.RawMessage    `json:"usage"`
+	Settings          json.RawMessage    `json:"settings"`
+	Subagents         json.RawMessage    `json:"subagents"`
+	Messages          []Message          `json:"messages"`
+	Files             []File             `json:"files"`
+	Subruns           json.RawMessage    `json:"subruns"`
+}
+
+// Ask 是一条挂起中的 ask_user 提问。
+type Ask struct {
+	ID        string   `json:"id"`
+	Question  string   `json:"question"`
+	Options   []string `json:"options"`
+	CreatedAt string   `json:"created_at"`
 }
 
 // SessionList is the GET /api/sessions response envelope.

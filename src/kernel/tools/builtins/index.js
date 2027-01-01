@@ -1,8 +1,7 @@
 /**
- * AgentFusion Kernel builtin tool set (P6) — the self-owned replacement for
- * pi's `create*Tool` factories.
+ * AgentFusion Kernel builtin tool set.
  *
- * Contract: docs/KERNEL_P6_CONTRACT.md §M. Zero third-party dependencies: the
+ * Contract: docs/KERNEL.md. Zero third-party dependencies: the
  * search tools are pure JavaScript, the shell tools use `node:child_process`.
  *
  * ```js

@@ -2,7 +2,7 @@
  * AgentFusion Kernel — P5 Sprint Harness (deterministic grading, mission
  * artifacts, agent prompts and the SprintHarness mission loop).
  *
- * Contract: docs/KERNEL_P4_P5_CONTRACT.md §5.
+ * Contract: docs/KERNEL.md.
  */
 export { SprintHarness } from "./harness.js";
 export { gradeEvaluation, settleEvaluation } from "./grading.js";

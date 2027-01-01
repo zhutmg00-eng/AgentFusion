@@ -1,7 +1,7 @@
 /**
  * H-9 — calling an unavailable tool returns a "Did you mean" candidate hint.
  *
- * Acceptance (UPGRADE-CHECKLIST §三 H-9):
+ * Acceptance:
  *   - calling `shell` when bash/powershell are registered lists them as candidates,
  *   - calling an unrelated name (`zzzz`) keeps the original plain message,
  *   - no new npm dependency (hand-written edit distance).

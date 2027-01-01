@@ -2,7 +2,7 @@
  * Builtin `write` tool (P6) — create or overwrite a file (UTF-8), creating the
  * parent directories on the way.
  *
- * Contract: docs/KERNEL_P6_CONTRACT.md §M.
+ * Contract: docs/KERNEL.md.
  *
  * @typedef {import("../../contracts.js").KernelToolDef} KernelToolDef
  * @typedef {import("../../contracts.js").KernelToolContext} KernelToolContext
@@ -63,9 +63,11 @@ export function createWriteTool(cwd) {
     const shown = displayPath(abs, ctx?.cwd || defaultCwd);
     if (isAborted(signal)) return abortedResult();
 
+    await ctx?.onBeforeFileWrite?.({ tool: "write", path: abs });
     await fsp.mkdir(path.dirname(abs), { recursive: true });
     if (isAborted(signal)) return abortedResult();
     await fsp.writeFile(abs, content, "utf8");
+    await ctx?.onAfterFileWrite?.({ tool: "write", path: abs, ok: true });
 
     const bytes = Buffer.byteLength(content, "utf8");
     return textResult(`已写入 ${shown}（${bytes} 字节）`, { details: { path: abs, bytes } });

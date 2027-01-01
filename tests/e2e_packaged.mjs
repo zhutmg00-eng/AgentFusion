@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-/**
- * Acceptance: drive a REAL single-harness task through the PACKAGED desktop app.
- *
- *   node tests/e2e_packaged.mjs [--port 8811] [--data-root D:\能力测试\temp\pkgdata]
- */
-import { spawn, execSync } from "node:child_process";
+// Exercise the packaged desktop service through the same control channel as Go.
+// --smoke runs offline. Without it this test sends a real model request.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { randomBytes } from "node:crypto";
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,54 +13,29 @@ import { assertNotC, buildIsolatedChildEnvFromDirs } from "../src/cdrive_guard.j
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
-const EXE = path.join(ROOT, "dist", "AgentFusion-win64", "AgentFusion.exe");
-const args = process.argv.slice(2);
-const val = (f, d) => {
-  const i = args.indexOf(f);
-  return i >= 0 ? args[i + 1] : d;
-};
-const PORT = Number(val("--port", 8811));
-const DATA_ROOT = assertNotC(val("--data-root", "D:\\能力测试\\temp\\pkgdata"), "e2e_packaged data-root");
-const BASE = `http://127.0.0.1:${PORT}`;
-
-function log(...a) {
-  console.log("[e2e-packaged]", ...a);
-}
-
-if (!fs.existsSync(EXE)) {
-  console.error("missing exe:", EXE);
-  process.exit(2);
-}
-fs.mkdirSync(DATA_ROOT, { recursive: true });
-
-const env = buildIsolatedChildEnvFromDirs(
-  {},
-  DATA_ROOT,
-  { FUSION_SINGLE_INSTANCE: "0", FUSION_PORT: String(PORT) },
-  { isolateAppData: true, stripElectronRunAsNode: true },
-);
-
-const child = spawn(EXE, ["--port", String(PORT)], { env, detached: false, stdio: ["ignore", "pipe", "pipe"] });
-const out = [];
-child.stdout.on("data", (d) => out.push(d.toString()));
-child.stderr.on("data", (d) => out.push(d.toString()));
-
-async function waitHealth(timeout = 90000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeout) {
-    try {
-      const res = await fetch(`${BASE}/api/health`);
-      if (res.ok) return await res.json();
-    } catch {}
-    await new Promise((r) => setTimeout(r, 400));
-  }
-  throw new Error("packaged app did not become healthy\n" + out.join("").slice(-2000));
-}
-
+const app = path.join(ROOT, "dist", "AgentFusion-win64");
+const smoke = process.argv.includes("--smoke");
+const temp = assertNotC(path.join(ROOT, "temp"), "test temp");
+fs.mkdirSync(temp, { recursive: true });
+const arg = process.argv.indexOf("--data-root");
+const DATA_ROOT = !smoke && arg >= 0 ? assertNotC(path.resolve(process.argv[arg + 1]), "test data")
+  : fs.mkdtempSync(path.join(temp, "packaged-"));
+const token = randomBytes(32).toString("hex");
+const headers = { Authorization: "Bearer " + token };
+const log = (...args) => console.log("[e2e-packaged]", ...args);
+assert.ok(fs.existsSync(path.join(app, "AgentFusion.exe")), "Run npm run build first");
+const env = buildIsolatedChildEnvFromDirs({}, DATA_ROOT, smoke ? { FUSION_GATEWAY: "http://127.0.0.1:1/v1" } : {}, { isolateAppData: true });
+const child = spawn(path.join(app, "node/node.exe"), ["src/desktop/entry.js", "--data-root", DATA_ROOT], {
+  cwd: app, env, windowsHide: true, stdio: ["pipe", "pipe", "inherit"],
+});
+const frames = createInterface({ input: child.stdout });
+const closed = once(child, "close");
+const timeout = setTimeout(() => child.kill(), 30000);
+let BASE;
 const api = async (m, p, body) => {
   const res = await fetch(BASE + p, {
     method: m,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: body ? { ...headers, "Content-Type": "application/json" } : headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -71,25 +47,40 @@ const api = async (m, p, body) => {
   }
 };
 
-function killTree() {
-  try {
-    execSync(`taskkill /PID ${child.pid} /T /F`, { stdio: "ignore" });
-  } catch {}
-}
-
 try {
-  const t0 = Date.now();
-  const health = await waitHealth();
-  log("health ok in", Date.now() - t0, "ms:", JSON.stringify(health).slice(0, 160));
-  log("kernel:", health.kernel, "model:", health.model, "version:", health.version);
+  const readyLine = once(frames, "line");
+  child.stdin.write(JSON.stringify({ type: "init", protocol: 1, token }) + "\n");
+  const first = await Promise.race([readyLine, closed]);
+  const ready = JSON.parse(first[0]);
+  assert.equal(ready?.type, "ready");
+  assert.equal(ready.pid, child.pid);
+  BASE = "http://127.0.0.1:" + ready.port;
+  const health = await api("GET", "/api/health");
+  assert.equal(health.status, "ok");
+  assert.equal(health.errors, undefined);
+  assert.equal(health.data_root, DATA_ROOT);
+  assert.equal((await fetch(BASE + "/api/health")).status, 401);
+  for (const route of ["/", "/static/app.js"]) assert.equal((await fetch(BASE + route, { headers })).status, 404);
+  clearTimeout(timeout);
+  if (!smoke) await runTask();
+} finally {
+  clearTimeout(timeout);
+  if (child.stdin.writable) child.stdin.end(JSON.stringify({ type: "shutdown" }) + "\n");
+  const stop = setTimeout(() => child.kill(), 8000);
+  const [code] = await closed;
+  clearTimeout(stop);
+  assert.equal(code, 0);
+}
+if (smoke) log("PASS packaged desktop service");
 
+async function runTask() {
   // SSE stream stays open to confirm real-time events arrive for the session.
   const seenTopics = new Set();
   let sessionId = "";
   const streamAbort = new AbortController();
   (async () => {
     try {
-      const res = await fetch(`${BASE}/api/events`, { signal: streamAbort.signal });
+      const res = await fetch(`${BASE}/api/events`, { headers, signal: streamAbort.signal });
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -139,10 +130,4 @@ try {
   const ok = snap.state === "ready" && assistant.length >= 1 && String(assistant.at(-1).content || "").trim().length > 0;
   log(ok ? "RESULT: PASS" : "RESULT: FAIL");
   process.exitCode = ok ? 0 : 1;
-} catch (err) {
-  log("ERROR:", err?.stack || err);
-  process.exitCode = 1;
-} finally {
-  killTree();
-  await new Promise((r) => setTimeout(r, 1200));
 }

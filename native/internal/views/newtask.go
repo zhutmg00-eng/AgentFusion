@@ -51,13 +51,19 @@ type Attachment struct {
 // NewTaskSubmit is the immutable payload emitted when the user submits the
 // new-conversation panel.
 type NewTaskSubmit struct {
-	Prompt    string
-	Markdown  string
-	Preset    string
-	ProjectID string // "" means explicit unbind (project_id: null)
-	Title     string
-	Effort    Effort
-	Inputs    []Attachment
+	Prompt             string
+	Markdown           string
+	Preset             string
+	ProjectID          string // "" means explicit unbind (project_id: null)
+	Title              string
+	Effort             Effort
+	PlanMode, GoalMode bool
+	Inputs             []Attachment
+	Images             []DraftImage
+	ImagePolicy        string
+	Model              string
+	References         []DraftReference
+	ConfirmStale       bool
 }
 
 func defaultPresetOptions() []PresetOption {
@@ -112,7 +118,9 @@ func ValidateAttachment(name string, data []byte) (Attachment, error) {
 func newTaskPanel(m *Model, a Actions) {
 	draft := m.messageDraft()
 	canCreate := ui.NewMemo(func() bool {
-		if (!draft.Get().valid() && len(m.NewTaskInputs.Get()) == 0) || m.NewTaskSubmitting.Get() {
+		d := draft.Get()
+		hasMedia := len(m.DraftImages.Get()) > 0 || len(m.DraftRefs.Get()) > 0
+		if (!d.valid() && !hasMedia && (len(m.NewTaskInputs.Get()) == 0 || d.text != "" || d.markdown != "")) || m.NewTaskSubmitting.Get() {
 			return false
 		}
 		if m.Conn.Get().Offline() {
@@ -130,13 +138,33 @@ func newTaskPanel(m *Model, a Actions) {
 			return
 		}
 		d := draft.Peek()
+		cmd := parseCommands(d.text)
+		imgs := slices.Clone(m.DraftImages.Peek())
+		refs := slices.Clone(m.DraftRefs.Peek())
 		req := NewTaskSubmit{
-			Prompt:    d.text,
-			Markdown:  d.markdown,
-			Preset:    m.NewTaskPreset.Peek(),
-			ProjectID: NewTaskProjectChoice(m),
-			Effort:    m.Effort.Peek(),
-			Inputs:    slices.Clone(m.NewTaskInputs.Peek()),
+			Prompt:     cmd.body,
+			Markdown:   d.markdown,
+			Preset:     m.NewTaskPreset.Peek(),
+			ProjectID:  NewTaskProjectChoice(m),
+			Effort:     m.Effort.Peek(),
+			PlanMode:   cmd.plan,
+			GoalMode:   cmd.goal,
+			Inputs:     slices.Clone(m.NewTaskInputs.Peek()),
+			Images:     imgs,
+			References: refs,
+		}
+		if len(imgs) > 0 {
+			targetModel := m.TargetModelID(true)
+			if m.ModelKnownTextOnly(targetModel) {
+				m.VisionChoice.Set(&VisionChoiceState{
+					TargetModel:  targetModel,
+					VisionModels: m.VisionModels(),
+					HasText:      strings.TrimSpace(req.Prompt) != "" || req.Markdown != "" || len(refs) > 0,
+					IsNewTask:    true,
+					NewTaskReq:   req,
+				})
+				return
+			}
 		}
 		if a.OnCreateTask != nil {
 			a.OnCreateTask(req)
@@ -181,13 +209,12 @@ func NewTaskProjectChoice(m *Model) string {
 // 有效输入异步生成，界面不引导用户先起名。返回输入框，供提交时判断输入法组合。
 func newTaskInputCard(m *Model, a Actions, submit func(), draft *ui.Memo[messageDraft], canCreate *ui.Memo[bool]) *ui.TextAreaElement {
 	var ta *ui.TextAreaElement
-	composerSurface(&ta, func() {
+	composerDropSurface(m, a, &ta, func() {
 		ta = ui.TextArea(m.Draft).
 			Lines(2, 7).
-			Placeholder("说说你的问题或想做的事…").
-			OnPaste(m.pasteMarkdown).OnSubmit(submit)
+			Placeholder("说说你的问题或想做的事，输入 / 查看命令，@ 引用文件或 Ctrl+V 粘贴截图…").
+			OnPaste(func(text string) bool { return handleComposerPaste(m, a, text) }).OnSubmit(submit)
 		ta.Label("新对话输入")
-		chatEnterToSubmit(ta, submit) // Enter 发送 / Shift+Enter 换行 / 组合输入期间不发送
 		ta.Style(
 			s.MinHeight(promptMinHeight), s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightInput),
 			s.MarginY(components.SpaceL), s.Padding(0, components.SpaceXL),
@@ -195,6 +222,8 @@ func newTaskInputCard(m *Model, a Actions, submit func(), draft *ui.Memo[message
 			s.Width(s.Fill),
 		).AutoFocus() // 光标直接落在输入框
 
+		composerCommandAndMentionMenu(m, a, ta, true, submit, nil)
+		draftMediaStrip(m, a, true)
 		ui.Show(func() bool { return len(m.NewTaskInputs.Get()) > 0 || draft.Get().markdown != "" }, func() {
 			ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(components.SpaceS), s.Wrap(true),
 				s.Padding(0, components.SpaceL), s.MinWidth(0)).Children(func() {
@@ -248,6 +277,53 @@ func newTaskProjectSelect(m *Model) {
 	}, func(id string) string { return projectMenuName(name(id)) }).Label("新对话项目").Tooltip(func() string { return name(m.NewTaskProjectID.Get()) }).Style(composerMenu, s.MaxWidth(projectNameWidth))
 }
 
+// newTaskModelSelect 是新对话工具条的默认模型下拉：选项来自启动时拉取的模型目录
+// （reloadAll 并入 GET /api/settings + GET /api/models），选中即上抛 OnSelectModel
+// （PUT /api/settings {model}），服务端确认后 Settings.Model 更新、标签随之间步回来。
+// 等待确认期间本地选择先弹回真实默认——失败时下拉绝不谎报已切换。会话页不放这个
+// 下拉：会话的模型在创建时锁定，改默认值动不了当前会话，放开关只会骗人。
+func newTaskModelSelect(m *Model, a Actions) {
+	if len(m.Settings.Peek().Models) == 0 {
+		return // 模型未配置或目录为空：不加空下拉
+	}
+	val := ui.NewSignal(strings.TrimSpace(m.Settings.Peek().Model))
+	ui.Watch(func() string { return m.Settings.Get().Model }, func(v, _ string) {
+		if v != val.Peek() {
+			val.Set(v)
+		}
+	})
+	ui.Watch(func() string { return val.Get() }, func(v, _ string) {
+		if v == "" || v == m.Settings.Peek().Model {
+			return
+		}
+		if a.OnSelectModel != nil {
+			a.OnSelectModel(v)
+		}
+		// 确认前先弹回服务端真实默认；确认到达时第一个 Watch 再落上真正的新值。
+		val.Set(m.Settings.Peek().Model)
+	})
+	name := func(id string) string {
+		for _, o := range m.Settings.Get().Models {
+			if o.ID == id {
+				if o.Name != "" {
+					return o.Name
+				}
+				return o.ID
+			}
+		}
+		return id
+	}
+	ui.SelectNamed(val, func() []string {
+		out := make([]string, 0, len(m.Settings.Get().Models))
+		for _, o := range m.Settings.Get().Models {
+			out = append(out, o.ID)
+		}
+		return out
+	}, func(id string) string { return projectMenuName(name(id)) }).
+		Label("新对话模型").Tooltip(func() string { return name(m.Settings.Get().Model) }).
+		Style(composerMenu, s.Width(modelMenuWidth), s.MinWidth(modelMenuWidth))
+}
+
 // attachmentChip 是一份参考资料的胶囊：出现时淡入上移，移除时原地淡出（MotionAppear）。
 func attachmentChip(m *Model, att Attachment) {
 	name := att.Name
@@ -298,6 +374,10 @@ func newTaskInboxEntries(list []SessionSummary) []inboxEntry {
 		}
 		e.Detail = detail
 		switch {
+		case it.Questions > 0:
+			e.Kind, e.Action = RowNote(it), "去回答"
+		case it.PlanPending:
+			e.Kind, e.Action = "待批准计划", "查看计划"
 		case it.Approvals > 0:
 			e.Kind, e.Action = fmt.Sprintf("审批 · %d 项待批", it.Approvals), "去审批"
 		case it.State == StateNeedsAttention:
@@ -331,15 +411,15 @@ func newTaskInbox(m *Model, a Actions) {
 					es := entries.Get()
 					return !open.Get() && len(es) > 0 && es[0].Tone == components.ToneNeedsMe
 				}, func() {
-					components.ButtonOf(components.ButtonSubtle, "去审批", components.IconWarn, func() {
-						if es := entries.Peek(); len(es) > 0 {
-							visit(es[0].ID)
+					ui.Dynamic(func() {
+						es := entries.Get()
+						if len(es) == 0 {
+							return
 						}
-					}).Tooltip(func() string {
-						if es := entries.Get(); len(es) > 0 {
-							return es[0].Title
-						}
-						return ""
+						first := es[0]
+						components.ButtonOf(components.ButtonSubtle, first.Action, components.IconWarn, func() {
+							visit(first.ID)
+						}).Tooltip(first.Title)
 					})
 				})
 			})

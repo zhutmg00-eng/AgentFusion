@@ -1,0 +1,175 @@
+{
+  "path": "项目/报告.txt",
+  "steps": [
+    {
+      "id": "w1",
+      "name": "write",
+      "args": {
+        "path": "项目/报告.txt",
+        "content": "甲\r\nBETA\r\n"
+      },
+      "file": "甲\r\nBETA\r\n",
+      "text": "已写入 项目/报告.txt（11 字节）"
+    },
+    {
+      "id": "r1",
+      "name": "read",
+      "args": {
+        "path": "项目/报告.txt"
+      },
+      "text": "    1| 甲\n    2| BETA",
+      "file": "甲\r\nBETA\r\n"
+    },
+    {
+      "id": "r2",
+      "name": "read",
+      "args": {
+        "path": "项目/报告.txt",
+        "offset": "2",
+        "limit": "1"
+      },
+      "text": "    2| BETA",
+      "file": "甲\r\nBETA\r\n"
+    },
+    {
+      "id": "l1",
+      "name": "ls",
+      "args": {
+        "path": "项目"
+      },
+      "text": "报告.txt",
+      "file": "甲\r\nBETA\r\n"
+    },
+    {
+      "id": "e1",
+      "name": "edit",
+      "args": {
+        "path": "项目/报告.txt",
+        "oldText": "BETA",
+        "newText": "GAMMA"
+      },
+      "text": "已替换 1 处内容：项目/报告.txt",
+      "file": "甲\r\nGAMMA\r\n"
+    },
+    {
+      "id": "e2",
+      "name": "edit",
+      "args": {
+        "path": "项目/报告.txt",
+        "edits": [
+          {
+            "oldText": "GAMMA",
+            "newText": "delta"
+          },
+          {
+            "oldText": "missing",
+            "newText": "X"
+          }
+        ]
+      },
+      "kind": "arguments",
+      "file": "甲\r\nGAMMA\r\n"
+    },
+    {
+      "id": "e3",
+      "name": "edit",
+      "args": {
+        "path": "项目/报告.txt",
+        "edits": "[{\"oldText\":\"GAMMA\",\"newText\":\"中\"}]"
+      },
+      "file": "甲\r\n中\r\n"
+    },
+    {
+      "id": "e4",
+      "name": "edit",
+      "args": {
+        "path": "项目/报告.txt",
+        "edits": "[{\"oldText\":\"甲\",\"oldText\":\"中\",\"newText\":\"别\"}]"
+      },
+      "kind": "arguments",
+      "file": "甲\r\n中\r\n"
+    },
+    {
+      "id": "w2",
+      "name": "write",
+      "args": {
+        "path": "项目/报告.txt",
+        "content": "bad",
+        "unrecognized": true
+      },
+      "kind": "arguments",
+      "file": "甲\r\n中\r\n"
+    },
+    {
+      "id": "r3",
+      "name": "read",
+      "args": {
+        "path": "absent.txt"
+      },
+      "kind": "not_found",
+      "file": "甲\r\n中\r\n"
+    },
+    {
+      "id": "r4",
+      "name": "read",
+      "args": {
+        "path": "项目/报告.txt",
+        "offset": "1e9"
+      },
+      "kind": "arguments",
+      "file": "甲\r\n中\r\n"
+    },
+    {
+      "id": "r5",
+      "name": "read",
+      "args": {
+        "path": "项目/报告.txt",
+        "offset": 0
+      },
+      "kind": "arguments",
+      "file": "甲\r\n中\r\n"
+    },
+    {
+      "id": "p1",
+      "name": "write",
+      "args": {
+        "path": "项目/报告.txt",
+        "content": "do-not-write"
+      },
+      "readOnly": true,
+      "kind": "permission",
+      "blocked": true,
+      "file": "甲\r\n中\r\n"
+    },
+    {
+      "id": "r6",
+      "name": "read",
+      "args": {
+        "path": "项目/报告.txt",
+        "offset": 1,
+        "limit": 1
+      },
+      "text": "    1| 甲\n\n[显示第 1-1 行：已达到 1 行上限，内容被截断。继续阅读请使用 offset=2]",
+      "file": "甲\r\n中\r\n"
+    },
+    {
+      "id": "w3",
+      "name": "write",
+      "args": {
+        "path": "项目/报告.txt",
+        "content": ""
+      },
+      "file": "",
+      "text": "已写入 项目/报告.txt（0 字节）"
+    },
+    {
+      "id": "r7",
+      "name": "read",
+      "args": {
+        "path": "项目/报告.txt"
+      },
+      "text": "（空文件）",
+      "file": ""
+    }
+  ]
+}

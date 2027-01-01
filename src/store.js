@@ -273,6 +273,33 @@ CREATE TABLE IF NOT EXISTS artifact_events(
   kind TEXT NOT NULL DEFAULT 'deliver',
   created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS harness_turn_changes(
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  turn_id TEXT NOT NULL,
+  message_seq INTEGER,
+  project_id TEXT,
+  project_root TEXT,
+  is_git INTEGER NOT NULL DEFAULT 0,
+  turn_status TEXT NOT NULL DEFAULT 'completed',
+  capture_status TEXT NOT NULL DEFAULT 'complete',
+  summary_state TEXT NOT NULL DEFAULT 'no_changes',
+  controlled_count INTEGER NOT NULL DEFAULT 0,
+  unattributed_count INTEGER NOT NULL DEFAULT 0,
+  warnings_json TEXT NOT NULL DEFAULT '[]',
+  entries_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_harness_turn_changes_session ON harness_turn_changes(session_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS harness_goal_checklists(
+  session_id TEXT PRIMARY KEY,
+  contract_status TEXT NOT NULL DEFAULT 'agreed',
+  plan_artifact_id TEXT,
+  plan_version INTEGER,
+  workspace_revision INTEGER NOT NULL DEFAULT 0,
+  criteria_json TEXT NOT NULL DEFAULT '[]',
+  updated_at INTEGER NOT NULL
+);
 `;
 
 function nowIso() {
@@ -1489,7 +1516,137 @@ export class Store {
     // 03-aux-model：复盘任务记录与候选随会话一起删除（标题/回顾状态在会话行本身）。
     this.prepare("DELETE FROM harness_task_reflections WHERE session_id = ?").run(id);
     this.prepare("DELETE FROM harness_reflection_candidates WHERE session_id = ?").run(id);
+    this.prepare("DELETE FROM harness_turn_changes WHERE session_id = ?").run(id);
+    this.prepare("DELETE FROM harness_goal_checklists WHERE session_id = ?").run(id);
     this.prepare("DELETE FROM harness_sessions WHERE session_id = ?").run(id);
+  }
+
+  getHarnessGoalChecklist(sessionId) {
+    const row = this.prepare(
+      "SELECT * FROM harness_goal_checklists WHERE session_id = ?",
+    ).get(String(sessionId));
+    if (!row) return null;
+    return {
+      session_id: row.session_id,
+      contract_status: row.contract_status || "agreed",
+      plan_artifact_id: row.plan_artifact_id || null,
+      plan_version: row.plan_version ?? null,
+      workspace_revision: Number(row.workspace_revision) || 0,
+      criteria: parseJson(row.criteria_json, []),
+      updated_at: Number(row.updated_at) || 0,
+    };
+  }
+
+  saveHarnessGoalChecklist(sessionId, checklist) {
+    if (!sessionId || !checklist) return null;
+    const id = String(sessionId);
+    const updatedAt = Number(checklist.updated_at) || Date.now();
+    this.prepare(`
+      INSERT INTO harness_goal_checklists(
+        session_id, contract_status, plan_artifact_id, plan_version, workspace_revision, criteria_json, updated_at
+      ) VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        contract_status=excluded.contract_status,
+        plan_artifact_id=excluded.plan_artifact_id,
+        plan_version=excluded.plan_version,
+        workspace_revision=excluded.workspace_revision,
+        criteria_json=excluded.criteria_json,
+        updated_at=excluded.updated_at
+    `).run(
+      id,
+      String(checklist.contract_status || "agreed"),
+      checklist.plan_artifact_id || null,
+      checklist.plan_version ?? null,
+      Number(checklist.workspace_revision) || 0,
+      json(Array.isArray(checklist.criteria) ? checklist.criteria : []),
+      updatedAt,
+    );
+    return this.getHarnessGoalChecklist(id);
+  }
+
+  deleteHarnessGoalChecklist(sessionId) {
+    this.prepare("DELETE FROM harness_goal_checklists WHERE session_id = ?").run(String(sessionId));
+  }
+
+  saveHarnessTurnChanges(record) {
+    if (!record || !record.session_id || !record.turn_id) return null;
+    const id = String(record.id || `tch_${record.turn_id}`);
+    const createdAt = Number(record.created_at) || Date.now();
+    this.prepare(`
+      INSERT INTO harness_turn_changes(
+        id, session_id, turn_id, message_seq, project_id, project_root, is_git,
+        turn_status, capture_status, summary_state, controlled_count, unattributed_count,
+        warnings_json, entries_json, created_at
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET
+        message_seq=excluded.message_seq,
+        turn_status=excluded.turn_status,
+        capture_status=excluded.capture_status,
+        summary_state=excluded.summary_state,
+        controlled_count=excluded.controlled_count,
+        unattributed_count=excluded.unattributed_count,
+        warnings_json=excluded.warnings_json,
+        entries_json=excluded.entries_json
+    `).run(
+      id,
+      String(record.session_id),
+      String(record.turn_id),
+      record.message_seq ?? null,
+      record.project_id || null,
+      record.project_root || null,
+      record.is_git ? 1 : 0,
+      String(record.turn_status || "completed"),
+      String(record.capture_status || "complete"),
+      String(record.summary_state || "no_changes"),
+      Number(record.controlled_count) || 0,
+      Number(record.unattributed_count) || 0,
+      json(Array.isArray(record.warnings) ? record.warnings : []),
+      json(Array.isArray(record.entries) ? record.entries : []),
+      createdAt,
+    );
+    return this.getHarnessTurnChanges(record.session_id, record.turn_id);
+  }
+
+  _turnChangesFromRow(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      session_id: row.session_id,
+      turn_id: row.turn_id,
+      message_seq: row.message_seq ?? null,
+      project_id: row.project_id || null,
+      project_root: row.project_root || null,
+      is_git: Boolean(row.is_git),
+      turn_status: row.turn_status || "completed",
+      capture_status: row.capture_status || "complete",
+      summary_state: row.summary_state || "no_changes",
+      controlled_count: Number(row.controlled_count) || 0,
+      unattributed_count: Number(row.unattributed_count) || 0,
+      warnings: parseJson(row.warnings_json, []),
+      entries: parseJson(row.entries_json, []),
+      created_at: Number(row.created_at) || 0,
+    };
+  }
+
+  getHarnessTurnChanges(sessionId, turnId) {
+    const row = this.prepare(
+      "SELECT * FROM harness_turn_changes WHERE session_id = ? AND turn_id = ? LIMIT 1",
+    ).get(String(sessionId), String(turnId));
+    return this._turnChangesFromRow(row);
+  }
+
+  listHarnessTurnChanges(sessionId, { limit = 30 } = {}) {
+    const cap = Math.max(1, Math.min(200, Number(limit) || 30));
+    return this.prepare(
+      "SELECT * FROM harness_turn_changes WHERE session_id = ? ORDER BY created_at DESC LIMIT ?",
+    ).all(String(sessionId), cap).map((r) => this._turnChangesFromRow(r));
+  }
+
+  getLatestHarnessTurnChanges(sessionId) {
+    const row = this.prepare(
+      "SELECT * FROM harness_turn_changes WHERE session_id = ? ORDER BY created_at DESC LIMIT 1",
+    ).get(String(sessionId));
+    return this._turnChangesFromRow(row);
   }
 
   nextHarnessSeq(sessionId) {

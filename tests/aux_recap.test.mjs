@@ -11,6 +11,7 @@
  */
 import "./_helpers/env.mjs";
 import { test } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import assert from "node:assert/strict";
 
 import { AUX_PURPOSES } from "../src/kernel/model/gateway.js";
@@ -32,16 +33,6 @@ import { createRecapStore, createStubGenerate, usageOf } from "./aux_helpers.mjs
 
 const HOUR = 3600 * 1000;
 const MINUTE = 60 * 1000;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitFor(predicate, timeoutMs = 2000, stepMs = 5) {
-  const start = Date.now();
-  while (!predicate()) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor 超时");
-    await sleep(stepMs);
-  }
-}
-
 /* -------------------------------------------------------- transcript gates */
 
 function rounds(n, extras = {}) {
@@ -257,6 +248,21 @@ test("recapIsStale：覆盖序号落后于最新消息 → 回顾落后", () => 
 
 /* ----------------------------------------------------------------- service */
 
+// These are background timers: a pending recap must not own the process.
+// Advance this test's clock, not the lifetime of the production scheduler.
+function recapTest(name, body) {
+  test(name, (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    return body(t.mock.timers);
+  });
+}
+
+async function drainAfterWindow(clock, service) {
+  clock.tick(service.config.idleDelayMs);
+  await service.scheduler.drain();
+}
+
+
 function makeService({
   sessions = {},
   scripts = [],
@@ -290,13 +296,13 @@ function idleSession() {
 const recapJson = (done = [{ text: "报价单已整理", ref: 6 }], pending = [{ text: "是否采用方案 B", ref: 4 }], next = [{ text: "按客户反馈调整条款", ref: 5, source: "user" }]) =>
   JSON.stringify({ 已完成: done, 待确认: pending, 下一步: next });
 
-test("服务：末轮结束空闲后生成回顾（purpose=session_summary，区块入库）", async () => {
+recapTest("服务：末轮结束空闲后生成回顾（purpose=session_summary，区块入库）", async (clock) => {
   const { store, stub, service } = makeService({
     sessions: { s1: idleSession() },
     scripts: [{ ok: true, text: recapJson(), stopReason: "stop", usage: usageOf(900, 180) }],
   });
   service.onTurnEnded({ sessionId: "s1" });
-  await service.scheduler.drain();
+  await drainAfterWindow(clock, service);
   assert.equal(stub.calls.length, 1);
   assert.equal(stub.calls[0].purpose, AUX_PURPOSES.SESSION_SUMMARY);
   assert.equal(stub.calls[0].maxOutputTokens, 240, "总结输出上限 240 tokens");
@@ -313,25 +319,29 @@ test("服务：末轮结束空闲后生成回顾（purpose=session_summary，区
   // 无新消息 → 不重复生成。
   store.state.get("s1").lastActivityAt = Date.now() - 20 * MINUTE;
   service.onTurnEnded({ sessionId: "s1" });
-  await service.scheduler.drain();
+  await drainAfterWindow(clock, service);
   assert.equal(stub.calls.length, 1, "无变化不重复生成");
   assert.equal(store.savedLog.length, 1);
 });
 
-test("服务：新一轮结束重新武装空闲窗口（replace），只检查最后一次安静期", async () => {
+recapTest("服务：新一轮结束重新武装空闲窗口（replace），只检查最后一次安静期", async (clock) => {
   const { stub, service } = makeService({
     sessions: { s1: idleSession() },
     scripts: [{ ok: true, text: recapJson(), stopReason: "stop" }],
     config: { idleDelayMs: 60 },
   });
   service.onTurnEnded({ sessionId: "s1" });
-  await sleep(10);
+  clock.tick(10);
   service.onTurnEnded({ sessionId: "s1" }); // 新回合 → 窗口重置
+  clock.tick(50); // original deadline; the replacement still has 10 ms left
+  await nextTurn();
+  assert.equal(stub.calls.length, 0);
+  clock.tick(10);
   await service.scheduler.drain();
   assert.equal(stub.calls.length, 1, "旧窗口任务被替换，不产生两次调用");
 });
 
-test("服务：新消息到达取消尚未开始的回顾任务", async () => {
+recapTest("服务：新消息到达取消尚未开始的回顾任务", async (clock) => {
   const { stub, service } = makeService({
     sessions: { s1: idleSession() },
     config: { idleDelayMs: 5_000 },
@@ -341,14 +351,16 @@ test("服务：新消息到达取消尚未开始的回顾任务", async () => {
   const { cancelled } = service.onUserMessageArrived({ sessionId: "s1" });
   assert.equal(cancelled, true);
   assert.equal(service.scheduler.pending(), 0);
-  await sleep(40);
+  clock.tick(service.config.idleDelayMs);
+  await nextTurn(); // flush the task microtasks if cancellation was ineffective
   assert.equal(stub.calls.length, 0, "取消后不再检查/生成");
 });
 
-test("服务：执行中的旧结果不覆盖新进展 —— 只声明实际覆盖范围并标记落后", async () => {
+recapTest("服务：执行中的旧结果不覆盖新进展 —— 只声明实际覆盖范围并标记落后", async (clock) => {
   const { store, stub, service } = makeService({ sessions: { s1: idleSession() } });
   service.onTurnEnded({ sessionId: "s1" });
-  await waitFor(() => stub.pendingCount === 1, 2000, 2);
+  clock.tick(service.config.idleDelayMs);
+  await nextTurn(); // let the real scheduler enter the deferred generator
   assert.equal(stub.pendingCount, 1, "生成进行中");
   // 生成期间新消息到达（未开始的检查任务已不存在，运行中的调用继续）。
   const session = store.state.get("s1");
@@ -366,13 +378,13 @@ test("服务：执行中的旧结果不覆盖新进展 —— 只声明实际覆
   assert.equal(store.openedLog.length, 0, "后台收摘要不刷新“上次打开”");
 });
 
-test("服务：增量更新 —— 第二次生成提交旧摘要 + 新增内容", async () => {
+recapTest("服务：增量更新 —— 第二次生成提交旧摘要 + 新增内容", async (clock) => {
   const { store, stub, service } = makeService({
     sessions: { s1: idleSession() },
     scripts: [{ ok: true, text: recapJson(), stopReason: "stop" }],
   });
   service.onTurnEnded({ sessionId: "s1" });
-  await service.scheduler.drain();
+  await drainAfterWindow(clock, service);
   assert.equal(stub.calls.length, 1);
   const firstRecap = store.state.get("s1").recap;
 
@@ -384,7 +396,7 @@ test("服务：增量更新 —— 第二次生成提交旧摘要 + 新增内容
 
   service.onTurnEnded({ sessionId: "s1" });
   stub.respond({ ok: true, text: recapJson([{ text: "PDF 已导出", ref: 8 }]), stopReason: "stop" });
-  await service.scheduler.drain();
+  await drainAfterWindow(clock, service);
 
   assert.equal(stub.calls.length, 2);
   const secondInput = stub.calls[1].userContent;
@@ -398,7 +410,7 @@ test("服务：增量更新 —— 第二次生成提交旧摘要 + 新增内容
   assert.notEqual(secondRecap.id, firstRecap.id, "新版本回顾有新 id");
 });
 
-test("服务：模型超时/预算耗尽/输出无效 → 不保存，原文与既有回顾不受影响", async () => {
+recapTest("服务：模型超时/预算耗尽/输出无效 → 不保存，原文与既有回顾不受影响", async (clock) => {
   const bad = [
     { ok: false, error: "timeout" },
     { ok: true, text: "垃圾输出不是 JSON", stopReason: "stop" },
@@ -410,26 +422,26 @@ test("服务：模型超时/预算耗尽/输出无效 → 不保存，原文与�
       scripts: [script],
     });
     service.onTurnEnded({ sessionId: "s1" });
-    await service.scheduler.drain();
+    await drainAfterWindow(clock, service);
     assert.equal(store.state.get("s1").recap, null, "无效结果不落库");
     assert.equal(store.state.get("s1").messages.length, 6, "会话原文不受影响");
     assert.equal(stub.calls.length, 1);
   }
 });
 
-test("服务：严格金额限制且价格未知 → 暂停无法估价的自动调用", async () => {
+recapTest("服务：严格金额限制且价格未知 → 暂停无法估价的自动调用", async (clock) => {
   const budget = new AuxBudget({ moneyLimit: 0.01, prices: null });
   const { store, stub, service } = makeService({ sessions: { s1: idleSession() }, budget });
   service.onTurnEnded({ sessionId: "s1" });
-  await service.scheduler.drain();
+  await drainAfterWindow(clock, service);
   assert.equal(stub.calls.length, 0, "费用未知 + 严格限额 → 暂停自动调用");
   assert.equal(store.state.get("s1").recap, null);
 });
 
-test("服务：未配置辅助模型 → 零调用，展示回退“查看上次回复”", async () => {
+recapTest("服务：未配置辅助模型 → 零调用，展示回退“查看上次回复”", async (clock) => {
   const { store, service } = makeService({ sessions: { s1: idleSession() }, generate: null });
   service.onTurnEnded({ sessionId: "s1" });
-  await service.scheduler.drain();
+  await drainAfterWindow(clock, service);
   assert.equal(store.state.get("s1").recap, null);
 
   const session = store.state.get("s1");
@@ -439,13 +451,13 @@ test("服务：未配置辅助模型 → 零调用，展示回退“查看上次
   assert.equal(decision.fallback, "last_reply");
 });
 
-test("服务：展示 —— 73h 自动展开一次并带下一步草稿；切回不重复弹；后台操作不刷新上次打开", async () => {
+recapTest("服务：展示 —— 73h 自动展开一次并带下一步草稿；切回不重复弹；后台操作不刷新上次打开", async (clock) => {
   const { store, stub, service } = makeService({
     sessions: { s1: idleSession() },
     scripts: [{ ok: true, text: recapJson(), stopReason: "stop" }],
   });
   service.onTurnEnded({ sessionId: "s1" });
-  await service.scheduler.drain();
+  await drainAfterWindow(clock, service);
   const session = store.state.get("s1");
   const recapId = session.recap.id;
 
@@ -478,20 +490,20 @@ test("服务：展示 —— 73h 自动展开一次并带下一步草稿；切�
   session.lastActivityAt = Date.now() - 20 * MINUTE;
   service.onTurnEnded({ sessionId: "s1" });
   stub.respond({ ok: true, text: recapJson([{ text: "第二阶段完成", ref: 8 }]), stopReason: "stop" });
-  await service.scheduler.drain();
+  await drainAfterWindow(clock, service);
   assert.equal(store.openedLog.length, 3, "后台生成不刷新上次打开");
   session.lastOpenedAt = Date.now() - 73 * HOUR;
   const renewed = await service.onSessionOpened({ sessionId: "s1" });
   assert.equal(renewed.show, true, "新版本回顾可再次展开一次");
 });
 
-test("服务：回顾落后于会话时展示带“截至上次整理”标记；会话删除取消挂起任务", async () => {
+recapTest("服务：回顾落后于会话时展示带“截至上次整理”标记；会话删除取消挂起任务", async (clock) => {
   const { store, service } = makeService({
     sessions: { s1: idleSession() },
     scripts: [{ ok: true, text: recapJson(), stopReason: "stop" }],
   });
   service.onTurnEnded({ sessionId: "s1" });
-  await service.scheduler.drain();
+  await drainAfterWindow(clock, service);
   const session = store.state.get("s1");
   session.lastOpenedAt = Date.now() - 80 * HOUR;
 

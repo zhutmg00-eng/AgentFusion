@@ -1,20 +1,17 @@
 /**
  * In-app file preview: inline raw endpoint for binary task files, the
- * `task_file_save` source_path copy path, and the vendored preview modules
- * referenced by web/js/preview.js.
+ * `task_file_save` source_path copy path.
  */
 import "./_helpers/env.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import { startServer } from "../src/api/server.js";
 import { taskFileTools } from "../src/harness/tools.js";
 import { TEST_DATA_ROOT } from "./_helpers/env.mjs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function client(server) {
   return async (urlPath, method = "GET") => {
@@ -154,36 +151,3 @@ test("task_file_save copies binary deliverables from the workspace via source_pa
   assert.ok(!fs.existsSync(session.fileSpace.absPath("leak.pdf").abs));
   assert.ok(!fs.existsSync(session.fileSpace.absPath("leak2.pdf").abs));
 });
-
-test("preview front-end ships lazy vendored parsers for md / pdf / docx / pptx / xlsx", () => {
-  const preview = fs.readFileSync(path.join(ROOT, "web", "js", "preview.js"), "utf8");
-  assert.match(preview, /export async function openFilePreview/);
-  for (const kind of ["markdown", "pdf", "docx", "pptx", "sheet", "image", "audio", "video"]) {
-    assert.ok(preview.includes(`"${kind}"`), `preview.js should handle ${kind}`);
-  }
-  const vendorFiles = [
-    "web/vendor/pdfjs/pdf.min.mjs",
-    "web/vendor/pdfjs/pdf.worker.min.mjs",
-    "web/vendor/mammoth.browser.min.js",
-    "web/vendor/pptx-preview.umd.js",
-    "web/vendor/xlsx.full.min.js",
-  ];
-  for (const rel of vendorFiles) {
-    const stat = fs.statSync(path.join(ROOT, rel));
-    assert.ok(stat.size > 100_000, `${rel} should be a real vendored bundle`);
-  }
-  for (const dir of ["cmaps", "standard_fonts", "wasm"]) {
-    assert.ok(fs.readdirSync(path.join(ROOT, "web", "vendor", "pdfjs", dir)).length > 0, `pdfjs ${dir} assets`);
-  }
-  const app = fs.readFileSync(path.join(ROOT, "web", "js", "app.js"), "utf8");
-  assert.match(app, /openFilePreview\(\{ sessionId: s\.session_id, fileId \}\)/);
-  const api = fs.readFileSync(path.join(ROOT, "web", "js", "api.js"), "utf8");
-  assert.match(api, /artifactRawUrl/);
-  const cells = serverHasInlinePreviewAsset();
-  assert.equal(cells, true, "server exposes the raw preview route");
-});
-
-function serverHasInlinePreviewAsset() {
-  const server = fs.readFileSync(path.join(ROOT, "src", "api", "server.js"), "utf8");
-  return server.includes("sessionArtifactRaw") && server.includes('"Content-Disposition": "inline"');
-}

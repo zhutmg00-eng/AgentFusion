@@ -1,0 +1,42 @@
+name: Windows native migration candidate QA
+# Opt-in only. The normal production CI jobs stay unchanged; nothing publishes.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: native/go.mod
+          cache-dependency-path: native/go.sum
+      - name: Prepare isolated, non-system-drive test root
+        run: |
+          $d = 'D:\'
+          if (!(Test-Path -LiteralPath $d) -or $env:SystemDrive -eq 'D:') { throw 'An independent non-system D: drive is required; never use a daily data root.' }
+          $root = Join-Path $d ('AF-test-' + [guid]::NewGuid().ToString('N'))
+          $tmp = Join-Path $root 'tmp'
+          New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
+          @("FUSION_TEST_ROOT=$root", "FUSION_BUILD_ROOT=$root\build", "TEMP=$tmp", "TMP=$tmp", "GOTMPDIR=$tmp") | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:migration
+      - run: go -C native test -p 2 -count=1 ./...
+      - run: go -C native vet ./...
+      - run: go -C native tool mygo vet ./...
+      - run: npm run build
+      - run: npm run smoke

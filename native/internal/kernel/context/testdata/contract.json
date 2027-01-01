@@ -1,0 +1,443 @@
+{
+  "budget": [
+    {
+      "name": "count-utf16",
+      "messages": [
+        {
+          "role": "system",
+          "content": "a中🙂"
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "abcdef"
+            },
+            {
+              "type": "image",
+              "width": 1500,
+              "height": 750
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "text": "abc",
+              "signature": "签"
+            },
+            {
+              "type": "tool_call",
+              "id": "x",
+              "name": "read",
+              "args": {
+                "path": "a&<>"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolCallId": "x",
+          "content": "ok"
+        }
+      ],
+      "system": "hi!",
+      "tools": [
+        {
+          "name": "go"
+        }
+      ],
+      "model": {
+        "contextWindow": 4000,
+        "maxOutputTokens": 1000,
+        "reserveTokens": 100
+      },
+      "expect": [
+        8,
+        1506,
+        19,
+        13
+      ],
+      "estimated": 1559
+    },
+    {
+      "name": "no-history",
+      "messages": [],
+      "system": "",
+      "tools": [],
+      "model": {
+        "contextWindow": 80,
+        "maxOutputTokens": 120
+      },
+      "expect": [],
+      "estimated": 0
+    },
+    {
+      "name": "measured-delta",
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello!!"
+        }
+      ],
+      "system": "",
+      "tools": [],
+      "model": {
+        "contextWindow": 100,
+        "maxOutputTokens": 5,
+        "reserveTokens": 5
+      },
+      "lastUsage": {
+        "totalPromptTokens": 90,
+        "promptEstimate": 12
+      },
+      "expect": [
+        6
+      ],
+      "estimated": 6,
+      "effective": 84,
+      "shouldCompact": true
+    },
+    {
+      "name": "suspended",
+      "messages": [
+        {
+          "role": "user",
+          "content": "abc"
+        }
+      ],
+      "system": "",
+      "tools": [],
+      "model": {
+        "contextWindow": 1000,
+        "maxOutputTokens": 100,
+        "reserveTokens": 0
+      },
+      "lastUsage": {
+        "input": 750,
+        "cacheRead": 30
+      },
+      "suspension": {
+        "baselineTokens": 740,
+        "contextWindow": 1000
+      },
+      "expect": [
+        5
+      ],
+      "estimated": 5,
+      "effective": 780,
+      "shouldCompact": false
+    },
+    {
+      "name": "rearmed-new-model",
+      "messages": [],
+      "system": "",
+      "tools": [],
+      "model": {
+        "contextWindow": 1200,
+        "maxOutputTokens": 100,
+        "reserveTokens": 0
+      },
+      "lastUsage": {
+        "input": 980
+      },
+      "suspension": {
+        "baselineTokens": 740,
+        "contextWindow": 1000
+      },
+      "expect": [],
+      "estimated": 0,
+      "effective": 980,
+      "shouldCompact": true
+    },
+    {
+      "name": "png-header",
+      "messages": [
+        {
+          "role": "tool",
+          "toolCallId": "x",
+          "content": [
+            {
+              "type": "image",
+              "data": "iVBORw0KGgoAAAANSUhEUgAABdwAAALu"
+            }
+          ]
+        }
+      ],
+      "system": "",
+      "tools": [],
+      "model": {},
+      "expect": [
+        1512
+      ],
+      "estimated": 1512
+    }
+  ],
+  "prompt": {
+    "parts": [
+      "  ",
+      "alpha",
+      " beta "
+    ],
+    "operations": [
+      [
+        "stable",
+        " X"
+      ],
+      [
+        "other",
+        "Y"
+      ],
+      [
+        "stable",
+        "Z"
+      ],
+      [
+        "other",
+        ""
+      ],
+      [
+        "other",
+        "W"
+      ]
+    ],
+    "expected": "alpha\n\n beta \n\nZ\n\nW"
+  },
+  "branch": {
+    "entries": [
+      {
+        "entryId": "a",
+        "parentId": null,
+        "kind": "message",
+        "payload": {
+          "message": {
+            "role": "user",
+            "content": "start"
+          }
+        }
+      },
+      {
+        "entryId": "b",
+        "parentId": "a",
+        "kind": "message",
+        "payload": {
+          "message": {
+            "role": "assistant",
+            "content": "preamble"
+          }
+        }
+      },
+      {
+        "entryId": "c",
+        "parentId": "b",
+        "kind": "message",
+        "payload": {
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_call",
+                "id": "1",
+                "name": "read",
+                "args": {}
+              },
+              {
+                "type": "tool_call",
+                "id": "2",
+                "name": "read",
+                "args": {}
+              }
+            ]
+          }
+        }
+      },
+      {
+        "entryId": "d",
+        "parentId": "c",
+        "kind": "message",
+        "payload": {
+          "message": {
+            "role": "tool",
+            "toolCallId": "1",
+            "content": "one"
+          }
+        }
+      },
+      {
+        "entryId": "e",
+        "parentId": "d",
+        "kind": "message",
+        "payload": {
+          "message": {
+            "role": "tool",
+            "toolCallId": "2",
+            "content": "two"
+          }
+        }
+      },
+      {
+        "entryId": "f",
+        "parentId": "e",
+        "kind": "compaction",
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "payload": {
+          "keepFromEntryId": "c",
+          "summary": "folded"
+        }
+      },
+      {
+        "entryId": "g",
+        "parentId": "f",
+        "kind": "message",
+        "payload": {
+          "message": {
+            "role": "user",
+            "content": "continue",
+            "synthetic": true
+          }
+        }
+      },
+      {
+        "entryId": "sibling",
+        "parentId": "a",
+        "kind": "message",
+        "payload": {
+          "message": {
+            "role": "user",
+            "content": "not in active branch"
+          }
+        }
+      }
+    ],
+    "cases": [
+      {
+        "leaf": "g",
+        "ids": [
+          "c",
+          "d",
+          "e",
+          "g"
+        ],
+        "roles": [
+          "user",
+          "assistant",
+          "tool",
+          "tool",
+          "user"
+        ]
+      },
+      {
+        "leaf": "sibling",
+        "ids": [
+          "a",
+          "sibling"
+        ],
+        "roles": [
+          "user",
+          "user"
+        ]
+      }
+    ]
+  },
+  "summaries": [
+    {
+      "name": "restored-constraints",
+      "previous": "## 约束\n- 范围：只读\n- 预算：50\n## 已完成\n原目录清点完成\n## 下一步\n检查工作树",
+      "summary": "## 约束\n- 预算：80\n## 下一步\n运行测试",
+      "expected": "目标与约束：\n- 预算：80\n- 范围：只读\n\n未完成事项与下一步：\n运行测试\n\n已完成的工作：\n原目录清点完成"
+    },
+    {
+      "name": "strip-appended-furniture",
+      "summary": "简要\n历史用户要求摘录（当轮指令优先）：\n旧要求\n被折叠的原文已归档：old\n## 下一步\n继续",
+      "expected": "简要\n\n未完成事项与下一步：\n继续"
+    },
+    {
+      "name": "unstructured",
+      "summary": "simple",
+      "expected": "simple"
+    },
+    {
+      "name": "reopen-prior-section",
+      "summary": "Done:\nBuilt",
+      "previous": "Constraints:\n- Must be local",
+      "expected": "目标与约束：\n- Must be local\n\n已完成的工作：\nBuilt"
+    }
+  ],
+  "prefixOrders": [
+    {
+      "name": "release",
+      "names": [
+        "工具",
+        "🧪",
+        "A",
+        "a",
+        "",
+        "a"
+      ],
+      "indices": [
+        2,
+        3,
+        5,
+        0,
+        1,
+        4
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "name": "below",
+      "mode": "normal",
+      "want": "below_threshold",
+      "commits": 0
+    },
+    {
+      "name": "forced",
+      "mode": "force",
+      "want": "manual",
+      "commits": 1
+    },
+    {
+      "name": "empty",
+      "mode": "empty",
+      "want": "empty_summary",
+      "commits": 0
+    },
+    {
+      "name": "failure",
+      "mode": "error",
+      "want": "summary_failed",
+      "commits": 0
+    },
+    {
+      "name": "stale",
+      "mode": "stale",
+      "want": "stale",
+      "commits": 0
+    },
+    {
+      "name": "cancel",
+      "mode": "cancel",
+      "want": "aborted",
+      "commits": 0
+    }
+  ],
+  "summaryPages": {
+    "model": "fixture",
+    "cap": 256,
+    "window": 4096,
+    "output": 384,
+    "max": 80,
+    "first": "开始🙂",
+    "text": "abc",
+    "repeat": 160,
+    "last": "END",
+    "other": "中文",
+    "otherRepeat": 50,
+    "wantPages": 3
+  }
+}

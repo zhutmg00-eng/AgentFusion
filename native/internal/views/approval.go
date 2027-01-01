@@ -22,6 +22,123 @@ import (
 //
 // 动效：整卡出现/消失淡入上移（MotionAppear）；翻页时旧请求淡出收起、新请求自右 8 DIP 淡入；
 // 二次确认卡原位淡入上移。减少动效时位移与高度立即到位，只保留淡入淡出。
+// askBar 是「等用户回答」条（06-interactive-paradigms.md §1）：模型 ask_user 挂起时
+// 出现在审批条上方——问题正文 + 候选项按钮（点选即作答）+ 自由输入 + 回答。
+// 与审批条同一形态（WashSurface 浅底卡），一次一条、可翻页。
+func askBar(m *Model, a Actions) {
+	pending := ui.NewMemoFunc(func() []Ask {
+		if d := m.Detail.Get(); d != nil {
+			return d.Asks
+		}
+		return nil
+	}, asksEqual)
+	// 草稿按问题隔离，翻页不会把上一题的答案提交给下一题。
+	drafts := make(map[string]*ui.Signal[string])
+	ui.Watch(func() *SessionDetail { return m.Detail.Get() }, func(d, _ *SessionDetail) {
+		var asks []Ask
+		if d != nil {
+			asks = d.Asks
+		}
+		for id := range drafts {
+			if !slices.ContainsFunc(asks, func(q Ask) bool { return q.ID == id }) {
+				delete(drafts, id)
+			}
+		}
+	})
+	page := ui.NewSignal(0)
+	idx := ui.NewMemo(func() int {
+		n := len(pending.Get())
+		i := page.Get()
+		if i >= n {
+			i = n - 1
+		}
+		if i < 0 {
+			i = 0
+		}
+		return i
+	})
+	current := ui.NewMemoFunc(func() []Ask {
+		as := pending.Get()
+		if len(as) == 0 {
+			return nil
+		}
+		return as[idx.Get():][:1]
+	}, asksEqual)
+
+	ui.Show(func() bool { return len(pending.Get()) > 0 }, func() {
+		ui.Column().Label("用户提问").Style(
+			components.WashSurface, s.Padding(components.WashPadY, components.WashPadX, components.SpaceSPlus, components.WashPadX),
+			s.Gap(components.SpaceXSPlus), s.Shrink(0), s.MinWidth(0), components.MotionAppear,
+		).Children(func() {
+			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
+				components.Icon(components.IconChat, components.IconMd, components.Text2Color)
+				ui.Text("需要你的回答").Style(components.BodyMediumText,
+					s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+				ui.Spacer()
+				ui.Show(func() bool { return len(pending.Get()) > 1 }, func() {
+					prev := components.IconButton("上一条提问", components.IconChevL, func() {
+						page.Set(max(0, idx.Peek()-1))
+					})
+					prev.Disabled(func() bool { return idx.Get() == 0 })
+					ui.Text(func() string {
+						return itoa(idx.Get()+1) + " / " + itoa(len(pending.Get()))
+					}).Style(components.MetaText, s.NoWrap(true), components.NumericText)
+					next := components.IconButton("下一条提问", components.IconChevR, func() {
+						page.Set(min(len(pending.Peek())-1, idx.Peek()+1))
+					})
+					next.Disabled(func() bool { return idx.Get() >= len(pending.Get())-1 })
+				})
+			})
+			ui.For(current, func(ask Ask) string { return ask.ID }, func(ask Ask) {
+				if drafts[ask.ID] == nil {
+					drafts[ask.ID] = ui.NewSignal("")
+				}
+				askPage(drafts[ask.ID], ask, a)
+			})
+		})
+	})
+}
+
+// asksEqual 比较两组提问（Ask 含 Options 切片，不能用 slices.Equal）。
+func asksEqual(a, b []Ask) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].Question != b[i].Question || !slices.Equal(a[i].Options, b[i].Options) {
+			return false
+		}
+	}
+	return true
+}
+
+// askPage 是一条提问：问题正文、候选项按钮（点选即作答）、自由输入与回答。
+func askPage(draft *ui.Signal[string], ask Ask, a Actions) {
+	answer := func(text string) {
+		t := strings.TrimSpace(text)
+		if t == "" || a.OnAnswerAsk == nil {
+			return
+		}
+		a.OnAnswerAsk(ask.ID, t)
+	}
+	ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0), components.MotionApprovalPage).Children(func() {
+		ui.Text(ask.Question).Tooltip(ask.Question).Style(components.BodyPlainText, s.MinWidth(0))
+		ui.Show(func() bool { return len(ask.Options) > 0 }, func() {
+			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.Wrap(true), s.MinWidth(0)).Children(func() {
+				for _, opt := range ask.Options {
+					o := opt
+					components.Button("回答："+o, func() { answer(o) }).Tooltip("以此选项作为回答提交")
+				}
+			})
+		})
+		ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
+			ui.TextInput(draft).Placeholder("或在这里输入回答…").OnSubmit(func() { answer(draft.Peek()) }).Label("回答输入").Style(s.Width(s.Fill), s.MinWidth(0))
+			okBtn := components.AccentButton("回答", func() { answer(draft.Peek()) })
+			okBtn.Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" })
+		})
+	})
+}
+
 func approvalBar(m *Model, a Actions) {
 	pending := ui.NewMemoFunc(func() []Approval {
 		if d := m.Detail.Get(); d != nil {

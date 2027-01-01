@@ -1,7 +1,7 @@
 /**
  * Kernel P3 — task profiles ("lanes").
  *
- * Contract: docs/KERNEL_P2_P3_CONTRACT.md §P3 I2. A profile is the kernel's lane
+ * Contract: docs/KERNEL.md. A profile is the kernel's lane
  * definition: a role brief, a tool allow-list (`"all"` or explicit names) and an
  * optional read-only constraint. The built-in bodies are trimmed-down versions
  * of `src/harness/agents.js`.
@@ -15,8 +15,8 @@ import { READ_ONLY_TASK_TOOLS } from "../../toolsets.js";
 /** The profile `resolveTaskProfile` falls back to. */
 export const DEFAULT_TASK_PROFILE_NAME = "worker";
 
-/** Only the parent may delegate or publish and move session deliverables. */
-export const LEAF_EXCLUDED_TOOLS = Object.freeze(["subagent", "task", "task_file_save", "task_file_move"]);
+/** Only the parent may delegate, manage main-session goal criteria, or publish and move session deliverables. */
+export const LEAF_EXCLUDED_TOOLS = Object.freeze(["subagent", "task", "task_file_save", "task_file_move", "goal_criteria"]);
 
 export const READ_ONLY_TASK_GUIDE = `- 以本次实际提供的工具为准。可用时，用 read / grep / find / ls 检索工作区，用 task_file_list 查看附件、task_file_read 按 file_id 读取。
 - 用 skill_list 查询技能，skill_invoke 仅加载指令，不能扩大权限。缺少工具或审批被拒时如实说明，需保存的内容交给主代理。`;

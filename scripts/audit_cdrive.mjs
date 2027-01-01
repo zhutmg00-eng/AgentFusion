@@ -27,7 +27,7 @@ const ARGV = process.argv.slice(2);
 const JSON_OUT = ARGV.includes("--json");
 const STRICT = ARGV.includes("--strict");
 
-const SCAN_DIRS = ["src", "desktop", "scripts", "tests"];
+const SCAN_DIRS = ["src", "scripts", "tests"];
 const SCAN_EXTS = new Set([".js", ".mjs", ".cjs"]);
 
 function walkFiles(dir, out = []) {
@@ -42,7 +42,7 @@ function walkFiles(dir, out = []) {
 }
 
 /**
- * Static scan across src/, desktop/, scripts/, tests/ for potential C: drive leaks.
+ * Static scan across src/, scripts/, tests/ for potential C: drive leaks.
  */
 export function runStaticAudit(rootDir = ROOT) {
   const errors = [];
@@ -60,7 +60,6 @@ export function runStaticAudit(rootDir = ROOT) {
       const isGuardOrAudit =
         rel === "src/cdrive_guard.js" ||
         rel === "scripts/audit_cdrive.mjs" ||
-        rel === "scripts/smoke_desktop.mjs" ||
         rel === "tests/cdrive_isolation.test.mjs" ||
         rel === "tests/_helpers/env.mjs";
 
@@ -82,7 +81,7 @@ export function runStaticAudit(rootDir = ROOT) {
         }
       }
 
-      // Check 2: Production files (src/desktop/scripts) calling os.tmpdir() directly
+      // Check 2: Production files (src/scripts) calling os.tmpdir() directly
       if (!isTest && !isGuardOrAudit) {
         lines.forEach((line, idx) => {
           const trimmed = line.trim();
@@ -153,36 +152,6 @@ export function runStaticAudit(rootDir = ROOT) {
             message: "E2E helper spawns child without propagating buildIsolatedChildEnv()",
           });
         }
-      }
-    }
-  }
-
-  // Check 4: Verify desktop/main.cjs configures Electron paths & Chromium switches before app.whenReady()
-  const desktopMainPath = path.join(rootDir, "desktop", "main.cjs");
-  if (fs.existsSync(desktopMainPath)) {
-    const desktopSrc = fs.readFileSync(desktopMainPath, "utf8");
-    const readyIdx = desktopSrc.indexOf("app.whenReady()");
-    const beforeReady = readyIdx > 0 ? desktopSrc.slice(0, readyIdx) : desktopSrc;
-    for (const reqPath of ["'userData'", "'sessionData'", "'temp'", "'crashDumps'", "'logs'"]) {
-      if (!beforeReady.includes(reqPath)) {
-        errors.push({
-          rule: "desktop-missing-setpath",
-          file: "desktop/main.cjs",
-          line: 1,
-          snippet: `app.setPath(${reqPath}, ...)`,
-          message: `desktop/main.cjs must set ${reqPath} off C: before app.whenReady()`,
-        });
-      }
-    }
-    for (const sw of ["'user-data-dir'", "'disk-cache-dir'", "'media-cache-dir'", "'shader-disk-cache-dir'"]) {
-      if (!beforeReady.includes(sw)) {
-        errors.push({
-          rule: "desktop-missing-chromium-switch",
-          file: "desktop/main.cjs",
-          line: 1,
-          snippet: `app.commandLine.appendSwitch(${sw}, ...)`,
-          message: `desktop/main.cjs must configure Chromium switch ${sw} off C: before app.whenReady()`,
-        });
       }
     }
   }
@@ -268,7 +237,6 @@ export async function runRuntimeAudit() {
         APPDATA: process.env.APPDATA,
         LOCALAPPDATA: process.env.LOCALAPPDATA,
         PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
-        ELECTRON_CACHE: process.env.ELECTRON_CACHE,
         npm_config_cache: process.env.npm_config_cache,
         XDG_CACHE_HOME: process.env.XDG_CACHE_HOME,
         PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,

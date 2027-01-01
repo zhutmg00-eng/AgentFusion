@@ -2,7 +2,7 @@
  * Desktop credential bridge — the Node half of the DPAPI request/response
  * channel defined in [docs/DESKTOP_PROTOCOL.md](../../docs/DESKTOP_PROTOCOL.md) §8.
  *
- * Desktop mode has no Electron `safeStorage`, so `src/provider_credentials.js`
+ * In desktop mode `src/provider_credentials.js`
  * gets its `crypto` adapter from here: every `encrypt`/`decrypt` becomes a
  * `crypto_request` frame on the stdout control channel and the answer comes back
  * as a `crypto_response` frame on stdin (written by the Go host).

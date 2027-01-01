@@ -20,10 +20,10 @@ if (!compiler || !path.isAbsolute(compiler) || !fs.existsSync(compiler)) {
 const installedVersion = spawnSync(compiler, ["/VERSION"], { encoding: "utf8", windowsHide: true });
 if (installedVersion.status || !installedVersion.stdout?.trim().startsWith("v3.11")) throw Error("NSIS 3.11 required.");
 if (!args.has("--skip-portable")) {
-  const build = spawnSync(process.execPath, ["scripts/build_portable.mjs", "--strict"], { cwd: root, stdio: "inherit", windowsHide: true });
+  const build = spawnSync(process.execPath, ["scripts/build_portable.mjs"], { cwd: root, stdio: "inherit", windowsHide: true });
   if (build.status !== 0) throw Error("Portable build failed");
 }
-if (getVersion(path.join(payload, "resources", "app")) !== version || !fs.existsSync(path.join(payload, "AgentFusion.exe"))) {
+if (getVersion(payload) !== version || ["AgentFusion.exe", "node/node.exe", "src/desktop/entry.js"].some(f => !fs.existsSync(path.join(payload, f)))) {
   throw Error("Staged portable build is stale or missing.");
 }
 const scratch = fs.mkdtempSync(path.join(dist, ".installer-"));
@@ -49,7 +49,7 @@ const checkDirs = (prefix) => ["", ...dirPaths].map(d=>check(prefix,d)).join("\r
 fs.writeFileSync(preflight, "\ufeff"+checkDirs(""), "utf8");
 const removal = fs.readFileSync(cleanup,"utf8").replace(/^\uFEFF/,"");
 fs.writeFileSync(cleanup, "\ufeff"+checkDirs("un.")+removal, "utf8");
-const defines={...(args.has("--fast") ? {FAST_COMPRESSION:1} : {}),PREFLIGHT:preflight,PRODUCT:product,VERSION:version, PAYLOAD:payload,ICON:path.join(root,"desktop","assets","icon.ico"), OUTPUT:output, CLEANUP:cleanup};
+const defines={...(args.has("--fast") ? {FAST_COMPRESSION:1} : {}),PREFLIGHT:preflight,PRODUCT:product,VERSION:version, PAYLOAD:payload,ICON:path.join(root,"scripts","installer","icon.ico"), OUTPUT:output, CLEANUP:cleanup};
 const cp=spawnSync(compiler,["/INPUTCHARSET","UTF8","/V2",...Object.entries(defines).map(([k,v])=>"/D"+k+"="+v),path.join(root,"scripts","installer","agentfusion.nsi")],{cwd:root,stdio:"inherit",windowsHide:true,env:{...process.env,TEMP:scratch,TMP:scratch}});
 if(cp.status !== 0) throw Error("NSIS build failed: "+(cp.error||cp.status));
 const digest=createHash("sha256").update(fs.readFileSync(output)).digest("hex");

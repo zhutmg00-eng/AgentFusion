@@ -8,7 +8,7 @@
  *   - restore：恢复 v1 时创建新版本（v_max+1），旧版本完整保留。
  *   - claim / remove：归入项目、从项目产物移除（保留会话文件与历史版本）。
  *
- * 不调用模型：收录与版本是纯决策逻辑（PRODUCT_UPDATE_PLAN 验收 A）。
+ * 不调用模型：收录与版本是纯决策逻辑。
  */
 import fs from "node:fs";
 import path from "node:path";

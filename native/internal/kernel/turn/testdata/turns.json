@@ -1,0 +1,615 @@
+[
+  {
+    "name": "multi-tool-persist-then-next-request",
+    "steps": [
+      [
+        {
+          "type": "finish",
+          "reason": "tool_calls",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "开始"
+              },
+              {
+                "type": "tool_call",
+                "id": "a",
+                "name": "read",
+                "args": {
+                  "name": "one"
+                }
+              },
+              {
+                "type": "tool_call",
+                "id": "b",
+                "name": "read",
+                "args": {
+                  "name": "two"
+                }
+              }
+            ],
+            "stopReason": "tool_calls",
+            "model": "offline"
+          }
+        }
+      ],
+      [
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "完成"
+              }
+            ],
+            "stopReason": "stop",
+            "model": "offline"
+          }
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user",
+        "assistant",
+        "tool",
+        "tool",
+        "assistant"
+      ],
+      "calls": [
+        "a",
+        "b"
+      ],
+      "terminal": "completed",
+      "requests": 2,
+      "steps": 2,
+      "text": "开始\n\n完成"
+    }
+  },
+  {
+    "name": "repair-invalid-batch-no-partial-execution",
+    "steps": [
+      [
+        {
+          "type": "finish",
+          "reason": "tool_calls",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_call",
+                "id": "a",
+                "name": "read",
+                "args": {}
+              },
+              {
+                "type": "tool_call",
+                "id": "b",
+                "name": "read",
+                "args": {},
+                "argumentsError": "bad JSON"
+              }
+            ],
+            "stopReason": "tool_calls",
+            "model": "offline"
+          }
+        }
+      ],
+      [
+        {
+          "type": "finish",
+          "reason": "tool_calls",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_call",
+                "id": "r",
+                "name": "read",
+                "args": {
+                  "name": "ok"
+                }
+              }
+            ],
+            "stopReason": "tool_calls",
+            "model": "offline"
+          }
+        }
+      ],
+      [
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "完成"
+              }
+            ],
+            "stopReason": "stop",
+            "model": "offline"
+          }
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user",
+        "user",
+        "assistant",
+        "tool",
+        "assistant"
+      ],
+      "calls": [
+        "r"
+      ],
+      "terminal": "completed",
+      "requests": 3,
+      "steps": 3,
+      "text": "完成"
+    }
+  },
+  {
+    "name": "twice-truncated-never-executes",
+    "steps": [
+      [
+        {
+          "type": "finish",
+          "reason": "length",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_call",
+                "id": "a",
+                "name": "read",
+                "args": {}
+              }
+            ],
+            "stopReason": "length",
+            "model": "offline"
+          }
+        }
+      ],
+      [
+        {
+          "type": "finish",
+          "reason": "length",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_call",
+                "id": "b",
+                "name": "read",
+                "args": {}
+              }
+            ],
+            "stopReason": "length",
+            "model": "offline"
+          }
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user",
+        "user",
+        "user"
+      ],
+      "calls": [],
+      "terminal": "error",
+      "requests": 2,
+      "steps": 2,
+      "text": ""
+    }
+  },
+  {
+    "name": "length-continues-as-new-message",
+    "steps": [
+      [
+        {
+          "type": "finish",
+          "reason": "length",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "部分"
+              }
+            ],
+            "stopReason": "length",
+            "model": "offline"
+          }
+        }
+      ],
+      [
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "结束"
+              }
+            ],
+            "stopReason": "stop",
+            "model": "offline"
+          }
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user",
+        "assistant",
+        "user",
+        "assistant"
+      ],
+      "calls": [],
+      "terminal": "completed",
+      "requests": 2,
+      "steps": 2,
+      "text": "部分\n\n结束"
+    }
+  },
+  {
+    "name": "partial-stream-failure-no-retry",
+    "steps": [
+      [
+        {
+          "type": "text_delta",
+          "delta": "partial"
+        },
+        {
+          "type": "error",
+          "message": "disconnected",
+          "retryable": true,
+          "code": 503
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user"
+      ],
+      "calls": [],
+      "terminal": "error",
+      "requests": 1,
+      "steps": 0,
+      "text": "partial"
+    }
+  },
+  {
+    "name": "pre-send-retry-on-same-route",
+    "steps": [
+      [
+        {
+          "type": "error",
+          "message": "network timeout",
+          "retryable": true,
+          "code": 503,
+          "dispatchState": "not_sent"
+        }
+      ],
+      [
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "ok"
+              }
+            ],
+            "stopReason": "stop",
+            "model": "offline"
+          }
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user",
+        "assistant"
+      ],
+      "calls": [],
+      "terminal": "completed",
+      "requests": 2,
+      "steps": 1,
+      "text": "ok"
+    }
+  },
+  {
+    "name": "fatal-not-retried",
+    "steps": [
+      [
+        {
+          "type": "error",
+          "message": "denied",
+          "retryable": false,
+          "code": 403
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user"
+      ],
+      "calls": [],
+      "terminal": "error",
+      "requests": 1,
+      "steps": 0,
+      "text": ""
+    }
+  },
+  {
+    "name": "aborted-terminal-no-tool",
+    "steps": [
+      [
+        {
+          "type": "error",
+          "message": "aborted",
+          "retryable": false,
+          "code": "aborted"
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user"
+      ],
+      "calls": [],
+      "terminal": "aborted",
+      "requests": 1,
+      "steps": 0,
+      "text": ""
+    }
+  },
+  {
+    "name": "empty-result-error",
+    "steps": [
+      [
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [],
+            "stopReason": "stop",
+            "model": "offline"
+          }
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user"
+      ],
+      "calls": [],
+      "terminal": "error",
+      "requests": 1,
+      "steps": 0,
+      "text": ""
+    }
+  },
+  {
+    "name": "budget-one-finished-batch-no-repeat",
+    "maxSteps": 1,
+    "steps": [
+      [
+        {
+          "type": "finish",
+          "reason": "tool_calls",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_call",
+                "id": "r",
+                "name": "read",
+                "args": {}
+              }
+            ],
+            "stopReason": "tool_calls",
+            "model": "offline"
+          }
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user",
+        "assistant",
+        "tool"
+      ],
+      "calls": [
+        "r"
+      ],
+      "terminal": "max_steps",
+      "requests": 1,
+      "steps": 1,
+      "text": ""
+    }
+  },
+  {
+    "name": "steering-not-done-by-just-announcing",
+    "steps": [
+      [
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              }
+            ],
+            "stopReason": "stop",
+            "model": "offline"
+          }
+        }
+      ],
+      [
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "已核实。"
+              }
+            ],
+            "stopReason": "stop",
+            "model": "offline"
+          }
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user",
+        "assistant",
+        "user",
+        "assistant"
+      ],
+      "calls": [],
+      "terminal": "completed",
+      "requests": 2,
+      "steps": 2,
+      "text": "Let me check.\n\n已核实。"
+    }
+  },
+  {
+    "name": "duplicate-id-rejects-whole-batch",
+    "steps": [
+      [
+        {
+          "type": "finish",
+          "reason": "tool_calls",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_call",
+                "id": "x",
+                "name": "read",
+                "args": {}
+              },
+              {
+                "type": "tool_call",
+                "id": "x",
+                "name": "read",
+                "args": {}
+              }
+            ],
+            "stopReason": "tool_calls",
+            "model": "offline"
+          }
+        }
+      ],
+      [
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "停止"
+              }
+            ],
+            "stopReason": "stop",
+            "model": "offline"
+          }
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user",
+        "user",
+        "assistant"
+      ],
+      "calls": [],
+      "terminal": "completed",
+      "requests": 2,
+      "steps": 2,
+      "text": "停止"
+    }
+  },
+  {
+    "name": "retry-denied-new-step-no-side-effect",
+    "errorTool": true,
+    "steps": [
+      [
+        {
+          "type": "finish",
+          "reason": "tool_calls",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_call",
+                "id": "u",
+                "name": "read",
+                "args": {}
+              }
+            ],
+            "stopReason": "tool_calls",
+            "model": "offline"
+          }
+        }
+      ],
+      [
+        {
+          "type": "finish",
+          "reason": "stop",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "未授权，停止。"
+              }
+            ],
+            "stopReason": "stop",
+            "model": "offline"
+          }
+        }
+      ]
+    ],
+    "want": {
+      "roles": [
+        "user",
+        "assistant",
+        "tool",
+        "assistant"
+      ],
+      "calls": [
+        "u"
+      ],
+      "terminal": "completed",
+      "requests": 2,
+      "steps": 2,
+      "text": "未授权，停止。"
+    }
+  }
+]

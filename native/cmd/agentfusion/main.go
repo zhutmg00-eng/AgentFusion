@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,10 +32,17 @@ import (
 
 // flags 是宿主自己的可选参数；它们不传给 Node 子进程。
 type flags struct {
-	dataRoot   string
-	installDir string
-	node       string
-	packaged   bool
+	dataRoot          string
+	installDir        string
+	node              string
+	packaged          bool
+	nativePilot       bool
+	pilotEndpoint     string
+	pilotProtocol     string
+	pilotBrowserClose bool
+	pilotToolNode     string
+	pilotLegacyScope  string
+	parseErr          error
 }
 
 func main() {
@@ -44,15 +50,22 @@ func main() {
 		os.Exit(pdf.Worker())
 	}
 	// 名称与身份在 App.Run 之前定下（docs-zh/app.md「名称与版本」）。
-	mygo.App.SetName("AgentFusion")
+	parsed := parseFlags()
+	if parsed.parseErr != nil {
+		log.Printf("agentfusion: %v", parsed.parseErr)
+		return
+	}
+	if parsed.nativePilot {
+		mygo.App.SetName("AgentFusion Synthetic Go Pilot")
+	} else {
+		mygo.App.SetName("AgentFusion")
+	}
 	mygo.App.SetVersion("0.4.1")
 
 	// 单实例：第二个实例把参数交给已运行的实例后退出。
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
-
-	parsed := parseFlags()
 
 	// 随包字体（Inter / Fusion Sans SC / JetBrains Mono）在建窗口前一次性注册（MyGo #4224
 	// 没有注销接口）。失败不致命：字体栈后面还有 Microsoft YaHei UI / Consolas。
@@ -96,21 +109,7 @@ func main() {
 	// prepare 解析安装目录、node 与数据根，并建好控制器。数据根失败时它返回错误，
 	// 窗口显示原生错误页，一个 HTTP 请求都不会发。
 	prepare := func() (*app.Controller, error) {
-		installDir, err := resolveInstallDir(parsed)
-		if err != nil {
-			return nil, err
-		}
-		nodePath, err := resolveNode(parsed, installDir)
-		if err != nil {
-			return nil, err
-		}
-		dataRoot, err := host.ResolveDataRoot(host.DataRootOptions{
-			Override:  firstNonEmpty(parsed.dataRoot, os.Getenv("FUSION_DATA_ROOT")),
-			Packaged:  parsed.packaged || mygo.App.IsPackaged(),
-			ConfigDir: installDir,
-			Platform:  runtime.GOOS,
-			ExecPath:  executablePath(),
-		})
+		dataRoot, launch, err := backendFor(parsed)
 		if err != nil {
 			return nil, err
 		}
@@ -132,14 +131,7 @@ func main() {
 		initialEffort := parseEffort(pref.Effort)
 		c := app.New(app.Options{
 			DataRoot: dataRoot,
-			Launch: app.HostLauncher(host.Options{
-				NodePath:    nodePath,
-				EntryScript: filepath.Join(installDir, "src", "desktop", "entry.js"),
-				InstallDir:  installDir,
-				DataRoot:    dataRoot,
-				// DESKTOP_PROTOCOL §8：随包 DPAPI 经凭据桥服务 Node 的 providerCrypto。
-				Crypto: dpapiCrypto{},
-			}),
+			Launch:   launch,
 			OnEffortChange: func(e views.Effort) {
 				savePrefs(func(p *prefs.Preferences) { p.Effort = effortString(e) })
 			},
@@ -159,6 +151,32 @@ func main() {
 						Extensions: []string{"txt", "md", "csv", "json", "yaml", "yml", "log"},
 					}},
 				})
+			},
+			PickImages: func() ([]string, error) {
+				return mygo.Dialog.Open(mygo.OpenDialogOptions{
+					Parent:   currentWindow(),
+					Title:    "选择图片附件（PNG / JPEG，单张不超过 4 MB）",
+					Multiple: true,
+					Filters: []mygo.FileFilter{{
+						Name:       "图片 (*.png;*.jpg;*.jpeg)",
+						Extensions: []string{"png", "jpg", "jpeg"},
+					}},
+				})
+			},
+			PickFolder: func() (string, error) {
+				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+					Parent:      currentWindow(),
+					Title:       "选择项目文件夹",
+					ButtonLabel: "添加此文件夹",
+					Directory:   true,
+				})
+				if err != nil {
+					return "", err
+				}
+				if len(paths) == 0 {
+					return "", nil // 用户取消：不产生任何副作用。
+				}
+				return paths[0], nil
 			},
 		})
 		setController(c)
@@ -194,7 +212,7 @@ func main() {
 		Exit: func() { mygo.App.Quit() },
 	}
 
-	// 退出保护与优雅关闭（MYGO_NEXT_PROMPT §2.E）：
+	// 退出保护与优雅关闭：
 	// 有会话处于运行中或等待审批时，关窗或退出先弹出原生确认弹层；
 	// 用户确认后才走优雅关闭（取消 SSE 泵、host.Shutdown ≤8s 超时强制 Kill、释放资源）。
 	// 没有运行任务时保持直接退出。
@@ -251,12 +269,12 @@ func main() {
 		// 视图检测 c.Vibrancy() 后画不透明的 Mica 回退色）；隐藏系统标题栏、由 views.Shell 自绘
 		// 任务工具栏（DragWindow），系统最小化/最大化/关闭按钮保留，贴靠布局与窗口菜单不受影响。
 		w := mygo.NewWindow(mygo.WindowOptions{
-			Title:          "AgentFusion",
+			Title:          mygo.App.Name(),
 			Width:          1320,
 			Height:         860,
 			MinWidth:       1040,
 			MinHeight:      700,
-			StateKey:       "main",
+			StateKey:       windowStateKey(parsed),
 			Vibrancy:       mygo.VibrancyMica,
 			TitleBarStyle:  mygo.TitleBarHidden,
 			TitleBarHeight: components.TitleBarHeight,
@@ -442,7 +460,24 @@ func parseFlags() flags {
 	fs.StringVar(&f.installDir, "install-dir", "", "安装目录（含 src/desktop/entry.js）")
 	fs.StringVar(&f.node, "node", "", "node 可执行文件")
 	fs.BoolVar(&f.packaged, "packaged", false, "按安装版解析数据根")
-	_ = fs.Parse(os.Args[1:])
+	fs.BoolVar(&f.nativePilot, "native-pilot", false, "显式启用隔离的 Go 合成会话（不读取正式库）")
+	fs.StringVar(&f.pilotProtocol, "pilot-protocol", "openai-completions", "试用模型协议：openai-completions、openai-responses 或 anthropic-messages")
+	fs.StringVar(&f.pilotEndpoint, "pilot-endpoint", "", "配套合成服务的本机回环 URL")
+	fs.BoolVar(&f.pilotBrowserClose, "pilot-browser-close", false, "仅试用：允许会话再单独申请关闭隔离浏览器夹具")
+	fs.StringVar(&f.pilotToolNode, "pilot-tool-node", "", "仅供获准的外部夹具使用的 Node 绝对路径")
+	fs.StringVar(&f.pilotLegacyScope, "pilot-legacy-scope", "", "仅试用：已预置合成旧库的只读 会话ID=项目ID，可逗号分隔；不可传路径")
+	parseErr := fs.Parse(os.Args[1:])
+	requested := false
+	for _, arg := range os.Args[1:] {
+		key := strings.SplitN(strings.TrimLeft(arg, "-"), "=", 2)[0]
+		if key == "native-pilot" || key == "pilot-endpoint" || key == "pilot-protocol" || key == "pilot-browser-close" || key == "pilot-tool-node" || key == "pilot-legacy-scope" {
+			requested = true
+			break
+		}
+	}
+	if requested && (parseErr != nil || !f.nativePilot || f.pilotEndpoint == "" || f.dataRoot == "" || f.node != "" || f.pilotBrowserClose != (f.pilotToolNode != "") || (f.pilotBrowserClose && f.installDir == "") || len(fs.Args()) != 0) {
+		f.parseErr = errors.New("试用启动参数不完整或无效；不会切换为正式执行路径")
+	}
 	return f
 }
 

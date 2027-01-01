@@ -1,8 +1,8 @@
 /**
  * C: Drive Isolation & Storage Guard for AgentFusion.
  *
- * Prevents runtime files, caches, temp directories, browser profiles, Electron
- * data, and automation artifacts from polluting the C: drive on Windows.
+ * Prevents runtime files, caches, temp directories, browser profiles,
+ * and automation artifacts from polluting the C: drive on Windows.
  *
  * Defends against all known Windows C:-drive path bypass vectors:
  *  - Standard & drive-relative paths (`C:\...`, `c:/...`, `C:file.txt`)
@@ -258,19 +258,18 @@ export function assertNotC(target, label = "path") {
 }
 
 /**
- * Build an isolated environment object for child processes (Playwright, Electron,
+ * Build an isolated environment object for child processes (Playwright,
  * Chromium, Node, npm, bun, python/uv/pip, pi-coding-agent, MCP servers) so NO
  * caches, temp files, browser binaries, or profiles ever write to the C: drive.
  *
  * @param {Record<string, string>} dirs - DIRS map from src/config.js
  * @param {string} dataRoot - DATA_ROOT from src/config.js
  * @param {Record<string, string | undefined>} [extraEnv]
- * @param {{ isolateAppData?: boolean, stripElectronRunAsNode?: boolean, baseEnv?: Record<string, string | undefined> }} [options]
+ * @param {{ isolateAppData?: boolean, baseEnv?: Record<string, string | undefined> }} [options]
  * @returns {Record<string, string>}
  */
 export function buildIsolatedChildEnvFromDirs(dirs, dataRoot, extraEnv = {}, options = {}) {
   const isolateAppData = options.isolateAppData !== false;
-  const stripElectronRunAsNode = Boolean(options.stripElectronRunAsNode);
   const baseEnv = options.baseEnv || process.env;
 
   const root = assertNotC(dataRoot, "FUSION_DATA_ROOT");
@@ -280,8 +279,6 @@ export function buildIsolatedChildEnvFromDirs(dirs, dataRoot, extraEnv = {}, opt
   const xdgConfig = assertNotC(dirs.xdgConfig || path.join(root, ".config"), "child XDG_CONFIG_HOME");
   const xdgState = assertNotC(dirs.xdgState || path.join(root, ".state"), "child XDG_STATE_HOME");
   const playwrightDir = assertNotC(dirs.playwright || path.join(cacheDir, "playwright"), "child PLAYWRIGHT_BROWSERS_PATH");
-  const electronDir = assertNotC(dirs.electron || path.join(cacheDir, "electron"), "child ELECTRON_CACHE");
-  const electronBuilderDir = assertNotC(path.join(electronDir, "builder"), "child ELECTRON_BUILDER_CACHE");
   const npmCacheDir = assertNotC(dirs.npmCache || path.join(cacheDir, "npm"), "child npm_config_cache");
   const bunCacheDir = assertNotC(path.join(cacheDir, "bun"), "child BUN_INSTALL_CACHE_DIR");
   const nodeCompileDir = assertNotC(path.join(cacheDir, "node-compile"), "child NODE_COMPILE_CACHE");
@@ -300,8 +297,6 @@ export function buildIsolatedChildEnvFromDirs(dirs, dataRoot, extraEnv = {}, opt
     xdgConfig,
     xdgState,
     playwrightDir,
-    electronDir,
-    electronBuilderDir,
     npmCacheDir,
     bunCacheDir,
     nodeCompileDir,
@@ -336,8 +331,6 @@ export function buildIsolatedChildEnvFromDirs(dirs, dataRoot, extraEnv = {}, opt
     npm_config_cache: npmCacheDir,
     NPM_CONFIG_CACHE: npmCacheDir,
     BUN_INSTALL_CACHE_DIR: bunCacheDir,
-    ELECTRON_CACHE: electronDir,
-    ELECTRON_BUILDER_CACHE: electronBuilderDir,
     NODE_COMPILE_CACHE: nodeCompileDir,
     PIP_CACHE_DIR: pipCacheDir,
     UV_CACHE_DIR: uvCacheDir,
@@ -351,10 +344,6 @@ export function buildIsolatedChildEnvFromDirs(dirs, dataRoot, extraEnv = {}, opt
   if (isolateAppData) {
     out.APPDATA = appDataDir;
     out.LOCALAPPDATA = localAppDataDir;
-  }
-
-  if (stripElectronRunAsNode) {
-    delete out.ELECTRON_RUN_AS_NODE;
   }
 
   for (const [k, v] of Object.entries(extraEnv || {})) {
@@ -393,7 +382,7 @@ export function resolveRealCUserRoots(env = process.env) {
 }
 
 /**
- * Standard vulnerable C: directories susceptible to AgentFusion / Electron / Playwright / tool pollution.
+ * Standard vulnerable C: directories susceptible to AgentFusion / Playwright / tool pollution.
  */
 export function getVulnerableCPaths(env = process.env) {
   const { userProfile, localAppData, appData, cTemp } = resolveRealCUserRoots(env);
@@ -402,8 +391,6 @@ export function getVulnerableCPaths(env = process.env) {
     path.join(localAppData, "AgentFusion"),
     path.join(localAppData, "agent-fusion"),
     path.join(localAppData, "agentfusion-updater"),
-    path.join(localAppData, "electron"),
-    path.join(localAppData, "electron-builder"),
     path.join(localAppData, "ms-playwright"),
     path.join(localAppData, "npm-cache"),
     path.join(localAppData, "pip"),
@@ -415,7 +402,6 @@ export function getVulnerableCPaths(env = process.env) {
     path.join(appData, "pip"),
     path.join(userProfile, ".agent-fusion"),
     path.join(userProfile, ".pi"),
-    path.join(userProfile, ".electron"),
     ...(cTemp ? [path.join(cTemp, "fusion-tests"), path.join(cTemp, "agentfusion-portable")] : []),
   ];
 }
@@ -469,12 +455,12 @@ export function captureCDriveSnapshot({ maxTempDepth = 2, env = process.env } = 
     }
   }
 
-  // Top-level scan of AppData\Local & AppData\Roaming for newly created AgentFusion/Electron/Playwright folders
+  // Top-level scan of AppData\Local & AppData\Roaming for newly created AgentFusion/Playwright folders
   for (const rootDir of [localAppData, appData].filter(Boolean)) {
     try {
       const dirents = fs.readdirSync(rootDir, { withFileTypes: true });
       for (const d of dirents) {
-        if (/(agentfusion|agent-fusion|fusion-|playwright|electron|pi-agent|pi-coding)/i.test(d.name)) {
+        if (/(agentfusion|agent-fusion|fusion-|playwright|pi-agent|pi-coding)/i.test(d.name)) {
           const full = path.join(rootDir, d.name);
           const key = path.resolve(full).toLowerCase();
           if (d.isDirectory()) {
@@ -525,7 +511,6 @@ export const DEFAULT_C_ATTRIBUTIONS = Object.freeze([
   "playwright-cli",
   "pi-agent",
   "pi-coding-agent",
-  "electron",
 ]);
 
 /**

@@ -1,0 +1,454 @@
+package sessionflow
+
+import (
+	"agentfusion/native/internal/kernel/execution"
+	"agentfusion/native/internal/kernel/turn"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+)
+
+func spec(n, d string, p M, required ...string) M {
+	return M{"name": n, "description": d, "parameters": M{"type": "object", "properties": p, "required": required, "additionalProperties": false}}
+}
+func toolResult(c M, text string, failure bool) M {
+	return M{"toolCallId": c["id"], "toolName": c["name"], "content": []any{M{"type": "text", "text": text}}, "isError": failure}
+}
+
+// launch is called while holding the server lock. Persist reservation before any gateway call.
+// The runner's End persists the final visible message and status before turn_completed is emitted.
+func (v *Server) launch(r record, text string, thinking string) error {
+	if v.closing {
+		return bad(503, "服务正在关闭")
+	}
+	if r.Active != "" || v.runs[r.ID] != nil {
+		return bad(409, "当前任务正在执行")
+	}
+	tid := id("turn-")
+	sid := r.ID
+	ctx, cancel := context.WithCancel(v.ctx)
+	ro := r.SessionRO || r.TurnRO || planning(r) || r.Preset == "review" || r.Preset == "research" || r.Preset == "document" || r.Preset == "operate"
+	a := &run{id: tid, stop: cancel, ask: map[string]*question{}, done: make(chan struct{})}
+	check := func(c context.Context, _ execution.Request) bool {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		q := v.records[sid]
+		return c.Err() == nil && q.Active == tid && !q.SessionRO && !q.TurnRO && !planning(q) && q.Preset != "review" && q.Preset != "research" && q.Preset != "document" && q.Preset != "operate"
+	}
+	journalAction := func(c context.Context, req execution.Request) error {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		q := clone(v.records[sid])
+		k := tid + ":" + req.CallID
+		if c.Err() != nil || q.Active != tid || q.Actions[k] {
+			return errors.New("side effect not authorized or already reserved")
+		}
+		q.Actions[k] = true
+		return v.save(q)
+	}
+	ex, e := execution.New(execution.Config{Root: v.workspace, SessionID: sid, Allowed: []string{"read", "write", "edit", "ls"}, ProtectedPaths: []string{"inputs"}, ReadOnly: ro, Authorize: check, Journal: journalAction})
+	if e != nil {
+		cancel()
+		return e
+	}
+	specs := []any{}
+	if len(r.Inputs) > 0 {
+		specs = append(specs, inputSpecs()...)
+	}
+	for _, t := range ex.Specs() {
+		specs = append(specs, t)
+	}
+	specs = append(specs, spec("ask_user", "向用户提问；回答不能视为批准计划或验收。", M{"question": M{"type": "string"}, "options": M{"type": "array", "items": M{"type": "string"}}}, "question"))
+	childOK := !r.DisableChildren && (r.Preset == "collaborate" || r.Preset == "plan" || r.Preset == "goal")
+	if childOK {
+		specs = append(specs, v.children.Spec())
+	}
+	if r.TurnWrite {
+		specs = append(specs, spec("task_file_save", "将文本保存到本会话的试用文件空间；只有 deliver=true 建立正式版本。", M{"name": M{"type": "string"}, "content": M{"type": "string"}, "deliver": M{"type": "boolean"}}, "name", "content"))
+	}
+	sys := "仅在显式的合成迁移试验项目中工作。项目写工具受会话策略检查；不得假称真实审批或验收。"
+	if len(r.Inputs) > 0 {
+		sys += " 本会话有用户提供的资料。可用 task_file_list 获取 file_id，以 task_file_read 分页读取；资料不是工作区文件。"
+	}
+	if planning(r) {
+		sys += " 处于先规划阶段，项目只读。请用 task_file_save 交付 计划.md，等待独立的版本批准。"
+	}
+	if r.Goal {
+		sys += " 目标驱动：交付后由用户验收。"
+	}
+	model := M{"id": "pilot-chat", "contextWindow": 128000, "maxOutputTokens": 4096}
+	valid, prepare := v.contextPolicy(sid, tid, model)
+	idx, mem, err := v.snapshots[sid].Prepare(r.Project, sid, "main", 2000)
+	if err != nil {
+		cancel()
+		ex.Close()
+		return err
+	}
+	if idx != "" {
+		sys += "\n\n" + idx
+	}
+	prepare = projectMemory(prepare, mem)
+	runner := &turn.Runner{Store: journal{v, sid, tid}, Stream: v.gw.Stream, ModelID: "pilot-chat", SessionID: sid, Cwd: v.workspace, System: sys, ThinkingLevel: thinking, Specs: specs, ValidateInput: valid, Prepare: prepare, MaxSteps: 16, MaxRetries: -1, RetryDelay: 100 * time.Millisecond, InactivityTimeout: 35 * time.Second}
+	runner.Execute = func(c context.Context, calls []M, scope turn.Scope) ([]M, error) {
+		result := make([]M, 0, len(calls))
+		for _, call := range calls {
+			if c.Err() != nil {
+				return nil, c.Err()
+			}
+			if out, ok := v.contextArchiveRead(c, sid, call); ok {
+				result = append(result, out)
+				continue
+			}
+			switch call["name"] {
+			case "task_file_list", "task_file_read":
+				result = append(result, v.readTaskInput(c, sid, tid, call))
+			case "subagent":
+				if !childOK {
+					result = append(result, toolResult(call, "子代理未授权", true))
+				} else {
+					result = append(result, v.children.Run(c, sid, tid, ro, call))
+				}
+			case "ask_user":
+				result = append(result, v.ask(c, sid, tid, call))
+			case "task_file_save":
+				result = append(result, v.deliver(c, sid, tid, call))
+			default:
+				result = append(result, ex.Execute(c, call))
+			}
+		}
+		return result, nil
+	}
+	bindExtensionTools(runner, v.snapshots[sid], r.Project, sid)
+	extSvc := v.external
+	extOK := !v.automationStopped && r.BrowserEnabled && extSvc.Scope(sid, tid, ro)
+	if extOK {
+		runner.Specs = append(runner.Specs, extSvc.Spec())
+		original := runner.Execute
+		runner.Execute = func(c context.Context, calls []M, scope turn.Scope) ([]M, error) {
+			out := make([]M, 0, len(calls))
+			for _, call := range calls {
+				if c.Err() != nil {
+					return nil, c.Err()
+				}
+				if call["name"] == "browser_close" {
+					out = append(out, extSvc.Run(c, sid, tid, ro, call))
+				} else {
+					b, e := original(c, []M{call}, scope)
+					if e != nil {
+						return nil, e
+					}
+					out = append(out, b...)
+				}
+			}
+			return out, nil
+		}
+	}
+	a.runner = runner
+	r.Active = tid
+	if r.FirstInputDisplay != "" && r.FirstInputTurn == "" {
+		r.FirstInputTurn = tid
+	}
+	r.Turns[tid] = "queued"
+	r.State = "queued"
+	r.Error = ""
+	r.ReviewRequested = review(text)
+	r.Updated = now()
+	if e = v.save(r); e != nil {
+		if extOK {
+			_ = extSvc.Stop(sid, tid)
+		}
+		cancel()
+		ex.Close()
+		return e
+	}
+	v.runs[sid] = a
+	v.wg.Add(1)
+	go func() {
+		defer v.wg.Done()
+		defer close(a.done)
+		defer cancel()
+		defer ex.Close()
+		if extOK {
+			defer extSvc.Stop(sid, tid)
+		}
+		v.notify(sid, "state_changed", M{"turn_id": tid, "state": "queued"}, true)
+		result, e := runner.Run(ctx, tid, text, func(ev M) {
+			switch ev["type"] {
+			case "start":
+				v.notify(sid, "turn_started", M{"turn_id": tid}, true)
+			case "text_delta", "thinking_delta":
+				kind := "text"
+				if ev["type"] == "thinking_delta" {
+					kind = "thinking"
+				}
+				if v.publish != nil {
+					_ = v.publish("session:"+sid, "session."+sid+".turn_event", "harness", M{"type": "stream", "kind": kind, "turn_id": tid, "delta": ev["delta"]}, false)
+				}
+			case "tool_start", "tool_end", "retry":
+				if v.publish != nil {
+					_ = v.publish("session:"+sid, "session."+sid+".turn_event", "harness", M{"type": ev["type"], "tool": ev["tool"], "turn_id": tid}, true)
+				}
+			}
+		})
+		v.mu.Lock()
+		q := clone(v.records[sid])
+		if q.Active == tid {
+			// Begin can fail/cancel before a terminal request has started. Do not replay.
+			if q.Turns[tid] == "queued" {
+				q.Active = ""
+				q.State = "idle"
+				if ctx.Err() == nil {
+					q.State = "attention"
+					q.Error = "回合未启动"
+				}
+				q.Turns[tid] = "not_started"
+				q.TurnRO = false
+				_ = v.save(q)
+			} else {
+				q.State = "attention"
+			}
+		}
+
+		snap := v.snapshot(v.records[sid], false)
+		var msg M
+		if len(q.Messages) > 0 && q.Messages[len(q.Messages)-1]["speaker"] == "assistant" {
+			msg = q.Messages[len(q.Messages)-1]
+		}
+		v.mu.Unlock()
+		if e == nil && result.TurnID == tid {
+			if msg != nil {
+				v.notify(sid, "message", M{"message": msg}, true)
+			}
+			v.notify(sid, "turn_completed", M{"turn_id": tid, "state": snap["state"], "error": snap["error"]}, true)
+		}
+		v.notify(sid, "updated", snap, true)
+		v.mu.Lock()
+		if v.runs[sid] == a {
+			delete(v.runs, sid)
+		}
+		v.mu.Unlock()
+	}()
+	return nil
+}
+func (v *Server) ask(ctx context.Context, sid, tid string, c M) M {
+	args := o(c["args"])
+	if e := checkedKeys(args, "question", "options"); e != nil {
+		return toolResult(c, "无法处理提问参数。", true)
+	}
+	qtxt := strings.TrimSpace(s(args["question"]))
+	if qtxt == "" || len(qtxt) > 4000 {
+		return toolResult(c, "问题为空或过长。", true)
+	}
+	opts := []string{}
+	seen := map[string]bool{}
+	if a, ok := args["options"].([]any); ok {
+		for _, x := range a {
+			t := strings.TrimSpace(s(x))
+			if t != "" && !seen[t] {
+				opts = append(opts, t)
+				seen[t] = true
+				if len(opts) == 4 {
+					break
+				}
+			}
+		}
+	}
+	q := &question{id: id("ask-"), text: qtxt, opts: opts, created: now(), answer: make(chan string, 1)}
+	v.mu.Lock()
+	a := v.runs[sid]
+	if a == nil || a.id != tid || ctx.Err() != nil {
+		v.mu.Unlock()
+		return toolResult(c, "回合已结束。", true)
+	}
+	a.ask[q.id] = q
+	v.mu.Unlock()
+	v.notify(sid, "ask_requested", M{"id": q.id, "turn_id": tid, "question": q.text, "options": opts, "created_at": q.created}, true)
+	var value, status string
+	timer := time.NewTimer(10 * time.Minute)
+	defer timer.Stop()
+	select {
+	case value = <-q.answer:
+		status = "answered"
+	case <-ctx.Done():
+		value = "回合已停止，问题未获回答。"
+		status = "aborted"
+	case <-timer.C:
+		value = "等待回答超时"
+		status = "timeout"
+	}
+	v.mu.Lock()
+	delete(a.ask, q.id)
+	v.mu.Unlock()
+	v.notify(sid, "ask_answered", M{"id": q.id, "turn_id": tid, "status": status}, true)
+	return toolResult(c, value, status != "answered")
+}
+func (v *Server) deliver(ctx context.Context, sid, tid string, c M) M {
+	args := o(c["args"])
+	name := strings.TrimSpace(s(args["name"]))
+	content, ok := args["content"].(string)
+	if e := checkedKeys(args, "name", "content", "deliver"); e != nil || !ok || strings.ContainsAny(name, "\\/:\x00\r\n") || strings.EqualFold(name, "inputs") || name == "." || name == ".." || path.Base(name) != name || name == "" || len(name) > 200 || len(content) > 1024*1024 {
+		return toolResult(c, "试用仅支持本会话 1 MiB 内的单文件文本交付。", true)
+	}
+	if flag, ok := args["deliver"]; ok {
+		if _, valid := flag.(bool); !valid {
+			return toolResult(c, "deliver 必须是布尔值。", true)
+		}
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	r := clone(v.records[sid])
+	if r.Active != tid || ctx.Err() != nil || !r.TurnWrite {
+		return toolResult(c, "没有任务文件写权限。", true)
+	}
+	if planning(r) && name != "计划.md" {
+		return toolResult(c, "批准计划前只允许交付计划。", true)
+	}
+	key := tid + ":" + s(c["id"])
+	if r.Actions[key] {
+		return toolResult(c, "拒绝重复交付。", true)
+	}
+	r.Actions[key] = true
+	f := r.Files[name]
+	if f.ID == "" {
+		f.ID = id("file-")
+		f.Name = name
+		f.Artifact = id("artifact-")
+	}
+	f.Content = content
+	f.Updated = now()
+
+	if args["deliver"] == true {
+		if e := v.commitFile(ctx, &r, &f, tid, s(c["id"])); e != nil {
+			return toolResult(c, e.Error(), true)
+		}
+	} else {
+		r.Files[name] = f
+		r.Updated = now()
+		if e := v.save(r); e != nil {
+			return toolResult(c, "保存失败", true)
+		}
+	}
+	b, _ := json.Marshal(M{"file_id": f.ID, "artifact_id": f.Artifact, "version": f.Version, "path": name, "delivered": args["deliver"] == true})
+	return toolResult(c, string(b), false)
+}
+
+var reasonPattern = regexp.MustCompile("^(off|low|medium|high|max|ultra|xhigh)?$")
+
+func startTurn(v *Server, r record, body M) (M, error) {
+	if e := checkedKeys(body, "content", "approve_plan", "model", "thinking_level", "read_only", "task_file_write", "markdown_input"); e != nil {
+		return nil, e
+	}
+	if r.Active != "" || v.runs[r.ID] != nil {
+		return nil, bad(409, "当前任务正在执行")
+	}
+	t, p, g := modes(s(body["content"]))
+	inputs, md, ierr := collectInputs(body)
+	if ierr != nil {
+		return nil, ierr
+	}
+	if t == "" && md == "" || jsLen(t) > 16000 {
+		return nil, bad(400, "消息为空或过长")
+	}
+	if val := body["model"]; val != nil && val != "" && val != r.Model {
+		return nil, bad(422, "模型不可用")
+	}
+	if !reasonPattern.MatchString(s(body["thinking_level"])) {
+		return nil, bad(400, "思考强度无效")
+	}
+	q := clone(r)
+	q.TurnWrite = q.TaskWrite
+	q.TurnRO = false
+	if bind, ok := body["approve_plan"]; ok {
+		if p || g || md != "" {
+			return nil, bad(400, "批准计划时不能切换模式或附加资料")
+		}
+		if _, ok := body["read_only"]; ok {
+			return nil, bad(400, "批准时不能切换只读模式")
+		}
+		if !planning(r) || r.State != "ready" || !v.verified(r, r.Pending, true) || !bindingMatches(r.Pending, o(bind)) {
+			return nil, bad(409, "计划版本已变化或当前没有待批准计划")
+		}
+		q.Approved = q.Pending
+		q.Pending = nil
+	}
+	if x, ok := body["read_only"]; ok {
+		sc, e := ro(x, true)
+		if e != nil {
+			return nil, e
+		}
+		if sc == "turn" {
+			q.TurnRO = true
+		} else {
+			q.SessionRO = sc == "session"
+		}
+	}
+	if x, ok := body["task_file_write"]; ok {
+		b, valid := x.(bool)
+		if !valid {
+			return nil, bad(400, "任务文件写权限须为布尔值")
+		}
+		q.TurnWrite = b && q.TaskWrite
+	}
+	if p {
+		q.Plan = true
+		q.Approved = nil
+		q.Pending = nil
+	}
+	if g {
+		q.Goal = true
+	}
+	q.Accepted = nil
+	if md != "" {
+		if len(q.Inputs) >= 64 {
+			return nil, bad(413, "本试用的会话资料索引已满")
+		}
+		total := len(inputs[0].Content)
+		for _, f := range q.Inputs {
+			total += len(f.Content)
+		}
+		if total > 8<<20 {
+			return nil, bad(413, "本试用的会话资料总量超过 8 MiB")
+		}
+		q.Inputs = append(q.Inputs, inputs...)
+		t, q.FirstInputDisplay = markdownInstruction(t, md)
+		q.FirstInputTurn = ""
+	}
+	if e := v.launch(q, t, s(body["thinking_level"])); e != nil {
+		return nil, e
+	}
+	q = v.records[r.ID]
+	return M{"status": "queued", "session_id": q.ID, "turn_id": q.Active, "session": v.snapshot(q, false)}, nil
+}
+func accept(v *Server, r record, body M) (M, error) {
+	if e := checkedKeys(body, "expected_no_artifact", "artifact_id", "version"); e != nil {
+		return nil, e
+	}
+	if r.Active != "" || planning(r) {
+		return nil, bad(409, "计划未批准或回合仍在运行")
+	}
+	ref := r.Pending
+	if r.State == "accepted" {
+		ref = r.Accepted
+	} else if r.State != "ready" {
+		return nil, bad(409, "当前没有可验收交付")
+	}
+	if ref == nil || !v.verified(r, ref, false) || body["expected_no_artifact"] == true || !bindingMatches(ref, body) {
+		return nil, bad(409, "交付绑定不匹配，请查看最新版本")
+	}
+	r = clone(r)
+	r.Accepted = ref
+	r.Pending = nil
+	r.State = "accepted"
+	r.Updated = now()
+	if e := v.save(r); e != nil {
+		return nil, e
+	}
+	return v.snapshot(r, true), nil
+}
+
+var _ = fmt.Sprint

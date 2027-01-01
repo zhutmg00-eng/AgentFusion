@@ -1,7 +1,7 @@
 /**
  * Kernel P3 — TaskStore: durable task records on node:sqlite.
  *
- * Contract: docs/KERNEL_P2_P3_CONTRACT.md §P3 I1. Shared shapes (TaskRecord,
+ * Contract: docs/KERNEL.md. Shared shapes (TaskRecord,
  * TASK_STATUS, KernelUsage) come from ../contracts.js.
  *
  * Design notes:

@@ -58,7 +58,7 @@ type TimelineRow struct {
 // Equal reports whether two timeline rows represent the same renderable item.
 func (r TimelineRow) Equal(o TimelineRow) bool {
 	return r.Key == o.Key &&
-		r.Block == o.Block &&
+		r.Block.Equal(o.Block) &&
 		r.SourceBlockID == o.SourceBlockID &&
 		r.ChunkIndex == o.ChunkIndex &&
 		r.ChunkCount == o.ChunkCount &&

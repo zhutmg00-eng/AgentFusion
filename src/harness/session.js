@@ -18,7 +18,13 @@ import { detectGitBranch } from "../projects.js";
 import { restoreChildThinking } from "./kernel_backend.js";
 import { HarnessRunner } from "./runner.js";
 import { FileSpace } from "./files.js";
-import { DEFAULT_PRESET_KEY, getPreset, readOnlyDenyRule, taskFileWriteDenyRule } from "./presets.js";
+import { validateUserImages } from "./images.js";
+import { resolveMessageReferences } from "./references.js";
+import { TurnChangeTracker, summarizeTurnChangeRecord } from "./turn_changes.js";
+import { normalizeCriteriaList, normalizeEvidence, evaluateGoalChecklist } from "./goal_criteria.js";
+import { CONTRACT_STATUS, GOAL_CRITERION_STATUS } from "../kernel/contracts.js";
+import { ArtifactManager } from "../artifacts/index.js";
+import { DEFAULT_PRESET_KEY, getPreset, parseModeCommands, readOnlyDenyRule, taskFileWriteDenyRule } from "./presets.js";
 import { SUBAGENT_TOOL_NAME } from "./subagent.js";
 
 const log = createLogger("harness.session");
@@ -117,6 +123,9 @@ export class HarnessSession {
         ? "session"
         : false;
     }
+    // 兼容旧的单一 preset，两个开关可以叠加在同一会话上。
+    this.planMode = this.settings.plan_mode === true || this.presetKey === "plan";
+    this.goalMode = this.settings.goal_mode === true || this.presetKey === "goal";
     this._turnReadOnly = null;
     this._turnTaskFileWrite = null;
     // 已绑定项目目录不可用时的原路径（null = 可用 / 未绑定）。禁止悄悄切换目录：
@@ -128,6 +137,7 @@ export class HarnessSession {
       preset: this.presetKey,
       state,
       error: record.error || null,
+      ...(savedReview?.approved_plan ? { approved_plan: structuredClone(savedReview.approved_plan) } : {}),
       ...(savedReview?.pending_review ? { pending_review: structuredClone(savedReview.pending_review) } : {}),
       ...(savedReview?.accepted_review ? { accepted_review: structuredClone(savedReview.accepted_review) } : {}),
     };
@@ -156,6 +166,10 @@ export class HarnessSession {
     this._deltaBuffer = [];
     this._deltaTimer = null;
     this._deltaChars = 0;
+    // ask_user 的回合内挂起（06-interactive-paradigms.md §1）：随回合生灭、不落库——
+    // 服务重启时进行中回合本就转 interrupted，asks 是活跃回合状态而非持久数据。
+    this._pendingAsks = new Map();
+    this._waitingApprovals = new Set();
   }
 
   get state() {
@@ -376,7 +390,9 @@ export class HarnessSession {
       id: this.session_id,
       title: this.title,
       preset: this.presetKey,
-      preset_label: this.preset.label,
+      preset_label: [this.planMode && "先规划", this.goalMode && "目标驱动"].filter(Boolean).join(" · ") || this.preset.label,
+      plan_mode: this.planMode,
+      goal_mode: this.goalMode,
       project_id: this.project_id,
       state: this.state,
       error: this.error || null,
@@ -398,7 +414,316 @@ export class HarnessSession {
       project_unavailable: this.projectUnavailablePath || null,
       pending_review: this.settings.workbench?.pending_review || null,
       accepted_review: this.settings.workbench?.accepted_review || null,
+      pending_asks: this.pendingAsksView(),
+      plan_pending: this._planning() && this.state === "ready" && Boolean(this.settings.workbench.pending_review),
+      latest_turn_changes: this.latestTurnChangesSummary(),
+      goal_progress: this.goalProgressSummary(),
     };
+  }
+
+  _loadRawGoalChecklist() {
+    if (this._goalChecklistCache !== undefined) return this._goalChecklistCache;
+    const saved = this.store?.getHarnessGoalChecklist?.(this.session_id) || null;
+    this._goalChecklistCache = saved;
+    return saved;
+  }
+
+  _saveRawGoalChecklist(checklist) {
+    const saved = this.store?.saveHarnessGoalChecklist?.(this.session_id, checklist) || {
+      session_id: this.session_id,
+      ...checklist,
+    };
+    this._goalChecklistCache = saved;
+    return saved;
+  }
+
+  /** Live-evaluated Goal acceptance checklist (re-verifies artifact versions, source hashes & workspace revision). */
+  goalChecklistView() {
+    const raw = this._loadRawGoalChecklist();
+    if (!raw && !this.goalMode) return null;
+    const binding = this._resolveProjectBinding();
+    return evaluateGoalChecklist(raw, {
+      store: this.store,
+      projectRoot: binding.projectDir || null,
+      planning: this._planning(),
+    });
+  }
+
+  goalProgressSummary() {
+    const evaluated = this.goalChecklistView();
+    if (!evaluated) return null;
+    return {
+      contract_status: evaluated.contract_status,
+      plan_draft_only: evaluated.plan_draft_only,
+      total: evaluated.total,
+      passed: evaluated.passed,
+      failed: evaluated.failed,
+      blocked: evaluated.blocked,
+      pending: evaluated.pending,
+      stale: evaluated.stale,
+      label: evaluated.label,
+      all_passed: evaluated.all_passed,
+    };
+  }
+
+  setGoalCriteria(rawCriteria, { actor = "agent" } = {}) {
+    if (this._disposed) throw statusError("会话已关闭", 410);
+    const planning = this._planning();
+    const existing = this._loadRawGoalChecklist();
+    const binding = this._resolveProjectBinding();
+    const workspaceRevision = Number(existing?.workspace_revision) || 0;
+    const criteria = normalizeCriteriaList(rawCriteria, {
+      existing: existing?.criteria || [],
+      planning,
+      workspaceRevision,
+      turnId: this._activeTurnId || null,
+      projectRoot: binding.projectDir || null,
+      store: this.store,
+    });
+    const next = {
+      contract_status: planning ? CONTRACT_STATUS.DRAFT : (existing?.contract_status === CONTRACT_STATUS.DRAFT ? CONTRACT_STATUS.AGREED : (existing?.contract_status || CONTRACT_STATUS.AGREED)),
+      plan_artifact_id: existing?.plan_artifact_id || this.settings.workbench?.approved_plan?.artifact_id || null,
+      plan_version: existing?.plan_version ?? this.settings.workbench?.approved_plan?.version ?? null,
+      workspace_revision: workspaceRevision,
+      criteria,
+      updated_at: Date.now(),
+    };
+    this._saveRawGoalChecklist(next);
+    const evaluated = this.goalChecklistView();
+    void this._publish("goal_updated", { actor, checklist: evaluated });
+    void this._publish("updated", this.summary(), "server");
+    return evaluated;
+  }
+
+  updateGoalCriterion(criterionId, patch = {}, { actor = "agent" } = {}) {
+    if (this._disposed) throw statusError("会话已关闭", 410);
+    const id = String(criterionId || "").trim();
+    if (!id) throw statusError("请指定验收标准 ID（criterion_id）", 400);
+    const existing = this._loadRawGoalChecklist();
+    if (!existing || !Array.isArray(existing.criteria)) {
+      throw statusError("当前会话尚未设定验收标准，请先调用 set_criteria 设定标准", 404);
+    }
+    const idx = existing.criteria.findIndex((c) => String(c.id) === id);
+    if (idx < 0) throw statusError(`找不到验收标准：${id}`, 404);
+
+    const planning = this._planning();
+    const requestedStatus = patch.status !== undefined ? String(patch.status).trim().toLowerCase() : existing.criteria[idx].status;
+    if (planning && (requestedStatus === GOAL_CRITERION_STATUS.PASSED || (Array.isArray(patch.evidence) && patch.evidence.length > 0))) {
+      throw statusError("计划批准前仅允许拟定验收标准，不能标记通过或提交执行证据。", 409);
+    }
+    if (!Object.values(GOAL_CRITERION_STATUS).includes(requestedStatus)) {
+      throw statusError("status 须为 pending、passed、failed 或 blocked", 400);
+    }
+
+    const binding = this._resolveProjectBinding();
+    const workspaceRevision = Number(existing.workspace_revision) || 0;
+    const now = Date.now();
+    const prev = existing.criteria[idx];
+    const nextEvidence = patch.evidence !== undefined
+      ? (Array.isArray(patch.evidence) ? patch.evidence : []).map((ev) => normalizeEvidence(ev, {
+          workspaceRevision,
+          turnId: this._activeTurnId || null,
+          projectRoot: binding.projectDir || null,
+          store: this.store,
+          now,
+        }))
+      : (prev.evidence || []);
+    const nextDescription = patch.description !== undefined
+      ? String(patch.description).trim().slice(0, 400)
+      : prev.description;
+    if (!nextDescription) throw statusError("验收标准描述不能为空", 400);
+
+    const updatedItem = {
+      ...prev,
+      description: nextDescription,
+      status: planning ? GOAL_CRITERION_STATUS.PENDING : requestedStatus,
+      reason: patch.reason !== undefined ? String(patch.reason).trim().slice(0, 400) : (requestedStatus === GOAL_CRITERION_STATUS.PASSED ? "" : prev.reason || ""),
+      evidence: planning ? [] : nextEvidence,
+      manual_stale: false,
+      stale_reason: "",
+      verified_at: !planning && requestedStatus === GOAL_CRITERION_STATUS.PASSED && nextEvidence.length ? now : prev.verified_at ?? null,
+      updated_at: now,
+    };
+
+    const nextCriteria = [...existing.criteria];
+    nextCriteria[idx] = updatedItem;
+    this._saveRawGoalChecklist({ ...existing, criteria: nextCriteria, updated_at: now });
+    const evaluated = this.goalChecklistView();
+    void this._publish("goal_updated", { actor, criterion_id: id, checklist: evaluated });
+    void this._publish("updated", this.summary(), "server");
+    return evaluated;
+  }
+
+  revalidateGoalCriterion(criterionId, { reason = "已请求重新验证" } = {}) {
+    if (this._disposed) throw statusError("会话已关闭", 410);
+    const id = String(criterionId || "").trim();
+    const existing = this._loadRawGoalChecklist();
+    if (!existing || !Array.isArray(existing.criteria)) {
+      throw statusError("当前会话没有验收标准", 404);
+    }
+    const idx = existing.criteria.findIndex((c) => String(c.id) === id);
+    if (idx < 0) throw statusError(`找不到验收标准：${id}`, 404);
+    const now = Date.now();
+    const prev = existing.criteria[idx];
+    const staleReason = String(reason || "已请求重新验证").trim().slice(0, 300);
+    const nextCriteria = [...existing.criteria];
+    nextCriteria[idx] = {
+      ...prev,
+      manual_stale: true,
+      stale_reason: staleReason,
+      evidence: (prev.evidence || []).map((ev) => ({ ...ev, invalidated_at: now, stale_reason: staleReason })),
+      updated_at: now,
+    };
+    this._saveRawGoalChecklist({ ...existing, criteria: nextCriteria, updated_at: now });
+    const evaluated = this.goalChecklistView();
+    void this._publish("goal_updated", { actor: "user", criterion_id: id, checklist: evaluated });
+    void this._publish("updated", this.summary(), "server");
+    return evaluated;
+  }
+
+  _onWorkspaceMutated(_info) {
+    const existing = this._loadRawGoalChecklist();
+    if (!existing) return;
+    const next = {
+      ...existing,
+      workspace_revision: (Number(existing.workspace_revision) || 0) + 1,
+      updated_at: Date.now(),
+    };
+    this._saveRawGoalChecklist(next);
+  }
+
+  async _handleGoalToolAction(params = {}) {
+    const action = String(params.action || "").trim().toLowerCase();
+    if (action === "get") {
+      return this.goalChecklistView() || evaluateGoalChecklist(null, { planning: this._planning() });
+    }
+    if (action === "set_criteria") {
+      return this.setGoalCriteria(params.criteria, { actor: "agent" });
+    }
+    if (action === "update_item") {
+      return this.updateGoalCriterion(params.criterion_id, params, { actor: "agent" });
+    }
+    if (action === "mark_stale") {
+      return this.revalidateGoalCriterion(params.criterion_id, { reason: params.reason || "证据已过期，需重新验证" });
+    }
+    throw statusError(`未知 action：${params.action}（可选 get / set_criteria / update_item / mark_stale）`, 400);
+  }
+
+  latestTurnChangesSummary() {
+    try {
+      if (this._latestTurnChanges === undefined) {
+        this._latestTurnChanges = this.store?.getLatestHarnessTurnChanges?.(this.session_id) || null;
+      }
+      const latest = this._latestTurnChanges;
+      if (!latest) return null;
+      return {
+        turn_id: latest.turn_id,
+        capture_status: latest.capture_status,
+        summary_state: latest.summary_state,
+        controlled_count: latest.controlled_count,
+        unattributed_count: latest.unattributed_count,
+        warnings: latest.warnings || [],
+        turn_status: latest.turn_status,
+        is_git: Boolean(latest.is_git),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  turnChangesView({ limit = 20 } = {}) {
+    try {
+      const list = this.store?.listHarnessTurnChanges?.(this.session_id, { limit }) || [];
+      return list.map((rec) => summarizeTurnChangeRecord(rec));
+    } catch {
+      return [];
+    }
+  }
+
+  _planning() {
+    return this.planMode && !this.settings.workbench.approved_plan;
+  }
+
+  // 批准针对用户看到的正式计划。任务文件可能在交付后被改成草稿，版本号相同也要核对内容。
+  _currentPlan(binding) {
+    if (!binding?.file_id) return false;
+    const artifact = this.store.getArtifact(binding.artifact_id);
+    if (artifact?.status !== "active" || artifact.current_version !== binding.version ||
+        artifact.session_id !== this.session_id || artifact.file_id !== binding.file_id ||
+        (artifact.project_id || null) !== this.project_id) return false;
+    const version = this.store.getArtifactVersion(binding.artifact_id, binding.version);
+    const file = this.fileSpace.get(binding.file_id);
+    if (file?.path !== "计划.md" || !version?.content_hash) return false;
+    try {
+      const bytes = fs.readFileSync(this.fileSpace.absPath(file.path).abs);
+      return crypto.createHash("sha256").update(bytes).digest("hex") === version.content_hash;
+    } catch {
+      return false;
+    }
+  }
+
+  /* ------------------------------------------------------------------- ask */
+
+  /** 当前挂起中的用户提问（快照/广播字段）。 */
+  pendingAsksView() {
+    if (!this._pendingAsks.size) return [];
+    const out = [];
+    for (const [id, entry] of this._pendingAsks) {
+      out.push({ id, question: entry.question, options: [...entry.options], created_at: entry.createdAt });
+    }
+    return out;
+  }
+
+  /**
+   * ask_user 工具的挂起点（06-interactive-paradigms.md §1）：注册提问、广播事件、
+   * 返回等待用户回答的 Promise。答案由 answerAsk() 注入；超时/停止/销毁统一收口。
+   */
+  _handleAsk({ question, options = [], signal } = {}) {
+    if (this._disposed || signal?.aborted || this._abortController?.signal.aborted) {
+      return Promise.resolve({ status: "aborted", text: "本轮已停止，问题未获回答。" });
+    }
+    const text = String(question ?? "").trim();
+    if (!text) return Promise.resolve({ status: "invalid", text: "问题不能为空" });
+    const opts = [...new Set((Array.isArray(options) ? options : [])
+      .map((o) => String(o ?? "").trim()).filter(Boolean))].slice(0, 4);
+    const id = `ask-${crypto.randomUUID()}`;
+    const createdAt = nowIso();
+    const timeoutMs = Math.max(1000, Number(this.approvalTimeoutMs) || 10 * 60_000);
+    return new Promise((resolveAsk) => {
+      const abort = () => finish("aborted", "本轮已停止，问题未获回答。");
+      const finish = (status, text) => {
+        if (!this._pendingAsks.delete(id)) return;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+        this._resetWatchdog?.();
+        void this._publish("ask_answered", { id, status });
+        resolveAsk({ status, text });
+      };
+      const timer = setTimeout(() => finish("timeout", "用户未回应（等待超时）。请基于现有信息收尾，或说明缺少哪些确认。"), timeoutMs);
+      this._pendingAsks.set(id, { question: text, options: opts, createdAt, finish });
+      signal?.addEventListener("abort", abort, { once: true });
+      this._resetWatchdog?.();
+      void this._publish("ask_requested", { id, question: text, options: opts, created_at: createdAt });
+    });
+  }
+
+  /**
+   * 用户回答一条挂起的提问（POST /api/sessions/:id/asks/:askId/answer）。
+   * 返回 answered 的提问对象；不存在或已回答返回 null（端点转 404/409）。
+   */
+  answerAsk(askId, text) {
+    const id = String(askId ?? "").trim();
+    const answer = String(text ?? "").trim();
+    if (!id || !answer) return null;
+    const entry = this._pendingAsks.get(id);
+    if (!entry) return null;
+    entry.finish("answered", answer);
+    return { id, question: entry.question, options: [...entry.options], created_at: entry.createdAt, answer };
+  }
+
+  /** 停止/销毁时把挂起的提问统一收口，避免工具 Promise 悬空。 */
+  _settleAsks(text) {
+    for (const entry of this._pendingAsks.values()) entry.finish("aborted", text);
   }
 
   /**
@@ -493,6 +818,8 @@ export class HarnessSession {
       messages: this.messages,
       subruns: Array.from(this.subruns.values()).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))),
       files: this.filesView(),
+      turn_changes: this.turnChangesView({ limit: 10 }),
+      goal_checklist: this.goalChecklistView(),
       subagents: {
         enabled: this.preset.allowSubagents !== false,
         allowed: this.preset.allowSubagents === false ? [] : (this.preset.subagents ? [...this.preset.subagents] : null),
@@ -649,9 +976,9 @@ export class HarnessSession {
       : null;
     // 新客户端省略 preset（settings.promptless）→ 不注入默认任务话术（01-natural-dialog §03
     // 迁移原则：服务端逐步移除默认话术；旧客户端显式传 preset 与旧会话保持原样）。
-    const preset = this.settings.promptless === true && this.preset.key === DEFAULT_PRESET_KEY
-      ? { ...this.preset, prompt: "" }
-      : this.preset;
+    const omitPresetPrompt = ["plan", "goal"].includes(this.presetKey) ||
+      (this.settings.promptless === true && this.preset.key === DEFAULT_PRESET_KEY);
+    const preset = omitPresetPrompt ? { ...this.preset, prompt: "" } : this.preset;
     const scope = this.readOnlyScope();
     const options = {
       engine: this.engine,
@@ -685,12 +1012,31 @@ export class HarnessSession {
       ],
       allowSubagents: preset.allowSubagents !== false && this.settings.subagents_enabled !== false,
       subagents: preset.subagents || null,
-      allowBrowser: this.settings.allow_browser !== undefined ? Boolean(this.settings.allow_browser) : Boolean(preset.allowBrowser),
+      allowBrowser: this.settings.allow_browser === true,
       allowComputer: this.settings.allow_computer !== undefined ? Boolean(this.settings.allow_computer) : Boolean(preset.allowComputer),
       allowTaskFileWrite: this._effectiveAllowTaskFileWrite(),
       runnerKey: "main",
       approvalContext: { roomId: this.session_id, botId: "main" },
+      // ask_user 工具挂到 session 的提问注册点（tools.js askUserTools）。
+      onAsk: (payload) => this._handleAsk(payload),
+      // AF04: goal_criteria 工具与上下文挂起点。
+      onGoalAction: (params) => this._handleGoalToolAction(params),
+      getGoalChecklist: () => this.goalChecklistView(),
+      // runner 跨回合复用，每次重建系统提示时再取当前阶段。
+      modePrompt: () => {
+        if (this._planning()) {
+          return [getPreset("plan").prompt, this.goalMode
+            ? "目标驱动也已开启。当前仅在计划中明确目标与可验证的验收标准，并可用 goal_criteria(action=\"set_criteria\") 保存草稿标准；批准前不可标记通过或开始执行，批准后再迭代验证。" : ""].join("\n");
+        }
+        const plan = this.settings.workbench.approved_plan;
+        return [
+          this.planMode && plan && `执行阶段：用户已批准《计划.md》v${plan.version}（file_id=${plan.file_id}）。读取并按计划执行，遵守本轮权限，完成后用 task_file_save(deliver=true) 正式交付结果。`,
+          this.goalMode && getPreset("goal").prompt,
+        ].filter(Boolean).join("\n");
+      },
       onApprovalRequested: (request, detail) => {
+        this._waitingApprovals.add(request.id);
+        this._resetWatchdog?.();
         void this._publish("approval_requested", {
           id: request?.id,
           status: request?.status,
@@ -699,6 +1045,8 @@ export class HarnessSession {
         });
       },
       onApprovalResolved: (info) => {
+        this._waitingApprovals.delete(info.requestId);
+        this._resetWatchdog?.();
         void this._publish("approval_resolved", info);
       },
     };
@@ -708,18 +1056,37 @@ export class HarnessSession {
 
   /* ------------------------------------------------------------------ say */
 
+  setModel(modelId) {
+    const next = modelId ? String(modelId).trim() : null;
+    if (this.model === next) return;
+    this.model = next;
+    try {
+      this.store?.patchHarnessSession?.(this.session_id, { model: this.model });
+    } catch (err) {
+      log.warn("persist session model failed:", err?.message || err);
+    }
+    if (this._runner && !this.busy) {
+      try { this._runner.dispose?.(); } catch { /* ignore */ }
+      this._runner = null;
+    }
+    void this._publish("updated", this.summary(), "server");
+  }
+
   /**
    * 发送一条消息并排队执行一个回合。
    * @param {object} input
    * @param {"user"|"assistant"} [input.speaker]
    * @param {string} input.content 消息正文
    * @param {string} [input.markdown] 长文本（保存为任务文件后按 file_id 读取）
+   * @param {Array<object>} [input.images] 已校验或待校验的图片附件（AF01）
+   * @param {string} [input.imagePolicy] "require_vision" | "strip_images"
+   * @param {string} [input.model] 切换本次及会话使用的模型
    * @param {string} [input.thinkingLevel] 本轮思考强度
    * @param {false|"turn"|"session"} [input.readOnly] 只读范围：
    *   "turn" 只约束本回合（回合结束自动失效）、"session" 持久化到会话设置。
    *   应用自身保存这条消息不受只读影响（保存消息与标题和代理写文件分开管理）。
    */
-  async say({ speaker = "user", content, markdown, thinkingLevel, readOnly, taskFileWrite } = {}) {
+  async say({ speaker = "user", content, markdown, images = [], imagePolicy = "require_vision", references = [], confirmStale = false, resolvedReferences = null, model, thinkingLevel, readOnly, taskFileWrite, approvePlan } = {}) {
     if (this._disposed) throw statusError("会话已关闭", 410);
     if (
       readOnly !== undefined && readOnly !== null &&
@@ -731,30 +1098,110 @@ export class HarnessSession {
     if (taskFileWrite !== undefined && typeof taskFileWrite !== "boolean") {
       throw statusError("task_file_write 须为布尔值", 400);
     }
-    const text = String(content ?? "").trim();
-    if (!text && !markdown) throw statusError("content is required", 400);
+    const stripImages = imagePolicy === "strip_images";
+    const validatedImages = !stripImages && Array.isArray(images) && images.length > 0
+      ? (images.every((img) => img && Buffer.isBuffer(img.buffer) && typeof img.base64 === "string")
+          ? images
+          : validateUserImages(images))
+      : [];
+    const refBundle = resolvedReferences
+      ? resolvedReferences
+      : resolveMessageReferences(references, {
+          project: this.resolveProject(),
+          session: this,
+          artifactManager: this.store ? new ArtifactManager({ store: this.store }) : null,
+          confirmStale: Boolean(confirmStale),
+        });
+    const metaReferences = refBundle?.metaReferences || [];
+    const refPromptBlock = refBundle?.promptBlock || "";
+    const modes = speaker === "user" ? parseModeCommands(content) : { text: String(content ?? "").trim() };
+    const { text } = modes;
+    if ((modes.plan || modes.goal) && approvePlan !== undefined) throw statusError("批准计划时不能同时切换任务模式", 400);
+    if ((modes.plan || modes.goal) && !text && !markdown && !validatedImages.length && !metaReferences.length) throw statusError("请在命令后输入任务内容。", 400);
+    if (!text && !markdown && !validatedImages.length && !metaReferences.length) throw statusError("content is required", 400);
     if (this.busy) throw statusError("任务正在执行，请等当前回合结束", 409);
+
+    let approved = null;
+    if (approvePlan !== undefined) {
+      const pending = this.settings.workbench.pending_review;
+      if (!this._planning() || this.state !== "ready" || !pending ||
+          approvePlan?.artifact_id !== pending.artifact_id || approvePlan?.version !== pending.version ||
+          !this._currentPlan(pending)) {
+        throw statusError("计划已变化或当前没有待批准计划，请刷新并查看最新计划。", 409);
+      }
+      if (markdown || validatedImages.length || metaReferences.length || readOnly !== undefined) throw statusError("批准计划时不能同时附加资料或改变只读策略", 400);
+      approved = { artifact_id: pending.artifact_id, version: pending.version, file_id: pending.file_id };
+    }
 
     let instruction = text;
     let display = text;
-    if (markdown) {
-      // Reserve this turn across the asynchronous file_saved notification.
+    const savedImageMeta = [];
+    const imageBlocks = [];
+    if (markdown || validatedImages.length) {
+      // Reserve this turn across asynchronous file_saved notifications.
       this._savingMarkdown = true;
       try {
-        const file = await this.fileSpace.save({
-          name: `inputs/${crypto.randomUUID()}/长文本.md`,
-          content: markdown, description: "输入的长文本", tags: ["input"], actor: "user",
-        });
-        if (this._disposed) throw statusError("会话已关闭", 410);
-        display = [text, `长文本.md · ${file.file_id}`].filter(Boolean).join("\n\n");
-        const purpose = text ? "这是本轮附带的资料。" : "这是本轮的完整用户输入。";
-        instruction = [text, `${purpose}请用 task_file_read 读取长文本.md（file_id: ${file.file_id}），按 next 分页读完再处理。`]
-          .filter(Boolean).join("\n\n");
+        if (markdown) {
+          const file = await this.fileSpace.save({
+            name: `inputs/${crypto.randomUUID()}/长文本.md`,
+            content: markdown, description: "输入的长文本", tags: ["input"], actor: "user",
+          });
+          if (this._disposed) throw statusError("会话已关闭", 410);
+          display = [text, `长文本.md · ${file.file_id}`].filter(Boolean).join("\n\n");
+          const purpose = text ? "这是本轮附带的资料。" : "这是本轮的完整用户输入。";
+          instruction = [text, `${purpose}请用 task_file_read 读取长文本.md（file_id: ${file.file_id}），按 next 分页读完再处理。`]
+            .filter(Boolean).join("\n\n");
+        }
+        for (const img of validatedImages) {
+          const saved = await this.fileSpace.save({
+            name: `inputs/images/${crypto.randomBytes(4).toString("hex")}-${img.name}`,
+            bytes: img.buffer,
+            description: `用户图片附件（${img.width}×${img.height}）`,
+            tags: ["input", "image"],
+            actor: "user",
+          });
+          if (this._disposed) throw statusError("会话已关闭", 410);
+          savedImageMeta.push({
+            file_id: saved.file_id,
+            name: img.name,
+            path: saved.path,
+            mime_type: img.mimeType,
+            bytes: img.bytes,
+            width: img.width,
+            height: img.height,
+            sha256: img.sha256,
+            sent_to_model: true,
+          });
+          imageBlocks.push({
+            type: "image",
+            data: img.base64,
+            mimeType: img.mimeType,
+            width: img.width,
+            height: img.height,
+          });
+        }
       } finally {
         this._savingMarkdown = false;
       }
     }
-    // 校验与长文本落盘全部通过后才落定本轮 / 会话权限，失败绝不泄漏或污染后续回合。
+    if (!display && savedImageMeta.length) {
+      display = savedImageMeta.length === 1
+        ? `[图片] ${savedImageMeta[0].name}`
+        : `[图片] ${savedImageMeta.length} 张图片`;
+    }
+    if (!display && metaReferences.length) {
+      display = metaReferences.map((r) => `@${r.label}`).join(" ");
+    }
+    if (refPromptBlock) {
+      instruction = [instruction, refPromptBlock].filter(Boolean).join("\n\n");
+    }
+    if (!instruction && imageBlocks.length) {
+      instruction = "请查看附带的图片并按用户意图回复。";
+    }
+    if (model && String(model).trim() && String(model).trim() !== this.model) {
+      this.setModel(String(model).trim());
+    }
+    // 校验与长文本/图片落盘全部通过后才落定本轮 / 会话权限，失败绝不泄漏或污染后续回合。
     if (readOnly === "session") {
       this.settings.read_only = "session";
       if (typeof taskFileWrite === "boolean") this.settings.task_file_write = this.preset.allowTaskFileWrite !== false && taskFileWrite;
@@ -773,22 +1220,68 @@ export class HarnessSession {
         }
       }
     }
-    const turnReadOnly = readOnly === "turn" ? "turn" : null;
+    // 普通追问（含修改计划）仍处于规划阶段，只有版本匹配的显式批准才能开始执行。
+    const turnReadOnly = readOnly === "turn" || modes.plan || (this._planning() && !approved) ? "turn" : null;
     const turnTaskFileWrite = taskFileWrite === false ? false : null;
     this._turnReadOnly = turnReadOnly;
     this._turnTaskFileWrite = turnTaskFileWrite;
 
+    const userMeta = {};
+    if (savedImageMeta.length) userMeta.images = savedImageMeta;
+    if (metaReferences.length) userMeta.references = metaReferences;
     const message = this.store.appendHarnessMessage(this.session_id, {
       speaker,
       content: display,
       kind: speaker === "user" ? "user" : speaker,
+      ...(Object.keys(userMeta).length ? { meta: userMeta } : {}),
     });
+    // 消息写入成功后才持久化开关。已经执行过的会话可用 /plan 发起新一轮规划。
+    if (modes.goal) this.goalMode = this.settings.goal_mode = true;
+    if (modes.plan) {
+      if (!this._planning()) {
+        delete this.settings.workbench.approved_plan;
+        this.settings.workbench.pending_review = null;
+        // Re-entering planning invalidates prior execution evidence on Goal checklist
+        const existingGoal = this._loadRawGoalChecklist();
+        if (existingGoal) {
+          const now = Date.now();
+          this._saveRawGoalChecklist({
+            ...existingGoal,
+            contract_status: CONTRACT_STATUS.DRAFT,
+            criteria: (existingGoal.criteria || []).map((c) => ({
+              ...c,
+              status: GOAL_CRITERION_STATUS.PENDING,
+              manual_stale: Boolean(c.evidence?.length),
+              stale_reason: c.evidence?.length ? "已重新进入规划阶段，需在计划批准后重新验证" : "",
+              updated_at: now,
+            })),
+            updated_at: now,
+          });
+        }
+      }
+      this.planMode = this.settings.plan_mode = true;
+    }
+    if (approved) {
+      this.settings.workbench.approved_plan = approved;
+      this.settings.workbench.pending_review = null;
+      const existingGoal = this._loadRawGoalChecklist();
+      if (existingGoal) {
+        this._saveRawGoalChecklist({
+          ...existingGoal,
+          contract_status: CONTRACT_STATUS.AGREED,
+          plan_artifact_id: approved.artifact_id,
+          plan_version: approved.version,
+          updated_at: Date.now(),
+        });
+        void this._publish("goal_updated", { actor: "user", checklist: this.goalChecklistView() });
+      }
+    }
     this.messages.push(message);
     this.last_message_at = message.ts;
     this.updated_at = message.ts;
     void this._publish("message", { message });
     if (speaker === "user") this._notifyAux("onUserMessageSaved", this, this._titleTurn(message, text, markdown));
-    this._enqueueTurn({ instruction, thinkingLevel, userText: text, userMessageSeq: message.seq, turnReadOnly, turnTaskFileWrite });
+    this._enqueueTurn({ instruction, images: imageBlocks, thinkingLevel, userText: text, userMessageSeq: message.seq, turnReadOnly, turnTaskFileWrite });
     return { status: "accepted", session_id: this.session_id, message };
   }
 
@@ -817,13 +1310,13 @@ export class HarnessSession {
     return { seq: message.seq, text: String(text ?? ""), ...(pasted ? { pastedText: pasted } : {}), attachmentNames };
   }
 
-  _enqueueTurn({ instruction, thinkingLevel, userText = "", userMessageSeq = null, turnReadOnly = null, turnTaskFileWrite = null }) {
+  _enqueueTurn({ instruction, images = [], thinkingLevel, userText = "", userMessageSeq = null, turnReadOnly = null, turnTaskFileWrite = null }) {
     if (this._disposed) return this._queue;
     this._persistState("queued", null);
     void this._publish("state_changed", { state: "queued", error: null });
     void this._publish("updated", this.summary(), "server");
     this._queue = this._queue
-      .then(() => this._runTurn({ instruction, thinkingLevel, userText, userMessageSeq, turnReadOnly, turnTaskFileWrite }))
+      .then(() => this._runTurn({ instruction, images, thinkingLevel, userText, userMessageSeq, turnReadOnly, turnTaskFileWrite }))
       .catch((err) => {
         if (this._disposed) return;
         log.error("turn queue failed", err?.stack || err);
@@ -854,6 +1347,8 @@ export class HarnessSession {
 
   abort(reason = "已手动停止") {
     if (!this.busy) return false;
+    // 先收口挂起的提问再中止回合（06-interactive-paradigms.md §1 停止语义）。
+    this._settleAsks("用户已停止本轮，问题未获回答。");
     if (!this._abortController || this._abortController.signal.aborted) return false;
     try {
       this._abortController.abort(new Error(reason));
@@ -1018,7 +1513,7 @@ export class HarnessSession {
     this._publishEphemeral({ type, ...rest, turn_id: turnId });
   }
 
-  async _runTurn({ instruction, thinkingLevel, userText = "", userMessageSeq = null, turnReadOnly = null, turnTaskFileWrite = null }) {
+  async _runTurn({ instruction, images = [], thinkingLevel, userText = "", userMessageSeq = null, turnReadOnly = null, turnTaskFileWrite = null }) {
     if (this._disposed) return;
     this._turnReadOnly = turnReadOnly;
     this._turnTaskFileWrite = turnTaskFileWrite;
@@ -1049,6 +1544,8 @@ export class HarnessSession {
       if (now - lastTouchMs < touchWindow) return;
       lastTouchMs = now;
       if (idleTimer) clearTimeout(idleTimer);
+      // 人工等待由提问和审批各自的 TTL 限制。最后一条处理完再重新计算空闲时间。
+      if (this._pendingAsks.size || this._waitingApprovals.size) return;
       idleTimer = setTimeout(() => {
         this._turnTimedOut = true;
         try {
@@ -1059,7 +1556,8 @@ export class HarnessSession {
       }, watchdogMs);
       idleTimer.unref?.();
     };
-    touch();
+    this._resetWatchdog = () => { lastTouchMs = -Infinity; touch(); };
+    this._resetWatchdog();
 
     let result = null;
     let thrown = null;
@@ -1068,8 +1566,22 @@ export class HarnessSession {
     const turnDeliveries = [];
     const skillsUsedThisTurn = new Set();
     let runner = null;
+    const bindingBeforeTurn = this._resolveProjectBinding();
+    let changeTracker = null;
     try {
       runner = this.ensureRunner();
+      const effectiveRoot = bindingBeforeTurn.projectDir || (bindingBeforeTurn.projectUnavailable ? null : (runner?.cwd || null));
+      changeTracker = new TurnChangeTracker({
+        sessionId: this.session_id,
+        turnId,
+        projectId: this.project_id || null,
+        projectRoot: effectiveRoot,
+        cwd: bindingBeforeTurn.projectUnavailable ? null : (runner?.cwd || null),
+      }).begin();
+      if (bindingBeforeTurn.projectUnavailable) {
+        changeTracker.captureIncomplete = true;
+        changeTracker.warnings.push(`项目目录不可用（${bindingBeforeTurn.projectUnavailable}），无法完整捕获项目改动`);
+      }
       if (runner) {
         const scope = this.readOnlyScope();
         runner.setReadOnly?.(scope || false);
@@ -1078,11 +1590,14 @@ export class HarnessSession {
       }
       result = await runner.run({
         prompt: instruction,
+        images,
         signal: controller.signal,
         thinkingLevel,
         strictThinkingLevel: thinkingLevel !== undefined && thinkingLevel !== "off",
         turnId,
         messageSeq: userMessageSeq,
+        changeTracker,
+        onWorkspaceMutated: (info) => this._onWorkspaceMutated?.(info),
         onArtifactDelivered: (delivery) => {
           if (delivery?.artifact_id && Number(delivery?.version) >= 1) {
             turnDeliveries.push(delivery);
@@ -1101,6 +1616,9 @@ export class HarnessSession {
     } catch (err) {
       thrown = errorMessage(err);
     } finally {
+      this._resetWatchdog = null;
+      this._waitingApprovals.clear();
+      this._settleAsks("本轮已结束，问题未获回答。");
       if (idleTimer) clearTimeout(idleTimer);
       if (this._abortController === controller) {
         this._abortController = null;
@@ -1135,7 +1653,12 @@ export class HarnessSession {
     const errorText = aborted
       ? (result?.error || (this._turnTimedOut ? `执行超时（${Math.round(watchdogMs / 1000)} 秒没有进展）` : "已手动停止"))
       : (failed ? rawError : null);
+    // 规划阶段仅把正式交付且未被覆盖的计划送审。普通追问不影响仍然有效的计划。
+    const latestDelivery = this._planning()
+      ? turnDeliveries.findLast((delivery) => this._currentPlan(delivery))
+      : turnDeliveries.at(-1);
     const stateAfter = this._stateAfterTurn({
+      latestDelivery,
       userStopped,
       aborted,
       failed,
@@ -1144,8 +1667,7 @@ export class HarnessSession {
       skillsUsed: skillsUsedThisTurn,
     });
     // BUG-11：进入待验收时严格绑定本轮最新正式交付的 (artifact_id, version)。
-    if (stateAfter === "ready" && turnDeliveries.length > 0) {
-      const latestDelivery = turnDeliveries.at(-1);
+    if (stateAfter === "ready" && latestDelivery) {
       this.settings.workbench = {
         ...(this.settings.workbench || {}),
         pending_review: {
@@ -1163,11 +1685,29 @@ export class HarnessSession {
         },
         accepted_review: null,
       };
+    } else if (this._planning()) {
+      if (stateAfter !== "ready") this.settings.workbench.pending_review = null;
     } else if (turnDeliveries.length > 0 && this.settings.workbench?.pending_review) {
       // 非审阅回合更新了同一产物版本，旧待验收绑定失效。
       const pending = this.settings.workbench.pending_review;
       if (turnDeliveries.some((d) => d.artifact_id === pending.artifact_id)) {
         this.settings.workbench = { ...(this.settings.workbench || {}), pending_review: null };
+      }
+    }
+
+    // Finalize and persist AF03 turn project changes even on failure, timeout, or manual user stop!
+    let turnChangeRecord = null;
+    if (changeTracker) {
+      try {
+        const rawChanges = changeTracker.finalize({
+          turnStatus: aborted ? "aborted" : (failed ? "failed" : "completed"),
+          aborted,
+          error: errorText,
+        });
+        turnChangeRecord = this.store?.saveHarnessTurnChanges?.(rawChanges) || rawChanges;
+        this._latestTurnChanges = turnChangeRecord;
+      } catch (err) {
+        log.warn("finalize turn changes failed:", err?.message || err);
       }
     }
 
@@ -1192,12 +1732,25 @@ export class HarnessSession {
           tools_used: Array.isArray(result?.toolsUsed) ? result.toolsUsed : [],
           timeline,
           subrun_ids: subrunIds,
+          ...(turnChangeRecord ? {
+            turn_changes: {
+              turn_id: turnChangeRecord.turn_id,
+              capture_status: turnChangeRecord.capture_status,
+              summary_state: turnChangeRecord.summary_state,
+              controlled_count: turnChangeRecord.controlled_count,
+              unattributed_count: turnChangeRecord.unattributed_count,
+            },
+          } : {}),
           ...(aborted ? { aborted: true, child_states: childStates } : {}),
           ...(errorText ? { error: errorText } : {}),
         },
       });
       this.messages.push(message);
       this.last_message_at = message.ts;
+      if (turnChangeRecord && message?.seq != null) {
+        turnChangeRecord.message_seq = message.seq;
+        try { this.store?.saveHarnessTurnChanges?.(turnChangeRecord); } catch { /* ignore */ }
+      }
     } catch (err) {
       log.error("persist assistant message failed:", err?.message || err);
     }
@@ -1226,6 +1779,9 @@ export class HarnessSession {
 
     // 主动停止不把会话标成异常：停止原因留在消息 meta（时间轴可见），会话状态干净。
     this._persistState(stateAfter, userStopped ? null : errorText);
+    if (turnChangeRecord) {
+      void this._publish("changes_recorded", summarizeTurnChangeRecord(turnChangeRecord));
+    }
     if (message) void this._publish("message", { message });
     void this._publish("turn_completed", {
       turn_id: turnId,
@@ -1249,20 +1805,24 @@ export class HarnessSession {
    *   - 用户主动停止 → "idle"（已停止；不记失败）；
    *   - 超时 / 失败 → "attention"（需要处理）；
    *   - 成功的普通问答与多步执行 → "idle"（保留在最近会话，可继续输入；产物附卡片）；
-   *   - 成功且「明确要求审阅」（用户原话命中，或本轮加载了 review 技能）并交付了产物
-   *     → "ready"（待验收）：只有这类事项进入审阅队列。
+   *   - 正式计划待批准、Plan / Goal 执行结果待验收、明确请求审阅的正式交付 → "ready"。
    * 十次普通问答产生零条待审阅记录；多步执行回到正常会话。
    * @param {{userStopped:boolean, aborted:boolean, failed:boolean, filesBefore:Set<string>, userText:string, skillsUsed:Set<string>}} input
    * @returns {"idle"|"attention"|"ready"}
    */
-  _stateAfterTurn({ userStopped, aborted, failed, turnDeliveries = [], userText }) {
+  _stateAfterTurn({ userStopped, aborted, failed, turnDeliveries = [], latestDelivery, userText }) {
     if (userStopped) return "idle";
     if (aborted) return "attention"; // 超时（或异常中止）：给出失败原因
     if (failed) return "attention";
-    // BUG-11：仅当本轮产生真实正式交付（经三道判断且创建了产物版本）且用户明确要求验收/审阅交付物时进入 ready；
+    if (this._planning()) {
+      if (latestDelivery) return "ready";
+      // 询问计划细节后仍可批准原版本。若任务文件已被修改，必须重新正式交付。
+      return this._currentPlan(this.settings.workbench.pending_review) ? "ready" : "idle";
+    }
+    // 普通对话只在明确要求审阅时进入 ready，Plan / Goal 的正式交付默认等待用户确认。
     // 草稿、临时文件、纯文字回复及「帮我审查这份资料」均不误入待验收。
     if (!Array.isArray(turnDeliveries) || turnDeliveries.length === 0) return "idle";
-    if (isReviewRequest(userText)) return "ready";
+    if (this.goalMode || this.planMode || isReviewRequest(userText)) return "ready";
     return "idle";
   }
 
@@ -1289,6 +1849,7 @@ export class HarnessSession {
   accept({ artifactId = null, version = null } = {}) {
     if (this._disposed) throw statusError("会话已关闭", 410);
     if (!TERMINAL_OK.has(this.state)) throw statusError("当前任务还未完成执行", 409);
+    if (this._planning()) throw statusError("请先批准计划并执行，完成后再验收。", 409);
     const wb = this.settings.workbench || {};
     const pending = wb.pending_review || null;
     const accepted = wb.accepted_review || null;
@@ -1375,6 +1936,7 @@ export class HarnessSession {
 
   dispose() {
     this._disposed = true;
+    this._settleAsks("会话已关闭，问题未获回答。");
     this.fileSpace?.retire?.();
     this._flushDeltas();
     if (this._abortController && !this._abortController.signal.aborted) {

@@ -10,14 +10,14 @@ function git(args, input) {
 
 const commit = git(['rev-parse', '--verify', '--end-of-options', revision + '^{commit}'])
   .toString('utf8').trim();
-const rows = git(['ls-tree', '-r', '-z', commit, '--', 'src', 'desktop', 'web', 'scripts'])
+const rows = git(['ls-tree', '-r', '-z', commit, '--', 'src', 'native', 'scripts'])
   .toString('utf8').split('\0').filter(Boolean)
   .map(entry => {
     const tab = entry.indexOf('\t');
     const [, kind, oid] = entry.slice(0, tab).split(' ');
     return { kind, oid, path: entry.slice(tab + 1) };
   })
-  .filter(row => row.kind === 'blob' && /\.(?:js|cjs|mjs|jsx|css|html|svg|nsi)$/i.test(row.path));
+  .filter(row => row.kind === 'blob' && /\.(?:js|cjs|mjs|go|cs|ps1|nsi)$/i.test(row.path));
 const bytes = rows.length === 0 ? Buffer.alloc(0) : git(['cat-file', '--batch'], rows.map(row => row.oid).join('\n') + '\n');
 const counts = { production: {}, tooling: {}, generated: {} };
 let offset = 0;

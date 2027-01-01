@@ -25,7 +25,7 @@ import { isDesktopForegroundTool } from "./automation/desktop-consent.js";
  * tool never executes and the model receives the reason as a failed tool result.
  *
  * The engine also enforces one built-in guard that is independent of the file:
- * writing to a `C:` path is refused (see FUSION_SPEC §0 铁律).
+ * writing to a `C:` path is refused.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -476,12 +476,17 @@ export function createToolCallGate(hooks = null, opts = {}) {
 
     // 2) 审批层：地板 → 缓存 → 模式
     const foreground = isDesktopForegroundTool(toolName);
+    const browserEval = /^browser_eval$/i.test(toolName);
+    if (browserEval && !approval) return block(toolName, "浏览器脚本审批不可用", "approval.browser_unavailable");
     if (!approval) return foreground ? block(toolName, "桌面接管审批不可用", "approval.desktop_unavailable") : undefined;
     let verdict;
     try {
       verdict = approval.evaluate({ tool: toolName, input, ctx: approvalContext });
     } catch (err) {
       return block(toolName, `审批判定失败，已按 fail-closed 拦截：${err?.message || err}`, "approval.error");
+    }
+    if (browserEval && (!verdict || verdict.decision === "allow")) {
+      return block(toolName, "浏览器脚本需要这一次的人工批准", "approval.browser_once");
     }
     if (!verdict || verdict.decision === "allow") return foreground ? block(toolName, "桌面接管需要这一次的人工批准", "approval.desktop_once") : undefined;
     if (verdict.decision === "deny") {

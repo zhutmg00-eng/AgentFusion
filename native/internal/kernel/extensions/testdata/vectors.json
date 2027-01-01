@@ -1,0 +1,164 @@
+{
+  "frontmatter": [
+    {
+      "raw": "﻿---\r\nname: \"review\"\r\ndescription: '按证据复核'\r\nallowed-tools: read, ls\r\n# 注释\r\n---\r\n正文，只需检查。",
+      "meta": {
+        "name": "review",
+        "description": "按证据复核",
+        "allowed-tools": "read, ls"
+      },
+      "body": "正文，只需检查。"
+    },
+    {
+      "raw": "No header\n---",
+      "meta": {},
+      "body": "No header\n---"
+    },
+    {
+      "raw": "---\nname: x\ndescription: first\ndescription: second\n---\nbody",
+      "meta": {
+        "name": "x",
+        "description": "second"
+      },
+      "body": "body"
+    }
+  ],
+  "manifests": [
+    {
+      "raw": {
+        "id": "audit.lab",
+        "name": "Audit",
+        "version": "1.2.3-rc.1",
+        "entry": "./index.mjs",
+        "permissions": [
+          "shell",
+          "fs",
+          "fs"
+        ],
+        "hooks": [
+          "on_turn_start",
+          "on_turn_start"
+        ],
+        "tools": [
+          "Check Report",
+          {
+            "name": "lookup"
+          }
+        ]
+      },
+      "valid": true,
+      "id": "audit.lab",
+      "perms": [
+        "fs",
+        "shell"
+      ],
+      "tools": [
+        "plugin__audit_lab__Check_Report",
+        "plugin__audit_lab__lookup"
+      ]
+    },
+    {
+      "raw": {
+        "id": "BAD",
+        "name": "no",
+        "version": "1",
+        "entry": "a"
+      },
+      "valid": false
+    },
+    {
+      "raw": {
+        "id": "bad",
+        "name": "bad",
+        "version": "1.0.0",
+        "permissions": [
+          "admin"
+        ],
+        "entry": "a"
+      },
+      "valid": false
+    },
+    {
+      "raw": {
+        "id": "none",
+        "name": "blank",
+        "version": "1.0.0"
+      },
+      "valid": false
+    },
+    {
+      "raw": {
+        "id": "side",
+        "name": "side",
+        "version": "1.0.0",
+        "entry": "../other.mjs"
+      },
+      "valid": false
+    },
+    {
+      "raw": {
+        "id": "mcp",
+        "name": "mcp",
+        "version": "1.0.0",
+        "mcpServers": {
+          "demo": {}
+        }
+      },
+      "valid": false
+    },
+    {
+      "raw": {
+        "id": "catalog",
+        "name": "Catalog",
+        "version": "1.0.0",
+        "skillsDir": "skills",
+        "enabled": false
+      },
+      "valid": true,
+      "id": "catalog",
+      "perms": [],
+      "tools": []
+    }
+  ],
+  "memory": {
+    "session": "r1",
+    "rows": [
+      {
+        "Scope": "room",
+        "RoomID": "r1",
+        "Content": "检查报告编号 🎯",
+        "Pinned": true,
+        "Seq": 1,
+        "UpdatedAt": "2027-01-01T12:00:00.000Z"
+      },
+      {
+        "Scope": "room",
+        "RoomID": "r1",
+        "Content": "对照基线   B",
+        "Seq": 2,
+        "UpdatedAt": "2027-01-01T12:00:00.000Z"
+      },
+      {
+        "Scope": "room",
+        "RoomID": "r2",
+        "Content": "other room secret",
+        "Seq": 3
+      },
+      {
+        "Scope": "global",
+        "Content": "通用：人工复核",
+        "Seq": 4
+      },
+      {
+        "Scope": "bot",
+        "BotID": "b1",
+        "Content": "bot-private",
+        "Seq": 5
+      }
+    ],
+    "blocks": [
+      "<!-- 持久记忆（AgentFusion）：以下是跨回合累积的记忆，不是本轮新消息，作为权威参考使用 -->\n## 持久记忆\n\n### 置顶记忆\n- [房间] 检查报告编号 🎯\n\n### 房间记忆（r1）\n- 对照基线 B\n",
+      "<!-- 持久记忆（AgentFusion）：以下是跨回合累积的记忆，不是本轮新消息，作为权威参考使用 -->\n## 持久记忆\n\n### 全局记忆\n- 通用：人工复核\n"
+    ]
+  }
+}
