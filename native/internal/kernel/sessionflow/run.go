@@ -98,7 +98,9 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		result := make([]M, 0, len(calls))
 		for _, call := range calls {
 			if c.Err() != nil {
-				return nil, c.Err()
+				// Keep results of calls already executed; the runner marks the rest
+				// as aborted and not run.
+				return result, c.Err()
 			}
 			if out, ok := v.contextArchiveRead(c, sid, call); ok {
 				result = append(result, out)
@@ -133,14 +135,14 @@ func (v *Server) launch(r record, text string, thinking string) error {
 			out := make([]M, 0, len(calls))
 			for _, call := range calls {
 				if c.Err() != nil {
-					return nil, c.Err()
+					return out, c.Err()
 				}
 				if call["name"] == "browser_close" {
 					out = append(out, extSvc.Run(c, sid, tid, ro, call))
 				} else {
 					b, e := original(c, []M{call}, scope)
 					if e != nil {
-						return nil, e
+						return append(out, b...), e
 					}
 					out = append(out, b...)
 				}

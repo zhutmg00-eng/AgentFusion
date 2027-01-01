@@ -153,6 +153,7 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 		if e != nil {
 			return res, e
 		}
+		hist = PairToolResults(hist)
 		if len(pending) > 0 {
 			hist = append([]Object{}, hist...)
 			for i := len(hist) - 1; i >= 0; i-- {
@@ -181,6 +182,13 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 			}
 			if req == nil {
 				return res, errors.New("context preparation returned no request")
+			}
+			// A preparer may rebuild the view from its own snapshot; re-pair it.
+			if view, ok := req["messages"].([]Object); ok {
+				if paired := PairToolResults(view); len(paired) != len(view) {
+					req = copyObj(req)
+					req["messages"] = paired
+				}
 			}
 		}
 		out := r.step(c, req, emit)
@@ -315,13 +323,15 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 		for _, call := range calls {
 			emit(Object{"type": "tool_start", "tool": call["name"], "args": call["args"], "toolCallId": call["id"]})
 		}
-		if c.Err() != nil {
-			return res, nil
+		// The assistant tool_call message is already durable. From here on every
+		// call gets a persisted result and a tool_end, even after Stop: executed
+		// calls keep their real result, undispatched ones an aborted placeholder.
+		var results []Object
+		var execErr error
+		if c.Err() == nil {
+			results, execErr = r.Execute(c, calls, Scope{SessionID: r.SessionID, TurnID: turnID, Step: res.Steps, Cwd: r.Cwd})
 		}
-		results, execErr := r.Execute(c, calls, Scope{SessionID: r.SessionID, TurnID: turnID, Step: res.Steps, Cwd: r.Cwd})
-		if c.Err() != nil {
-			return res, nil
-		}
+		stopped := c.Err() != nil
 		ms := make([]Object, len(calls))
 		bad := 0
 		errPos := -1
@@ -333,7 +343,9 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 			if i < len(results) {
 				v = results[i]
 			}
-			if v == nil || (v["toolCallId"] != nil && str(v["toolCallId"]) != id) || (v["toolName"] != nil && str(v["toolName"]) != name) {
+			if v == nil && stopped {
+				v = abortedResult(call)
+			} else if v == nil || (v["toolCallId"] != nil && str(v["toolCallId"]) != id) || (v["toolName"] != nil && str(v["toolName"]) != name) {
 				unknown = true
 				v = Object{"isError": true, "content": "工具未返回匹配的结果。执行状态未知，先核实结果，勿重复写入。"}
 			}
@@ -408,14 +420,22 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 				filtered[i] = persisted
 			}
 		}
-		if e := appendBatch(filtered); e != nil {
-			return res, e
-		}
+		// Independent short write: a Stop must not discard results of side effects
+		// that already happened. One attempt only; its outcome may be unknown.
+		writeCtx, writeCancel := context.WithTimeout(context.WithoutCancel(c), 5*time.Second)
+		appendErr := r.Store.Append(writeCtx, turnID, filtered)
+		writeCancel()
 		for _, record := range records {
 			res.ToolCalls = append(res.ToolCalls, record)
 			name := str(record["name"])
 			res.ToolsUsed = append(res.ToolsUsed, name)
 			emit(Object{"type": "tool_end", "tool": name, "toolCallId": record["tool_call_id"], "error": record["ok"] == false, "ms": record["ms"], "result": record["result_summary"]})
+		}
+		if appendErr != nil {
+			return res, appendErr
+		}
+		if stopped {
+			return res, nil
 		}
 		if execErr != nil || unknown {
 			res.Error = "工具执行状态未知，已停止，避免重复操作"

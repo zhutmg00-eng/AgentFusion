@@ -27,14 +27,16 @@ func bindExtensionTools(r *turn.Runner, snap *extensions.Snapshot, project, sid 
 	r.Execute = func(c context.Context, calls []M, scope turn.Scope) ([]M, error) {
 		var results []M
 		for _, call := range calls {
-			if err := c.Err(); err != nil {
-				return nil, err
+			if c.Err() != nil {
+				// Keep results of calls already executed; the runner marks the rest
+				// as aborted and not run.
+				return results, c.Err()
 			}
 			n := s(call["name"])
 			if !use[n] {
 				b, e := next(c, []M{call}, scope)
 				if e != nil {
-					return nil, e
+					return append(results, b...), e
 				}
 				results = append(results, b...)
 				continue
