@@ -233,6 +233,19 @@ func TestVerifyDataRoot(t *testing.T) {
 	}
 }
 
+// ResolveDataRoot uses Windows separators even when the tests run on Linux.
+// Translate the separator at the filesystem boundary, keeping the resolver's
+// Windows path checks and the real reads of the temporary sidecar.
+type nativeTestFS struct{ OSFileSystem }
+
+func (f nativeTestFS) Stat(name string) (FileInfo, error) {
+	return f.OSFileSystem.Stat(filepath.FromSlash(strings.ReplaceAll(name, `\`, "/")))
+}
+
+func (f nativeTestFS) ReadFile(name string) ([]byte, error) {
+	return f.OSFileSystem.ReadFile(filepath.FromSlash(strings.ReplaceAll(name, `\`, "/")))
+}
+
 func TestResolveDataRootWithRealFilesystem(t *testing.T) {
 	dir := t.TempDir()
 	execPath := filepath.Join(dir, "AgentFusion.exe")
@@ -240,6 +253,9 @@ func TestResolveDataRootWithRealFilesystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := DataRootOptions{Packaged: true, Platform: "windows", ExecPath: execPath}
+	if filepath.Separator != '\\' {
+		opts.FileSystem = nativeTestFS{}
+	}
 
 	// No sidecar -> fallback default.
 	if got, err := ResolveDataRoot(opts); err != nil || got != DefaultDataRoot {
@@ -257,7 +273,7 @@ func TestResolveDataRootWithRealFilesystem(t *testing.T) {
 	if err := os.WriteFile(sidecar, []byte(dir), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ResolveDataRoot(opts); err == nil {
-		t.Fatal("sidecar inside install dir must be rejected")
+	if _, err := ResolveDataRoot(opts); !errors.Is(err, ErrDataRootNested) {
+		t.Fatalf("sidecar inside install dir must be rejected as nested: %v", err)
 	}
 }

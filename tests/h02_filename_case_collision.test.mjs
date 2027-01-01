@@ -61,6 +61,9 @@ test("H-02: 历史库已存在大小写冲突记录时，不得静默覆盖或�
   const { store, sid, space, filesRoot } = setupSpace(t, "legacy-collision");
   fs.mkdirSync(filesRoot, { recursive: true });
   fs.writeFileSync(path.join(filesRoot, "Report.md"), "shared-disk-body", "utf8");
+  // 在区分大小写的文件系统上，用硬链接模拟 NTFS 两种拼写指向同一个文件。
+  const alias = path.join(filesRoot, "report.md");
+  if (!fs.existsSync(alias)) fs.linkSync(path.join(filesRoot, "Report.md"), alias);
   // 模拟修复前旧库中已落盘的两条冲突记录
   store.upsertHarnessFile(sid, { file_id: "aaaa1111", path: "Report.md", description: "old 1", tags: [] });
   store.upsertHarnessFile(sid, { file_id: "bbbb2222", path: "report.md", description: "old 2", tags: [] });
@@ -83,6 +86,7 @@ test("H-02: 历史库已存在大小写冲突记录时，不得静默覆盖或�
   store.upsertHarnessFile(sid, { file_id: "cccc3333", path: "report.md", description: "dup", tags: [] });
   space.remove({ fileId: "cccc3333" });
   assert.equal(space.get("cccc3333"), null);
+  assert.equal(fs.readFileSync(alias, "utf8"), "shared-disk-body", "不得删除冲突路径的共享文件");
   assert.equal(space.read({ fileId: "aaaa1111" }).content, "shared-disk-body", "删除冲突记录之一时不得删掉共享物理文件");
 });
 

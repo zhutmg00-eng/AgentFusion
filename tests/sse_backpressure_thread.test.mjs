@@ -131,10 +131,13 @@ test("SSE 背压：停止读取的慢客户端在待写缓冲超阈值后被断�
   // a reliable witness here — this client deliberately never reads, so its
   // paused stream observes the reset only platform-dependently.)
   const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline && server.app.sse.size > 0) {
+  // Unsubscribing is synchronous. The OS completes pending writes and Node
+  // releases their buffers asynchronously when the server socket closes.
+  while (Date.now() < deadline && (server.app.sse.size > 0 || !sseClient.res.closed || sseClient.res.writableLength > 0)) {
     await delay(100);
   }
   assert.equal(server.app.sse.size, 0, "慢客户端应被从 SSE 集合断开（停止写事件）");
+  assert.equal(sseClient.res.closed, true, "服务端应收到连接关闭通知");
   assert.ok(
     sseClient.res.destroyed || sseClient.res.writableEnded,
     "服务端应已终止该连接（destroy 或 end）",
