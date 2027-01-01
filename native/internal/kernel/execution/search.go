@@ -52,7 +52,7 @@ func (x *Executor) walk(ctx context.Context, root string, dirs bool) ([]entry, b
 			rel, _ := filepath.Rel(root, full)
 			en := entry{full, filepath.ToSlash(rel), d.IsDir()}
 			if d.IsDir() {
-				if n == ".git" || n == ".agentfusion" || n == "node_modules" {
+				if strings.EqualFold(n, ".git") || strings.EqualFold(n, ".agentfusion") || strings.EqualFold(n, "node_modules") {
 					continue
 				}
 				if dirs {

@@ -11,6 +11,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -38,8 +40,42 @@ func (x *Executor) relative(path string) (string, error) {
 		if strings.EqualFold(s, ".git") || strings.EqualFold(s, ".agentfusion") || (s != "." && (strings.HasSuffix(s, ".") || strings.HasSuffix(s, " "))) {
 			return "", fs.ErrPermission
 		}
+		// NTFS 8.3 aliases (GIT~1, AGENTF~1) name the same directory under a
+		// different spelling; refuse every such segment on Windows.
+		if rejectShortNames && shortName.MatchString(s) {
+			return "", fs.ErrPermission
+		}
 	}
 	return clean, nil
+}
+
+var shortName = regexp.MustCompile(`~[0-9]`)
+
+// rejectShortNames is true on Windows; tests flip it to exercise the rule.
+var rejectShortNames = runtime.GOOS == "windows"
+
+// onSystemDrive reports whether a path lives on drive C:, including the
+// extended-length (\\?\C:\), device (\\.\C:\) and NT (\??\C:\) spellings.
+func onSystemDrive(p string) bool {
+	s := strings.ReplaceAll(p, "/", `\`)
+	for _, pre := range []string{`\\?\`, `\\.\`, `\??\`} {
+		if len(s) >= len(pre) && strings.EqualFold(s[:len(pre)], pre) {
+			s = s[len(pre):]
+			break
+		}
+	}
+	return len(s) >= 2 && (s[0] == 'c' || s[0] == 'C') && s[1] == ':'
+}
+
+// reservedAlias reports whether st is the root's .git or .agentfusion under
+// any spelling the file system accepts (case, 8.3 alias, hard-linked dir).
+func (x *Executor) reservedAlias(st fs.FileInfo) bool {
+	for _, n := range []string{".git", ".agentfusion"} {
+		if r, e := x.root.Lstat(n); e == nil && os.SameFile(st, r) {
+			return true
+		}
+	}
+	return false
 }
 func (x *Executor) validatePath(r Request) error {
 	f, _ := r.Args["path"].(string)
@@ -49,7 +85,7 @@ func (x *Executor) validatePath(r Request) error {
 	}
 	write := !safe(r.Name)
 	if write {
-		if strings.EqualFold(filepath.VolumeName(x.base), "C:") || rel == "." {
+		if onSystemDrive(x.base) || rel == "." {
 			return fs.ErrPermission
 		}
 		p := strings.ToLower(filepath.ToSlash(rel))
@@ -70,6 +106,9 @@ func (x *Executor) validatePath(r Request) error {
 		}
 		if e != nil {
 			return e
+		}
+		if x.reservedAlias(st) {
+			return fs.ErrPermission
 		}
 		if write {
 			for _, locked := range x.cfg.ProtectedPaths {
