@@ -37,7 +37,7 @@ func workbench(m *Model, a Actions, panels panelLayout) {
 		if a.LoadPreview != nil && a.OnOpenFile == nil {
 			a.OnOpenFile = previewDialog(m, a)
 		}
-		navPane(m, a, panels.compact)
+		navPane(m, a, panels.compact, panels.search)
 
 		ui.Row().Style(
 			s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Direction(s.Horizontal), s.Align(s.Stretch),

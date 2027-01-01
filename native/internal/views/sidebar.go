@@ -13,10 +13,33 @@ import (
 type navState struct {
 	groupOpen [4]*ui.Signal[bool]
 	flyout    [4]*ui.Signal[bool]
+	// mode 是展开态左栏的分组方式：0 按状态（默认，四个状态分组），1 按项目。
+	mode *ui.Signal[int]
+	// projOpen / showAll 按分组键记住折叠与「显示全部」（状态分组键是 "g<N>"，项目分组键是项目 ID）。
+	projOpen map[string]*ui.Signal[bool]
+	showAll  map[string]*ui.Signal[bool]
+}
+
+func (ns *navState) openFor(key string) *ui.Signal[bool] {
+	if v := ns.projOpen[key]; v != nil {
+		return v
+	}
+	v := ui.NewSignal(true)
+	ns.projOpen[key] = v
+	return v
+}
+
+func (ns *navState) allFor(key string) *ui.Signal[bool] {
+	if v := ns.showAll[key]; v != nil {
+		return v
+	}
+	v := ui.NewSignal(false)
+	ns.showAll[key] = v
+	return v
 }
 
 func newNavState() *navState {
-	ns := &navState{}
+	ns := &navState{mode: ui.NewSignal(0), projOpen: map[string]*ui.Signal[bool]{}, showAll: map[string]*ui.Signal[bool]{}}
 	for i := range ns.groupOpen {
 		ns.groupOpen[i] = ui.NewSignal(true)
 		ns.flyout[i] = ui.NewSignal(false)
@@ -31,25 +54,17 @@ func newNavState() *navState {
 //
 // 本函数直接在 workbench 的视图体里调用（只运行一次），所以这里建的状态与 Ctrl+N 快捷键
 // 属于整个工作台；形态切换只重建 ui.Dynamic 里的部分。
-func navPane(m *Model, a Actions, compact *ui.Signal[bool]) {
+func navPane(m *Model, a Actions, compact *ui.Signal[bool], search navSearch) {
 	rs := reviewFor(m)
 	ui.OnCleanup(func() { forgetReview(m, rs) })
 	ns := newNavState()
 
 	shown := ui.NewMemoFunc(func() []SessionSummary {
-		ss := m.Sessions.Get()
-		pid := m.ProjectID.Get()
-		if pid == "" {
-			return ss
-		}
-		out := make([]SessionSummary, 0, len(ss))
-		for _, item := range ss {
-			if item.ProjectID == pid {
-				out = append(out, item)
-			}
-		}
-		return out
+		return FilterSessions(m.Sessions.Get(), m.ProjectID.Get(), search.query.Get())
 	}, slices.Equal[[]SessionSummary])
+	projectGroups := ui.NewMemoFunc(func() []ProjectGroup {
+		return GroupByProject(shown.Get(), m.Projects.Get())
+	}, projectGroupsEqual)
 	var groups [4]*ui.Memo[[]SessionSummary]
 	for _, g := range TaskGroups {
 		groups[g] = ui.NewMemoFunc(func() []SessionSummary { return GroupSessions(shown.Get())[g] }, slices.Equal[[]SessionSummary])
@@ -78,7 +93,7 @@ func navPane(m *Model, a Actions, compact *ui.Signal[bool]) {
 		}
 	}
 	nav := navCtx{m: m, a: a, rs: rs, ns: ns, groups: groups, queueLen: queueLen, shown: shown,
-		newTask: newTask, selectTask: selectTask}
+		projectGroups: projectGroups, search: search, newTask: newTask, selectTask: selectTask}
 
 	// 两种形态都常驻、按阈值隐藏（Hidden 不占位、不接收输入、保留内容）：跨过阈值不重建整栏，
 	// 分组折叠与滚动位置也保留。
@@ -90,17 +105,27 @@ func navPane(m *Model, a Actions, compact *ui.Signal[bool]) {
 	rail.rail()
 }
 
+// navSearch 是左栏搜索的状态：标题栏左段的放大镜切换 open，query 过滤左栏分组。
+// 属于整个工作台（标题栏与左栏共用），在 newPanelLayout 里建。
+type navSearch struct {
+	open  *ui.Signal[bool]
+	query *ui.Signal[string]
+}
+
 // navCtx 把左栏两种形态共用的东西收在一起。
 type navCtx struct {
-	m          *Model
-	a          Actions
-	rs         *reviewState
-	ns         *navState
-	groups     [4]*ui.Memo[[]SessionSummary]
-	queueLen   *ui.Memo[int]
-	shown      *ui.Memo[[]SessionSummary]
-	newTask    func()
-	selectTask func(id string)
+	m        *Model
+	a        Actions
+	rs       *reviewState
+	ns       *navState
+	groups   [4]*ui.Memo[[]SessionSummary]
+	queueLen *ui.Memo[int]
+	shown    *ui.Memo[[]SessionSummary]
+	// projectGroups 是「按项目」分组（项目列表顺序，未绑定项目的会话在最后）。
+	projectGroups *ui.Memo[[]ProjectGroup]
+	search        navSearch
+	newTask       func()
+	selectTask    func(id string)
 	// hidden 为真时整栏隐藏（展开态与图标栏二选一）。
 	hidden func() bool
 }
@@ -153,15 +178,21 @@ func (n navCtx) pane() {
 		// 「产物」入口（02-artifacts.md §01）：与 Lane C 的「新对话 / 审阅队列 / 按项目组织的任务」共存。
 		n.navArtifactsItem()
 
-		// 分组标题行：灰色小字「最近会话」+ 项目筛选 + 添加项目。
-		// 预算（264 侧栏）：标题不换行，下拉钉在 projectFilterWidth，右缘与下方分组的
-		// 行内留白对齐；三者之外全部交给 Spacer，谁都不许挤谁。
-		ui.Row().Style(components.HRow,
-			s.Padding(components.SpaceL, components.NavRowPadX, components.SpaceXS, components.NavRowPadX), s.Shrink(0)).Children(func() {
-			ui.Text("最近会话").Style(components.MetaText, s.NoWrap(true))
+		// 搜索：标题栏左段的放大镜打开，按标题过滤左栏全部分组；Esc 清空，再点放大镜收起。
+		ui.Show(n.search.open.Get, func() {
+			ui.Row().Style(s.PaddingTop(components.SpaceS), s.Shrink(0), components.MotionAppear).Children(func() {
+				components.SearchField(n.search.query, "会话搜索", "搜索会话").Style(s.Width(s.Fill))
+			})
+		})
+
+		// 分组标题行：分段「状态 / 项目」+ 项目筛选（只在按状态时）+ 添加项目。
+		// 预算（264 侧栏，内容区约 224）：分段约 92、下拉钉在 projectFilterWidth、图标 32，余下交给 Spacer。
+		ui.Row().Style(components.HRow, s.Gap(components.SpaceXS),
+			s.Padding(components.SpaceL, components.SpaceXS, components.SpaceXS, components.SpaceXS), s.Shrink(0)).Children(func() {
+			components.PillTabs(n.ns.mode, "会话分组", "状态", "项目")
 			ui.Spacer()
 			projectFilter(m).Style(s.Width(projectFilterWidth), s.MinWidth(projectFilterWidth), s.BorderWidth(0), s.Background(s.Transparent),
-				components.CaptionText, s.MinHeight(navSubRowHeight))
+				components.CaptionText, s.MinHeight(navSubRowHeight)).Hidden(func() bool { return n.ns.mode.Get() == 1 })
 			// 添加现有项目：与项目筛选同处一行（唯一入口，信息只在一处出现）。
 			// 取消选择没有副作用；结果反馈条出现在中栏顶部。
 			components.IconButton("添加项目", components.IconFolderAdd, func() {
@@ -172,29 +203,62 @@ func (n navCtx) pane() {
 		})
 
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(components.SpaceM)).Children(func() {
+			// 空态只有一行灰字：左栏本来就在说「这里是会话」，不再加图标圈与说明。
 			ui.Show(func() bool { return len(n.shown.Get()) == 0 }, func() {
-				components.EmptyStateCompact(components.IconChat, "还没有最近会话", "新对话会出现在这里", nil)
+				ui.Text(func() string {
+					if n.search.query.Get() != "" {
+						return "没有匹配的会话"
+					}
+					return "还没有最近会话"
+				}).Style(components.MetaText, s.Padding(components.SpaceS, components.NavRowPadX))
 			})
-			for _, g := range TaskGroups {
-				ui.Show(func() bool { return len(n.groups[g].Get()) > 0 }, func() {
-					n.group(g)
+			ui.Show(func() bool { return n.ns.mode.Get() == 0 }, func() {
+				for _, g := range TaskGroups {
+					ui.Show(func() bool { return len(n.groups[g].Get()) > 0 }, func() {
+						n.group(g)
+					})
+				}
+			}, func() {
+				ui.For(n.projectGroups, func(pg ProjectGroup) string { return pg.Key }, func(pg ProjectGroup) {
+					n.projectGroup(pg.Key, pg.Name)
 				})
-			}
+			})
 		})
 
-		ui.Row().Style(components.HRow, s.Padding(components.SpaceS, 0, 0, components.NavRowPadX), s.Shrink(0)).Children(func() {
-			// 连接状态：小圆点 + 灰字，断线时是红点加「断开」文字，不只靠颜色。
-			components.DynamicQuietStatus(
-				func() string { return m.Conn.Get().Label() },
-				func() components.Tone { return m.Conn.Get().Tone() },
-			).Style(s.Grow(1), s.MinWidth(0))
+		// 底部状态栏：设置 / 主题两枚图标在左；右侧是当前会话的上下文占用（有数据才显示）与连接状态。
+		// 已连接只剩一个小圆点（可访问名与提示给出文字）；连接中、重连中、断开时圆点旁出现灰字。
+		ui.Row().Style(components.HRow, s.Gap(components.SpaceXS), s.Padding(components.SpaceS, components.SpaceXS, 0, 0), s.Shrink(0)).Children(func() {
+			components.IconButton("设置", components.IconSettings, func() { openSettingsAction(m, n.a, SettingsModel) }).Tooltip("设置")
 			components.ThemeSwitchButton(func() {
 				if n.a.OnToggleTheme != nil {
 					n.a.OnToggleTheme()
 				}
 			}).Tooltip("切换主题")
+			ui.Spacer()
+			contextPct := func() int {
+				if m.ArtifactsOpen() {
+					return -1
+				}
+				if d := m.Detail.Get(); d != nil && m.Selected.Get() != "" {
+					return d.Usage.Percent()
+				}
+				return -1
+			}
+			ui.Show(func() bool { return contextPct() >= 0 }, func() {
+				label := func() string { return "上下文 " + itoa(contextPct()) + "%" }
+				ui.Row().Label(label).Tooltip(label).Style(components.HRow, s.Gap(components.SpaceXS), s.PaddingX(components.SpaceXS), components.MotionAppear).Children(func() {
+					components.Icon(components.IconGauge, components.IconSm+2, components.MetaColor)
+					ui.Text(func() string { return itoa(contextPct()) + "%" }).Style(components.MetaText, components.NumericText, s.NoWrap(true))
+				})
+			})
+			ui.Row().Label(func() string { return m.Conn.Get().Label() }).Tooltip(func() string { return m.Conn.Get().Label() }).
+				Style(components.HRow, s.Gap(components.QuietGap), s.PaddingX(components.SpaceS), s.MinWidth(0), s.Shrink(1)).Children(func() {
+				components.DynamicStatusDot(func() components.Tone { return m.Conn.Get().Tone() }, components.DotSize)
+				ui.Show(func() bool { return m.Conn.Get() != ConnOnline }, func() {
+					ui.Text(func() string { return m.Conn.Get().Label() }).Style(components.MetaText, s.SingleLine(true), s.MinWidth(0))
+				})
+			})
 		})
-		n.navItem("设置", components.IconSettings, func() bool { return false }, func() { openSettingsAction(m, n.a, SettingsModel) }, nil)
 	})
 }
 
@@ -241,14 +305,103 @@ func (n navCtx) group(g TaskGroup) {
 			components.Chevron(open)
 		})
 		ui.Show(open.Get, func() {
-			ui.Column().Style(s.Gap(1), s.MinWidth(0), components.MotionExpand).Children(func() {
-				ui.For(items, func(item SessionSummary) string { return item.ID }, func(item SessionSummary) {
-					n.taskRow(item, g)
-				})
+			n.limitedRows("g"+itoa(int(g)), items.Get, g)
+		})
+	})
+}
+
+// limitedRows 是一个分组展开后的行：默认只显示前 SidebarRowLimit 条，
+// 其余收进一行灰字「显示全部 · 还有 N 条」（展开后变「收起」）。
+func (n navCtx) limitedRows(key string, items func() []SessionSummary, g TaskGroup) {
+	all := n.ns.allFor(key)
+	// 搜索时不截断：要找的那条可能在第 6 条之后。
+	searching := func() bool { return n.search.query.Get() != "" }
+	head := ui.NewMemoFunc(func() []SessionSummary {
+		xs := items()
+		if searching() || len(xs) <= components.SidebarRowLimit {
+			return xs
+		}
+		return xs[:components.SidebarRowLimit]
+	}, slices.Equal[[]SessionSummary])
+	rest := ui.NewMemoFunc(func() []SessionSummary {
+		xs := items()
+		if searching() || len(xs) <= components.SidebarRowLimit {
+			return nil
+		}
+		return xs[components.SidebarRowLimit:]
+	}, slices.Equal[[]SessionSummary])
+	hidden := func() int { return len(items()) - components.SidebarRowLimit }
+	// 前 5 条与「显示全部」之后的其余行各在自己的块里：展开其余行只有新块长高，
+	// 前 5 条所在的块不变，高度动画不会连带整组重排（600 ms 内静止）。
+	ui.Column().Style(s.Gap(1), s.MinWidth(0), components.MotionExpand).Children(func() {
+		ui.For(head, func(item SessionSummary) string { return item.ID }, func(item SessionSummary) {
+			n.taskRow(item, g)
+		})
+	})
+	ui.Show(func() bool { return all.Get() && len(rest.Get()) > 0 }, func() {
+		ui.Column().Style(s.Gap(1), s.MinWidth(0), components.MotionExpand).Children(func() {
+			ui.For(rest, func(item SessionSummary) string { return item.ID }, func(item SessionSummary) {
+				n.taskRow(item, g)
+			})
+		})
+	})
+	ui.Show(func() bool { return hidden() > 0 && !searching() }, func() {
+		label := func() string {
+			if all.Get() {
+				return "收起"
+			}
+			return "显示全部 · 还有 " + itoa(hidden()) + " 条"
+		}
+		ui.Button("").Label(label).Expanded(all.Get).OnClick(func() { all.Set(!all.Peek()) }).Style(showAllStyle).Children(func() {
+			components.Chevron(all)
+			ui.Text(label).Style(components.MetaText, components.NumericText, s.NoWrap(true))
+		})
+	})
+}
+
+var showAllStyle = s.Of(
+	components.ListRow,
+	s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(components.SpaceXS),
+	s.MinHeight(navSubRowHeight), s.Padding(0, components.NavRowPadX), s.AlignSelf(s.Start), s.Shrink(0),
+)
+
+// projectGroup 是「按项目」的一个分组：箭头在前 + 文件夹线框图标 + 深色项目名 + 灰色计数，
+// 组内会话行略缩进（参考 Alma：项目是一级，会话是二级）。
+func (n navCtx) projectGroup(key, name string) {
+	open := n.ns.openFor("p:" + key)
+	items := ui.NewMemoFunc(func() []SessionSummary {
+		for _, pg := range n.projectGroups.Get() {
+			if pg.Key == key {
+				return pg.Sessions
+			}
+		}
+		return nil
+	}, slices.Equal[[]SessionSummary])
+	icon := components.IconFolder
+	if key == "" {
+		icon = components.IconChat
+	}
+	ui.Column().Style(s.Gap(1), s.MinWidth(0), s.Shrink(0)).Children(func() {
+		ui.Button("").Label(name).Tooltip(name).Expanded(open.Get).OnClick(func() { open.Set(!open.Peek()) }).Style(projectHeaderStyle).Children(func() {
+			components.Chevron(open)
+			components.Icon(icon, components.IconMd, components.Text2Color)
+			ui.Text(name).Style(components.BodyPlainText, s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+			ui.Spacer()
+			components.MetaCount(func() int { return len(items.Get()) })
+		})
+		ui.Show(open.Get, func() {
+			ui.Column().Style(s.PaddingLeft(components.SpaceL), s.MinWidth(0)).Children(func() {
+				n.limitedRows("p:"+key, items.Get, GroupDone)
 			})
 		})
 	})
 }
+
+var projectHeaderStyle = s.Of(
+	components.ListRow,
+	s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Start), s.Gap(components.SpaceXSPlus),
+	s.MinHeight(components.NavRowHeight), s.Padding(0, components.NavRowPadX, 0, components.SpaceXS), s.Width(s.Fill), s.Shrink(0),
+)
 
 var taskRowStyle = s.Of(
 	components.ListRow,

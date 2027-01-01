@@ -39,6 +39,7 @@ type panelLayout struct {
 	drawer          *ui.Memo[bool]
 	manualInspector *ui.Signal[bool]
 	showInspector   *ui.Signal[bool]
+	search          navSearch
 }
 
 func newPanelLayout() panelLayout {
@@ -52,7 +53,8 @@ func newPanelLayout() panelLayout {
 		w := c.Size().Get().Width
 		return w < components.DrawerThreshold || (!compact.Get() && w < components.NavCompactThreshold)
 	})
-	return panelLayout{compact: compact, drawer: drawer, manualInspector: ui.NewSignal(false), showInspector: ui.NewSignal(false)}
+	return panelLayout{compact: compact, drawer: drawer, manualInspector: ui.NewSignal(false), showInspector: ui.NewSignal(false),
+		search: navSearch{open: ui.NewSignal(false), query: ui.NewSignal("")}}
 }
 
 func (p panelLayout) inspectorVisible(m *Model) bool {
@@ -69,7 +71,7 @@ func (p panelLayout) toolbar(m *Model) {
 			return s.Px(components.NavCompactWidth)
 		}
 		return s.Px(components.NavPaneWidth)
-	}), s.PaddingLeft(components.SpaceM), s.Shrink(0)).Children(func() {
+	}), components.HRow, s.Gap(components.Space2XS), s.PaddingLeft(components.SpaceM), s.PaddingRight(components.SpaceSPlus), s.Shrink(0)).Children(func() {
 		components.IconButton("切换侧栏", components.IconSidebar, func() {
 			p.compact.Set(!p.compact.Peek())
 		}).Tooltip(func() string {
@@ -77,6 +79,16 @@ func (p panelLayout) toolbar(m *Model) {
 				return "展开侧栏"
 			}
 			return "收起侧栏"
+		})
+		// 左栏顶部一排图标（参考 Alma）：搜索会话在右端；图标栏形态放不下，只在展开时出现。
+		ui.Spacer()
+		ui.Show(func() bool { return !p.compact.Get() }, func() {
+			components.IconButton("搜索会话", components.IconSearch, func() {
+				if p.search.open.Peek() {
+					p.search.query.Set("")
+				}
+				p.search.open.Set(!p.search.open.Peek())
+			}).Selected(p.search.open.Get).Style(s.Checked(s.Background(components.SubtleColor))).Tooltip("搜索会话")
 		})
 	})
 
@@ -114,7 +126,11 @@ func (p panelLayout) toolbar(m *Model) {
 			})
 		})
 		components.BodyText(title).Tooltip(title).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.FontWeight(components.WeightMedium))
-		ui.Show(func() bool { return m.Detail.Get() != nil && !m.ArtifactsOpen() }, func() {
+		// 空闲（「可继续输入」）不挂状态：那是默认情形，写出来只是噪音；运行、等待、失败时才出现。
+		ui.Show(func() bool {
+			d := m.Detail.Get()
+			return d != nil && !m.ArtifactsOpen() && d.StatusLabel() != StateIdle.Label()
+		}, func() {
 			components.DynamicQuietStatus(
 				func() string { return m.Detail.Get().StatusLabel() },
 				func() components.Tone { return m.Detail.Get().StatusTone() },
