@@ -97,7 +97,9 @@ var (
 		s.Hover(s.Background(SubtleColor)),
 		s.Pressed(s.Background(SubtlePressedColor)),
 	)
-	stepPanel = s.Of(
+	// stepTriggerBare 是只有标题的步骤行：宽度随内容，箭头紧跟文字。
+	stepTriggerBare = s.Of(stepTrigger, s.Width(s.Auto), s.AlignSelf(s.Start))
+	stepPanel       = s.Of(
 		s.Padding(SpaceS, SpaceSPlus), s.Radius(RadiusControl), s.Background(CodeBgColor),
 		s.MarginLeft(IconSm+2+SpaceS), s.MarginTop(Space2XS), s.MinWidth(0), s.Gap(SpaceXS),
 		MotionExpand,
@@ -110,7 +112,12 @@ var (
 func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 	row := RailRow(RailOpts{Gap: 2}, func() {
 		parts := ui.CollapsibleBase(open)
-		parts.Trigger.Label(p.Label).Style(stepTrigger).Children(func() {
+		// 只有标题的行（「已思考 3 秒」）不撑满整行：箭头紧跟在文字后面，与合并行一致。
+		trig := stepTrigger
+		if p.Target == "" && p.Status == "" && p.Time == "" {
+			trig = stepTriggerBare
+		}
+		parts.Trigger.Label(p.Label).Style(trig).Children(func() {
 			Icon(p.Icon, IconSm+2, MetaColor)
 			ui.Text(p.Label).Tooltip(p.Label).Unselectable().Style(stepLabel, s.Shrink(1), s.SingleLine(true), s.MinWidth(0))
 			if p.Target != "" {
@@ -121,7 +128,7 @@ func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 					t.Style(styleMono, s.TextColor(MetaColor))
 				}
 				t.Style(s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0))
-			} else {
+			} else if p.Status != "" || p.Time != "" {
 				ui.Spacer()
 			}
 			if p.Status != "" {
