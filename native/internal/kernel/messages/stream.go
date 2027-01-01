@@ -353,7 +353,10 @@ func Stream(ctx context.Context, model, request map[string]any, apiKey string, c
 	if ctx.Err() != nil {
 		return emit(aborted())
 	}
-	base := strings.TrimRight(strings.TrimSpace(str(model["baseUrl"])), "/")
+	base, verr := transport.Endpoint(str(model["baseUrl"]))
+	if verr != nil {
+		return emit(errEvent("模型端点地址无效："+verr.Error(), false, nil))
+	}
 	endpoint := base + "/v1/messages"
 	if strings.HasSuffix(base, "/v1") {
 		endpoint = base + "/messages"

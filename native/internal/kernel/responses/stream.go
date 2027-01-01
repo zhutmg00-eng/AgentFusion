@@ -28,8 +28,8 @@ func modelError(message string, retry bool) obj {
 // failures are terminal error events; an error returned by the consumer is
 // returned unchanged and never converted to a retry. No request is replayed.
 func Stream(ctx context.Context, model, request map[string]any, apiKey string, client *http.Client, emit func(map[string]any) error) error {
-	if emit == nil {
-		return errors.New("responses: nil event consumer")
+	if ctx == nil || emit == nil {
+		return errors.New("responses: context and event consumer required")
 	}
 	if ctx.Err() != nil {
 		return emit(aborted())
@@ -43,7 +43,11 @@ func Stream(ctx context.Context, model, request map[string]any, apiKey string, c
 	if e != nil {
 		return emit(modelError("模型请求编码失败", false))
 	}
-	target := strings.TrimRight(strings.TrimSpace(s(model["baseUrl"])), "/") + "/responses"
+	base, e := transport.Endpoint(s(model["baseUrl"]))
+	if e != nil {
+		return emit(modelError("模型请求地址无效："+e.Error(), false))
+	}
+	target := base + "/responses"
 	guard := transport.NewGuard(ctx, client)
 	defer guard.Close()
 	req, e := http.NewRequestWithContext(guard.Context(), http.MethodPost, target, bytes.NewReader(encoded))
