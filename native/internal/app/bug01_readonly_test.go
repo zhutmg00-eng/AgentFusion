@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -191,7 +192,7 @@ func TestBUG01CrossLanguageGoControllerToNodeRunner(t *testing.T) {
 	}
 	tempRoot := t.TempDir()
 	// Ensure non-C: drive for AgentFusion's assertNotC guard on Windows.
-	if len(tempRoot) >= 2 && (tempRoot[0] == 'C' || tempRoot[0] == 'c') && tempRoot[1] == ':' {
+	if runtime.GOOS == "windows" && len(tempRoot) >= 2 && (tempRoot[0] == 'C' || tempRoot[0] == 'c') && tempRoot[1] == ':' {
 		base := filepath.Join(`D:\能力测试\temp\fusion-tests`, "go-bug01-"+time.Now().Format("150405.000000"))
 		if err := os.MkdirAll(base, 0o755); err == nil {
 			tempRoot = base

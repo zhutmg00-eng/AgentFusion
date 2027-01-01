@@ -10,7 +10,8 @@
  *   import { Store } from "../src/store.js";               // sees the override
  *
  * Guarantees:
- *  - never writes outside `D:\能力测试\temp\fusion-tests\...` (asserted below),
+ *  - never writes outside the chosen test base (on Windows `D:\能力测试\temp\fusion-tests`,
+ *    elsewhere the OS temp directory; C: is asserted away below),
  *  - registers one file-level `after()` hook that closes every registered
  *    resource and then deletes the temporary data root,
  *  - keeps TEMP/TMP inside that root so nothing lands on C:.
@@ -29,7 +30,9 @@ import { isCDrivePath, assertNotC } from "../../src/cdrive_guard.js";
 function pickTestBase() {
   const candidates = [
     process.env.FUSION_TEST_ROOT,
-    "D:\\能力测试\\temp\\fusion-tests",
+    // The D: convention only means something on Windows; elsewhere
+    // path.resolve would turn it into a relative directory under cwd.
+    process.platform === "win32" ? "D:\\能力测试\\temp\\fusion-tests" : "",
     path.join(os.tmpdir(), "fusion-tests"),
   ].filter(Boolean);
   for (const candidate of candidates) {

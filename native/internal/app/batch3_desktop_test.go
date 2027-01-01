@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,7 +26,7 @@ import (
 func makeNonCTempDir(t *testing.T, prefix string) string {
 	t.Helper()
 	tempRoot := t.TempDir()
-	if len(tempRoot) >= 2 && (tempRoot[0] == 'C' || tempRoot[0] == 'c') && tempRoot[1] == ':' {
+	if runtime.GOOS == "windows" && len(tempRoot) >= 2 && (tempRoot[0] == 'C' || tempRoot[0] == 'c') && tempRoot[1] == ':' {
 		base := filepath.Join(`D:\能力测试\temp\fusion-tests`, prefix+"-"+time.Now().Format("150405.000000"))
 		if err := os.MkdirAll(base, 0o755); err == nil {
 			t.Cleanup(func() { _ = os.RemoveAll(base) })
