@@ -74,9 +74,8 @@ const (
 	IconTrash      IconName = "trash"
 	IconRename     IconName = "rename"
 	IconWrench     IconName = "wrench"
-	// ui-rich：输入盒思考强度、左栏顶部新建与折叠分组。
-	IconBulb    IconName = "bulb"
-	IconCompose IconName = "compose"
+	// ui-rich：输入盒思考强度。
+	IconBulb IconName = "bulb"
 )
 
 const svgHead = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">`
@@ -120,7 +119,6 @@ var iconPaths = map[IconName]string{
 	IconRename:    `<path d="M11.5 4.5l4 4L8 16H4v-4z"/><path d="M10 6l4 4"/>`,
 	IconWrench:    `<path d="M12.6 3.2a4 4 0 0 0-4.9 5.2L3.4 12.7a1.6 1.6 0 0 0 2.3 2.3l4.3-4.3a4 4 0 0 0 5.2-4.9l-2.4 2.4-2.1-.6-.6-2.1z"/>`,
 	IconBulb:      `<path d="M7.2 13.2a5 5 0 1 1 5.6 0c-.5.4-.8.9-.8 1.5v.3H8v-.3c0-.6-.3-1.1-.8-1.5z"/><path d="M8.2 17.5h3.6"/>`,
-	IconCompose:   `<path d="M9 3.5H5a1.5 1.5 0 0 0-1.5 1.5v10A1.5 1.5 0 0 0 5 16.5h10a1.5 1.5 0 0 0 1.5-1.5v-4"/><path d="M14.6 2.9a1.6 1.6 0 0 1 2.3 2.3L10.5 11.6l-3 .8.8-3z"/>`,
 	IconSave:      `<path d="M4 3.5h9.5L16.5 6.5V16a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M6.5 3.5v4h6v-4M6.5 16.5v-5h7v5"/>`,
 }
 
