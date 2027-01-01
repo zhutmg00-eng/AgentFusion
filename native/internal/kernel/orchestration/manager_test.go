@@ -332,3 +332,47 @@ func TestStrictSprintAndUntrustedScope(t *testing.T) {
 		t.Fatal("model expanded parent grant")
 	}
 }
+
+// Backends that restart call IDs at call_0 every step must not have a later
+// step's delegation refused (or silently replayed) as the earlier one.
+func TestDelegationKeyIsPerStep(t *testing.T) {
+	_, d := seed(t)
+	defer d.Close()
+	starts := atomic.Int32{}
+	m, e := New(d, lanes(), 4, func(ctx context.Context, ch Child, b *Meter) (turn.Result, error) {
+		starts.Add(1)
+		if e := b.BeforeRequest(); e != nil {
+			return turn.Result{}, e
+		}
+		return turn.Result{Status: "completed", Text: "did " + ch.Task}, nil
+	})
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := parent(t)
+	for step, task := range []string{"first", "second"} {
+		p.Step = step + 1
+		r, e := m.Run(t.Context(), p, "call_0", Object{"agent": "explore", "task": task})
+		if e != nil || r.IsError || len(r.Runs) != 1 || r.Runs[0].Recovered || r.Runs[0].Result != "did "+task {
+			t.Fatal(step, r, e)
+		}
+	}
+	// Same arguments in another step is a new call, not a durable replay.
+	p.Step = 3
+	if r, e := m.Run(t.Context(), p, "call_0", Object{"agent": "explore", "task": "first"}); e != nil || r.Runs[0].Recovered {
+		t.Fatal("later step reused earlier reservation", r, e)
+	}
+	if starts.Load() != 3 {
+		t.Fatal("starts", starts.Load())
+	}
+	// Within one step the same ID is still a replay / conflict.
+	if r, e := m.Run(t.Context(), p, "call_0", Object{"agent": "explore", "task": "first"}); e != nil || !r.Runs[0].Recovered {
+		t.Fatal("same-step replay not recovered", r, e)
+	}
+	if _, e := m.Run(t.Context(), p, "call_0", Object{"agent": "explore", "task": "other"}); e == nil {
+		t.Fatal("same-step ID reuse with different request accepted")
+	}
+	if _, e := m.Run(t.Context(), p, " ", Object{"task": "x"}); e == nil {
+		t.Fatal("blank call ID accepted")
+	}
+}

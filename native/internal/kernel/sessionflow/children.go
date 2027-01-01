@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"agentfusion/native/internal/kernel/execution"
 	"agentfusion/native/internal/kernel/gateway"
 	"agentfusion/native/internal/kernel/orchestration"
 	"agentfusion/native/internal/kernel/persistence"
@@ -140,7 +141,7 @@ func (c *childService) Run(ctx context.Context, sid, tid string, readonly bool, 
 	if call["name"] != "subagent" || s(call["id"]) == "" {
 		return toolResult(call, "invalid subagent identity", true)
 	}
-	p := orchestration.Parent{ProjectID: c.workspace, SessionID: sid, TurnID: tid, Root: c.workspace, Model: "pilot-chat", Allowed: []string{"subagent", "read", "ls"}, ReadOnly: readonly, MaxSteps: 32}
+	p := orchestration.Parent{ProjectID: c.workspace, SessionID: sid, TurnID: tid, Root: c.workspace, Model: "pilot-chat", Allowed: []string{"subagent", "read", "ls"}, ReadOnly: readonly, MaxSteps: 32, Step: execution.StepOf(ctx)}
 	out, e := c.manager.Run(ctx, p, s(call["id"]), o(call["args"]))
 	if e != nil {
 		return toolResult(call, e.Error(), true)

@@ -112,11 +112,15 @@ func (m *Manager) Run(ctx context.Context, p Parent, toolCallID string, args Obj
 	if e := ctx.Err(); e != nil {
 		return Report{}, e
 	}
-	mode, jobs, e := m.plan(p, toolCallID, args)
+	if strings.TrimSpace(toolCallID) == "" {
+		return Report{}, errors.New("invalid or nested parent delegation")
+	}
+	call := delegationCall(p, toolCallID)
+	mode, jobs, e := m.plan(p, call, args)
 	if e != nil {
 		return Report{}, e
 	}
-	if e = m.reserve(ctx, p, toolCallID, jobs, key("bundle_", args)); e != nil {
+	if e = m.reserve(ctx, p, call, jobs, key("bundle_", args)); e != nil {
 		return Report{}, e
 	}
 	out := Report{Mode: mode, Runs: make([]Record, len(jobs))}

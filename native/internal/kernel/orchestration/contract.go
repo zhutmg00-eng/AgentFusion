@@ -29,7 +29,20 @@ type Parent struct {
 	Allowed, ProtectedPaths                   []string
 	ReadOnly, IsChild                         bool
 	MaxSteps                                  int
+	// Step is the parent's model step that issued the delegation. Call IDs
+	// are only unique within one step (many backends restart at call_0), so
+	// the reservation key is (step, callID). 0 keeps the legacy key.
+	Step int
 }
+
+// delegationCall is the ledger identity of one delegation tool call.
+func delegationCall(p Parent, callID string) string {
+	if p.Step <= 0 {
+		return callID
+	}
+	return fmt.Sprintf("%d\x1f%s", p.Step, callID)
+}
+
 type Lane struct {
 	Allowed       []string
 	ReadOnly      bool
