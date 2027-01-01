@@ -1188,6 +1188,18 @@ function findCatalogModel(app, modelId) {
   return catalog.find((m) => m && String(m.id) === target) || null;
 }
 
+/** 请求体里的 `model`：缺省为 null；非字符串、超长、含控制字符或不在模型目录内 → 400。 */
+const MAX_MODEL_ID_CHARS = 256;
+function requestedModelInput(app, raw) {
+  if (raw === undefined || raw === null) return { model: null };
+  if (typeof raw !== "string") return { error: "model 须为字符串。" };
+  const id = raw.trim();
+  if (!id) return { model: null };
+  if (id.length > MAX_MODEL_ID_CHARS || !acceptableModelId(id)) return { error: "模型 ID 无效。" };
+  if (findCatalogModel(app, id) || id === currentModel(app)) return { model: id };
+  return { error: "模型不在当前模型目录内，请刷新模型列表后重选。", code: "UNKNOWN_MODEL" };
+}
+
 function listVisionModels(app) {
   const catalog = modelCatalog(app).models || [];
   return catalog
@@ -2155,7 +2167,9 @@ async function createHarnessSession(app, body = {}) {
       return { status: statusForError(err, 400), body: { error: errorMessage(err), ...(err?.code ? { code: err.code } : {}) } };
     }
   }
-  const requestedModel = typeof body.model === "string" && body.model.trim() ? body.model.trim() : null;
+  const modelInput = requestedModelInput(app, body.model);
+  if (modelInput.error) return { status: 400, body: { error: modelInput.error, ...(modelInput.code ? { code: modelInput.code } : {}) } };
+  const requestedModel = modelInput.model;
   const hasRawRefs = Array.isArray(body.references) && body.references.length > 0;
   if ((modes.plan || modes.goal) && !prompt && !markdown && !validatedImages.length && !hasRawRefs) {
     return { status: 400, body: { error: "请在命令后输入任务内容。" } };
@@ -2611,7 +2625,9 @@ async function handleApi(app, req, res, url) {
       const validatedImages = body.images !== undefined && body.images !== null && imagePolicy !== "strip_images"
         ? validateUserImages(body.images)
         : [];
-      const requestedModel = typeof body.model === "string" && body.model.trim() ? body.model.trim() : null;
+      const modelInput = requestedModelInput(app, body.model);
+      if (modelInput.error) return sendJson(res, 400, { error: modelInput.error, ...(modelInput.code ? { code: modelInput.code } : {}) });
+      const requestedModel = modelInput.model;
       const visionBlock = checkImageModelPolicy(app, { session, requestedModel, images: validatedImages, imagePolicy });
       if (visionBlock) return sendJson(res, visionBlock.status, visionBlock.body);
       const resolvedReferences = body.references !== undefined && body.references !== null
