@@ -68,6 +68,9 @@ type question struct {
 	id, text, created string
 	opts              []string
 	answer            chan string
+	// closed is set under v.mu by whichever side resolves the question first:
+	// an HTTP answer, or the asking turn on timeout/stop. The loser sees it.
+	closed bool
 }
 type Server struct {
 	endpoint          string

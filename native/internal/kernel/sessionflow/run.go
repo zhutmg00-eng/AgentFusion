@@ -274,7 +274,7 @@ func (v *Server) ask(ctx context.Context, sid, tid string, c M) M {
 	v.mu.Unlock()
 	v.notify(sid, "ask_requested", M{"id": q.id, "turn_id": tid, "question": q.text, "options": opts, "created_at": q.created}, true)
 	var value, status string
-	timer := time.NewTimer(10 * time.Minute)
+	timer := time.NewTimer(askTimeout)
 	defer timer.Stop()
 	select {
 	case value = <-q.answer:
@@ -286,7 +286,16 @@ func (v *Server) ask(ctx context.Context, sid, tid string, c M) M {
 		value = "等待回答超时"
 		status = "timeout"
 	}
+	if beforeAskSettle != nil {
+		beforeAskSettle(status)
+	}
 	v.mu.Lock()
+	if status != "answered" && q.closed {
+		// The answer was accepted (HTTP 200) before this side took the lock:
+		// honour it rather than report a timeout the user never saw.
+		value, status = <-q.answer, "answered"
+	}
+	q.closed = true
 	delete(a.ask, q.id)
 	v.mu.Unlock()
 	v.notify(sid, "ask_answered", M{"id": q.id, "turn_id": tid, "status": status}, true)
@@ -464,3 +473,9 @@ var _ = fmt.Sprint
 func actionKey(tid string, step int, callID string) string {
 	return fmt.Sprintf("%s:%d:%s", tid, step, callID)
 }
+
+// askTimeout bounds how long ask_user waits; a variable for tests.
+var askTimeout = 10 * time.Minute
+
+// beforeAskSettle is a test hook run after the wait ends, before the lock.
+var beforeAskSettle func(status string)

@@ -274,10 +274,11 @@ func (v *Server) dispatch(req *http.Request, b M) (int, any, error) {
 			return 0, nil, bad(400, "回答为空或过长")
 		}
 		a := v.runs[sid]
-		if a == nil || a.ask[p[4]] == nil {
+		if a == nil || a.ask[p[4]] == nil || a.ask[p[4]].closed {
 			return 0, nil, bad(409, "提问已失效")
 		}
 		q := a.ask[p[4]]
+		q.closed = true
 		delete(a.ask, p[4])
 		q.answer <- t
 		return 200, M{"ok": true, "session_id": sid, "ask": M{"id": q.id, "question": q.text, "options": q.opts, "created_at": q.created, "answer": t}}, nil
