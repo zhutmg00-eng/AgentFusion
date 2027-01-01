@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agentfusion/native/internal/kernel/sse"
+	"agentfusion/native/internal/kernel/transport"
 	"agentfusion/native/internal/kernel/usage"
 )
 
@@ -365,7 +366,9 @@ func Stream(ctx context.Context, model, request map[string]any, apiKey string, c
 	if err != nil {
 		return emit(errEvent("模型请求参数无法编码", false, nil))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(wire))
+	guard := transport.NewGuard(ctx, client)
+	defer guard.Close()
+	req, err := http.NewRequestWithContext(guard.Context(), http.MethodPost, u.String(), bytes.NewReader(wire))
 	if err != nil {
 		return emit(errEvent("模型端点地址无效", false, nil))
 	}
@@ -376,12 +379,8 @@ func Stream(ctx context.Context, model, request map[string]any, apiKey string, c
 	if apiKey != "" {
 		req.Header.Set("x-api-key", apiKey)
 	}
-	if client == nil {
-		client = http.DefaultClient
-	}
-	cl := *client
-	cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := cl.Do(req)
+	// No total deadline: the guard bounds header wait and body inactivity only.
+	resp, err := guard.Do(client, req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return emit(aborted())

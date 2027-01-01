@@ -2,14 +2,12 @@ package chat
 
 import (
 	"agentfusion/native/internal/kernel/chatresp"
+	"agentfusion/native/internal/kernel/transport"
 	"context"
 	"errors"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"strings"
-	"time"
 )
 
 // Stream sends one POST, with no redirect or hidden retry; callers own cancellation.
@@ -26,14 +24,9 @@ func Stream(ctx context.Context, model, request map[string]any, apiKey string, c
 	if ctx.Err() != nil {
 		return aborted()
 	}
-	base := strings.TrimRight(strings.TrimSpace(s(model["baseUrl"])), "/")
-	u, e := url.Parse(base)
-	if e != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(base, "?#\\") {
-		return fail("模型地址无效", false)
-	}
-	ip := net.ParseIP(u.Hostname())
-	if u.Scheme == "http" && !(strings.EqualFold(u.Hostname(), "localhost") || ip != nil && ip.IsLoopback()) {
-		return fail("模型地址需要 HTTPS", false)
+	base, e := transport.Endpoint(s(model["baseUrl"]))
+	if e != nil {
+		return fail(e.Error(), false)
 	}
 	body, e := BuildBody(model, request)
 	if e != nil {
@@ -43,7 +36,11 @@ func Stream(ctx context.Context, model, request map[string]any, apiKey string, c
 	if e != nil {
 		return fail("模型请求体无效", false)
 	}
-	req, e := http.NewRequestWithContext(ctx, http.MethodPost, base+"/chat/completions", strings.NewReader(js))
+	// No total deadline: the caller's ctx owns the lifetime; the guard bounds
+	// only the header wait and the gap between body reads.
+	guard := transport.NewGuard(ctx, client)
+	defer guard.Close()
+	req, e := http.NewRequestWithContext(guard.Context(), http.MethodPost, base+"/chat/completions", strings.NewReader(js))
 	if e != nil {
 		return fail("模型请求无效", false)
 	}
@@ -52,26 +49,21 @@ func Stream(ctx context.Context, model, request map[string]any, apiKey string, c
 	if apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
-	hc := &http.Client{Timeout: 3 * time.Minute}
-	if client != nil {
-		hc.Transport = client.Transport
-		if client.Timeout > 0 {
-			hc.Timeout = client.Timeout
-		}
-	}
-	redirected := errors.New("redirect rejected")
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return redirected }
-	resp, e := hc.Do(req)
+	req.GetBody = nil // never let the transport rebuild the POST for a replay
+	resp, e := guard.Do(client, req)
 	if e != nil {
 		if ctx.Err() != nil {
 			return aborted()
 		}
-		if errors.Is(e, redirected) {
-			return fail("模型网关拒绝重定向", true)
+		if errors.Is(e, transport.ErrHeaderTimeout) {
+			return fail("模型请求失败："+e.Error(), true)
 		}
 		return fail("模型请求失败", true)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return fail("模型网关拒绝重定向", true)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var detail string
 		raw, er := io.ReadAll(io.LimitReader(resp.Body, 32769))

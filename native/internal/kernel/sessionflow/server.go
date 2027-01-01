@@ -153,7 +153,11 @@ func OpenWithProtocol(ctx context.Context, root, endpoint, protocol string, publ
 		return nil, e
 	}
 	model := M{"id": "pilot-chat", "api": protocol, "baseUrl": strings.TrimSuffix(endpoint, "/"), "contextWindow": 128000, "maxOutputTokens": 4096, "input": []string{"text"}}
-	gw, e := gateway.New([]M{model}, "pilot-chat", "", &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }})
+	// No Client.Timeout: it would cut a long stream mid-body. Headers are bounded
+	// by the transport, body inactivity by the adapters, total time by the turn ctx.
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 45 * time.Second
+	gw, e := gateway.New([]M{model}, "pilot-chat", "", &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }})
 	if e != nil {
 		db.Close()
 		return nil, e

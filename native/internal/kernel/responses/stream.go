@@ -2,6 +2,7 @@ package responses
 
 import (
 	"agentfusion/native/internal/kernel/sse"
+	"agentfusion/native/internal/kernel/transport"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -43,7 +44,9 @@ func Stream(ctx context.Context, model, request map[string]any, apiKey string, c
 		return emit(modelError("模型请求编码失败", false))
 	}
 	target := strings.TrimRight(strings.TrimSpace(s(model["baseUrl"])), "/") + "/responses"
-	req, e := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(encoded))
+	guard := transport.NewGuard(ctx, client)
+	defer guard.Close()
+	req, e := http.NewRequestWithContext(guard.Context(), http.MethodPost, target, bytes.NewReader(encoded))
 	if e != nil {
 		return emit(modelError("模型请求地址无效", false))
 	}
@@ -54,15 +57,15 @@ func Stream(ctx context.Context, model, request map[string]any, apiKey string, c
 	}
 	// Node fetch redirect:error refuses all 3xx. Do not follow even same-origin
 	// redirects, or let a caller-supplied redirect hook replay our POST.
-	if client == nil {
-		client = http.DefaultClient
-	}
-	c := *client
-	c.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-	resp, e := c.Do(req)
+	// No total deadline: the guard bounds header wait and body inactivity only.
+	req.GetBody = nil
+	resp, e := guard.Do(client, req)
 	if e != nil {
 		if ctx.Err() != nil {
 			return emit(aborted())
+		}
+		if errors.Is(e, transport.ErrHeaderTimeout) {
+			return emit(modelError("模型请求失败："+e.Error(), true))
 		}
 		return emit(modelError("模型请求失败", true))
 	}
@@ -147,6 +150,9 @@ func Stream(ctx context.Context, model, request map[string]any, apiKey string, c
 		return emit(aborted())
 	}
 	if e != nil && !errors.Is(e, errTerminal) {
+		if x := guard.Expired(); x != nil {
+			return emit(modelError("模型流中断："+x.Error(), true))
+		}
 		return emit(modelError("模型流中断", true))
 	}
 	return emit(modelError("模型流在 response.completed 前中断", true))
