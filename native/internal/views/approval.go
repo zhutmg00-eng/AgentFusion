@@ -66,34 +66,41 @@ func askBar(m *Model, a Actions) {
 	}, asksEqual)
 
 	ui.Show(func() bool { return len(pending.Get()) > 0 }, func() {
+		// 提问卡（参考 Alma 题卡）：粗体问题 + 右上角页码，编号选项行（点选即作答），自由输入，
+		// 多题时底部是分页点与「下一题」。白底发丝线框，与浅底的审批卡区分「问你」与「等你批」。
 		ui.Column().Label("用户提问").Style(
-			components.WashSurface, s.Padding(components.WashPadY, components.WashPadX, components.SpaceSPlus, components.WashPadX),
-			s.Gap(components.SpaceXSPlus), s.Shrink(0), s.MinWidth(0), components.MotionAppear,
+			s.Background(components.LayerColor), s.BorderWidth(1), s.BorderColor(components.HairlineColor), s.Radius(components.RadiusCard),
+			s.Padding(components.WashPadY, components.WashPadX, components.SpaceSPlus, components.WashPadX),
+			s.Gap(components.SpaceSPlus), s.Shrink(0), s.MinWidth(0), components.MotionAppear,
 		).Children(func() {
-			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
-				components.Icon(components.IconChat, components.IconMd, components.Text2Color)
-				ui.Text("需要你的回答").Style(components.BodyMediumText,
-					s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
-				ui.Spacer()
-				ui.Show(func() bool { return len(pending.Get()) > 1 }, func() {
-					prev := components.IconButton("上一条提问", components.IconChevL, func() {
-						page.Set(max(0, idx.Peek()-1))
-					})
-					prev.Disabled(func() bool { return idx.Get() == 0 })
-					ui.Text(func() string {
-						return itoa(idx.Get()+1) + " / " + itoa(len(pending.Get()))
-					}).Style(components.MetaText, s.NoWrap(true), components.NumericText)
-					next := components.IconButton("下一条提问", components.IconChevR, func() {
-						page.Set(min(len(pending.Peek())-1, idx.Peek()+1))
-					})
-					next.Disabled(func() bool { return idx.Get() >= len(pending.Get())-1 })
-				})
-			})
 			ui.For(current, func(ask Ask) string { return ask.ID }, func(ask Ask) {
 				if drafts[ask.ID] == nil {
 					drafts[ask.ID] = ui.NewSignal("")
 				}
-				askPage(drafts[ask.ID], ask, a)
+				askPage(drafts[ask.ID], ask, a, func() string {
+					if n := len(pending.Get()); n > 1 {
+						return itoa(idx.Get()+1) + "/" + itoa(n)
+					}
+					return ""
+				})
+			})
+			ui.Show(func() bool { return len(pending.Get()) > 1 }, func() {
+				ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
+					prev := components.IconButton("上一条提问", components.IconChevL, func() {
+						page.Set(max(0, idx.Peek()-1))
+					})
+					prev.Disabled(func() bool { return idx.Get() == 0 })
+					ui.Spacer()
+					components.PageDots(func() int { return len(pending.Get()) }, idx.Get)
+					ui.Spacer()
+					next := ui.Button("").Label("下一条提问").OnClick(func() {
+						page.Set(min(len(pending.Peek())-1, idx.Peek()+1))
+					}).Style(components.ListRow, components.HRow, s.Gap(components.Space2XS), s.Height(components.ControlHeight), s.PaddingX(components.SpaceS)).Children(func() {
+						ui.Text("下一题").Style(components.SmallText)
+						components.Icon(components.IconChevR, components.IconSm, components.MetaColor)
+					})
+					next.Disabled(func() bool { return idx.Get() >= len(pending.Get())-1 })
+				})
 			})
 		})
 	})
@@ -112,8 +119,8 @@ func asksEqual(a, b []Ask) bool {
 	return true
 }
 
-// askPage 是一条提问：问题正文、候选项按钮（点选即作答）、自由输入与回答。
-func askPage(draft *ui.Signal[string], ask Ask, a Actions) {
+// askPage 是一条提问：粗体问题（右上角页码）、编号候选项（点选即作答）、自由输入与回答。
+func askPage(draft *ui.Signal[string], ask Ask, a Actions, pager func() string) {
 	answer := func(text string) {
 		t := strings.TrimSpace(text)
 		if t == "" || a.OnAnswerAsk == nil {
@@ -121,18 +128,27 @@ func askPage(draft *ui.Signal[string], ask Ask, a Actions) {
 		}
 		a.OnAnswerAsk(ask.ID, t)
 	}
-	ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0), components.MotionApprovalPage).Children(func() {
-		ui.Text(ask.Question).Tooltip(ask.Question).Style(components.BodyPlainText, s.MinWidth(0))
-		ui.Show(func() bool { return len(ask.Options) > 0 }, func() {
-			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.Wrap(true), s.MinWidth(0)).Children(func() {
-				for _, opt := range ask.Options {
-					o := opt
-					components.Button("回答："+o, func() { answer(o) }).Tooltip("以此选项作为回答提交")
-				}
+	ui.Column().Style(s.Gap(components.SpaceSPlus), s.MinWidth(0), components.MotionApprovalPage).Children(func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(components.SpaceM), s.MinWidth(0)).Children(func() {
+			ui.Text(ask.Question).Selectable().Style(components.BodyStrongText, s.Grow(1), s.Basis(0), s.MinWidth(0))
+			ui.Show(func() bool { return pager() != "" }, func() {
+				ui.Text(pager).Style(components.MetaText, components.NumericText, s.NoWrap(true), s.Shrink(0))
 			})
 		})
+		if len(ask.Options) > 0 {
+			ui.Column().Style(s.Gap(components.SpaceXS), s.MinWidth(0)).Children(func() {
+				for i, opt := range ask.Options {
+					o := opt
+					components.OptionRow(i+1, o, "回答："+o, func() { answer(o) })
+				}
+			})
+		}
 		ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
-			ui.TextInput(draft).Placeholder("或在这里输入回答…").OnSubmit(func() { answer(draft.Peek()) }).Label("回答输入").Style(s.Width(s.Fill), s.MinWidth(0))
+			placeholder := "输入回答…"
+			if len(ask.Options) > 0 {
+				placeholder = "或输入其他回答…"
+			}
+			ui.TextInput(draft).Placeholder(placeholder).OnSubmit(func() { answer(draft.Peek()) }).Label("回答输入").Style(s.Width(s.Fill), s.MinWidth(0))
 			okBtn := components.AccentButton("回答", func() { answer(draft.Peek()) })
 			okBtn.Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" })
 		})

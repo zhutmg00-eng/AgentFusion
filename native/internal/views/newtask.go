@@ -180,10 +180,18 @@ func newTaskPanel(m *Model, a Actions) {
 		ui.Box().Style(s.Grow(39), s.Basis(0))
 		ui.Column().Style(s.Position(s.Relative), s.Shrink(0), s.Gap(components.SpaceXL)).Children(func() {
 			const headingHeight, ambientHeight = 40, 400
-			ui.Column().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(headingHeight+components.SpaceXL-ambientHeight/2), s.Align(s.Center), components.MotionFade).IgnoreInput(true).Children(func() {
+			// 环境光的中心落在输入盒顶边：标志块 + 间距 + 标题 + 间距之下。
+			ui.Column().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(brandTileSize+components.SpaceM+headingHeight+components.SpaceXL-ambientHeight/2), s.Align(s.Center), components.MotionFade).IgnoreInput(true).Children(func() {
 				components.AmbientLight(components.AmbientLightOptions{Width: ambientWidth, Height: ambientHeight})
 			})
-			ui.Text("今天想做点什么？").Style(components.DisplayText, s.Height(headingHeight), s.AlignSelf(s.Center))
+			// 居中的 Daydream 标志（程序图标原样，外加一圈发丝线让白底图标在白底上有边）+ 一句标题，其余留白——不放副标题与用法说明。
+			ui.Column().Style(s.Gap(components.SpaceM), s.Align(s.Center), s.Shrink(0)).Children(func() {
+				ui.Box().Label("AgentFusion").Style(
+					s.Width(brandTileSize), s.Height(brandTileSize), s.Radius(components.RadiusCard), s.Overflow(s.Clip),
+					s.BorderWidth(1), s.BorderColor(components.HairlineColor), s.Shrink(0),
+				).Children(func() { components.AppMark(brandTileSize) })
+				ui.Text("今天想做点什么？").Style(components.DisplayText, s.Height(headingHeight), s.AlignSelf(s.Center))
+			})
 			ta = newTaskInputCard(m, a, submit, draft, canCreate)
 		})
 		ui.Show(func() bool { return m.NewTaskError.Get() != "" }, func() { inlineMessage(func() string { return m.NewTaskError.Get() }, components.ToneFailed) })
@@ -212,7 +220,7 @@ func newTaskInputCard(m *Model, a Actions, submit func(), draft *ui.Memo[message
 	composerDropSurface(m, a, &ta, func() {
 		ta = ui.TextArea(m.Draft).
 			Lines(2, 7).
-			Placeholder("说说你的问题或想做的事，输入 / 查看命令，@ 引用文件或 Ctrl+V 粘贴截图…").
+			Placeholder("随便问点什么 — @ 引用文件，/ 使用命令").
 			OnPaste(func(text string) bool { return handleComposerPaste(m, a, text) }).OnSubmit(submit)
 		ta.Label("新对话输入")
 		ta.Style(
@@ -426,7 +434,6 @@ func newTaskInbox(m *Model, a Actions) {
 			ui.Show(open, func() {
 				ui.ScrollView().Style(s.MaxHeight(inboxMaxHeight), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 					ui.Column().Style(s.Padding(components.SpaceXS, components.SpaceL), s.Gap(components.SpaceXS)).Children(func() {
-						components.Caption("跨全部项目")
 						ui.For(entries, func(e inboxEntry) string { return e.ID }, func(e inboxEntry) {
 							ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
 								components.QuietStatus(e.Kind, e.Tone)

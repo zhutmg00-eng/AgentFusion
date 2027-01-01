@@ -332,6 +332,10 @@ func messageBlocksWithRuns(m state.Message, runs map[string]subrunView) []views.
 			Body: body,
 		})
 	}
+	// 回合耗时（meta.ms）挂在本回合最后一块上，时间轴据此画「耗时」分隔线或末尾灰字。
+	if meta.MS > 0 && len(out) > 0 {
+		out[len(out)-1].TurnMeta = views.TurnMeta{Elapsed: time.Duration(meta.MS) * time.Millisecond}
+	}
 	return out
 }
 

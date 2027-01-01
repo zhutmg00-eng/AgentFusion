@@ -25,6 +25,9 @@ const (
 	chatFold // 本回合已完成步骤合并行「已执行 N 个步骤」
 	chatStep // 进行中 / 失败 / 停止的步骤（当前动作，展开可见证据）
 	chatText // 助手正文（分块 Markdown；普通问答直接排版，无结论卡头）
+	// ui-rich：回合元信息。
+	chatDivider // 过程与结论之间的耗时分隔线「耗时 5 分 49 秒」（回合里有步骤时）
+	chatMeta    // 回复末尾一行灰色元信息「5 分 49 秒」（回合里没有步骤时）
 )
 
 // chatRow 是自然时间轴虚拟列表的一行。
@@ -37,6 +40,7 @@ type chatRow struct {
 	Digest  string      // chatFold：步骤摘要（读取 2 · 运行 1）
 	FoldKey string      // chatFold：展开状态键（会话/回合）
 	Turn    int         // 所属回合序号（0 起）
+	Label   string      // chatDivider / chatMeta：显示的文字
 }
 
 func chatRowsEqual(a, b []chatRow) bool {
@@ -46,7 +50,7 @@ func chatRowsEqual(a, b []chatRow) bool {
 	for i := range a {
 		x, y := a[i], b[i]
 		if x.Key != y.Key || x.Kind != y.Kind || x.Turn != y.Turn || x.Steps != y.Steps ||
-			x.Digest != y.Digest || x.FoldKey != y.FoldKey || !x.Row.Equal(y.Row) || !x.Block.Equal(y.Block) {
+			x.Digest != y.Digest || x.FoldKey != y.FoldKey || x.Label != y.Label || !x.Row.Equal(y.Row) || !x.Block.Equal(y.Block) {
 			return false
 		}
 	}
@@ -56,8 +60,10 @@ func chatRowsEqual(a, b []chatRow) bool {
 // BuildChatRows 把会话块按「回合」投影成自然时间轴的行（纯函数，便于测试）。
 //
 //   - 一条用户消息开启一个回合；回合内的块都属于它（开头没有用户消息的块归回合 -1）。
-//   - 已完成（Done）的步骤合并成一个 chatFold 行「已执行 N 个步骤」，放在用户消息之后、
-//     其余内容之前（单个完成步骤不值得折叠，照常显示为步骤行）；展开可见每个步骤的证据。
+//   - 相邻的已完成（Done）步骤合并成一个 chatFold 行「已执行 N 个步骤」，留在它们实际发生的位置：
+//     遇到正文、子代理、未完成步骤或下一条用户消息时结算（单个完成步骤不值得折叠，照常显示为
+//     步骤行）；展开可见每个步骤的证据。完成的思考单独一行「已思考 N 秒」，不计入步骤、也不打断合并。
+//   - 有耗时的回合补一行元信息（withTurnMeta）：有过程时是正文前的「耗时」分隔线，否则是回复末尾的灰字。
 //   - 未完成的步骤（运行中 / 等待 / 失败 / 停止）逐行显示——「展开当前动作」。
 //   - 助手正文按块排版：普通问答没有步骤也没有结论卡头，直接是正文。
 //
@@ -84,16 +90,30 @@ func BuildChatRows(d *SessionDetail, liveID string, open func(key string) bool) 
 	seen := map[string]bool{}
 	var foldPart int
 	doneIdx := []int{} // 本回合已完成步骤的块下标
+	metas := map[int]TurnMeta{}
+	push := func(r chatRow) { out = append(out, r) }
+	insert := func(rs []chatRow) { out = append(out, rs...) }
+	stepRowOf := func(b Block) chatRow {
+		if rs := byBlock[b.ID]; len(rs) > 0 {
+			return chatRow{Key: rs[0].Key, Kind: chatStep, Block: b, Row: rs[0], Turn: turn}
+		}
+		return chatRow{Key: b.ID, Kind: chatStep, Block: b, Turn: turn}
+	}
 	flushFold := func() {
+		if len(doneIdx) == 0 {
+			return
+		}
+		var rs []chatRow
 		if len(doneIdx) < 2 {
 			// 单个完成步骤不折叠：按原顺序作为步骤行输出。
 			for _, bi := range doneIdx {
 				b := d.Blocks[bi]
-				if rs := byBlock[b.ID]; len(rs) > 0 {
-					out = append(out, chatRow{Key: rs[0].Key, Kind: chatStep, Block: b, Row: rs[0], Turn: turn})
+				if r := byBlock[b.ID]; len(r) > 0 {
+					rs = append(rs, chatRow{Key: r[0].Key, Kind: chatStep, Block: b, Row: r[0], Turn: turn})
 				}
 			}
 			doneIdx = doneIdx[:0]
+			insert(rs)
 			return
 		}
 		key := d.ID + "/turn/" + itoa(turn)
@@ -101,7 +121,7 @@ func BuildChatRows(d *SessionDetail, liveID string, open func(key string) bool) 
 			key += "/" + d.Blocks[doneIdx[0]].ID
 		}
 		foldPart++
-		out = append(out, chatRow{
+		rs = append(rs, chatRow{
 			Key: "fold:" + key, Kind: chatFold, Turn: turn,
 			Steps:   len(doneIdx),
 			Digest:  StepDigest(d.Blocks, doneIdx),
@@ -110,17 +130,18 @@ func BuildChatRows(d *SessionDetail, liveID string, open func(key string) bool) 
 		if open != nil && open(key) {
 			// 展开时把合并的步骤按原顺序插回合并行之后，证据（输入摘要与结果）随行可见。
 			for _, bi := range doneIdx {
-				b := d.Blocks[bi]
-				if rs := byBlock[b.ID]; len(rs) > 0 {
-					out = append(out, chatRow{Key: rs[0].Key, Kind: chatStep, Block: b, Row: rs[0], Turn: turn})
-				} else {
-					out = append(out, chatRow{Key: b.ID, Kind: chatStep, Block: b, Turn: turn})
-				}
+				rs = append(rs, stepRowOf(d.Blocks[bi]))
 			}
 		}
 		doneIdx = doneIdx[:0]
+		insert(rs)
 	}
 	for i, b := range d.Blocks {
+		if b.TurnMeta != (TurnMeta{}) {
+			// 回合元信息挂在回合最后一块上；用户消息开启新回合，所以它属于当前回合
+			// （用户块本身不带元信息）。
+			metas[turn] = b.TurnMeta
+		}
 		switch {
 		case b.Kind == KindSubagent && parallel[b.ParallelID] > 1:
 			if seen[b.ParallelID] {
@@ -128,36 +149,88 @@ func BuildChatRows(d *SessionDetail, liveID string, open func(key string) bool) 
 			}
 			seen[b.ParallelID] = true
 			flushFold()
-			out = append(out, chatRow{Key: "parallel:" + b.ParallelID, Kind: chatParallel, FoldKey: b.ParallelID, Turn: turn})
+			push(chatRow{Key: "parallel:" + b.ParallelID, Kind: chatParallel, FoldKey: b.ParallelID, Turn: turn})
 		case b.Kind == KindSubagent && b.RunID != "":
 			flushFold()
-			out = append(out, chatRow{Key: "worker:" + b.RunID, Kind: chatWorker, FoldKey: b.RunID, Turn: turn})
+			push(chatRow{Key: "worker:" + b.RunID, Kind: chatWorker, FoldKey: b.RunID, Turn: turn})
 		case b.Kind == KindText && b.User:
 			flushFold()
 			turn++
 			foldPart = 0
 			if rs := byBlock[b.ID]; len(rs) > 0 {
-				out = append(out, chatRow{Key: rs[0].Key, Kind: chatUser, Row: rs[0], Turn: turn})
+				push(chatRow{Key: rs[0].Key, Kind: chatUser, Row: rs[0], Turn: turn})
 			}
 		case b.Kind == KindText:
+			// 正文之前做完的步骤先结算：合并行留在它们实际发生的位置（「先做了什么，再说了什么」），
+			// 不再等整个回合结束才把步骤补到末尾。
+			flushFold()
 			for _, r := range byBlock[b.ID] {
-				out = append(out, chatRow{Key: r.Key, Kind: chatText, Row: r, Turn: turn})
+				push(chatRow{Key: r.Key, Kind: chatText, Row: r, Turn: turn})
 			}
+		case b.Kind == KindThinking && b.Status == StatusDone:
+			// 思考不是「执行的步骤」：完成后单独一行「已思考 N 秒」（可展开），不并进合并行；
+			// 也不打断合并（同回合的步骤仍合成一行，排在思考之后）。
+			push(stepRowOf(b))
 		default:
 			if b.Status == StatusDone {
 				doneIdx = append(doneIdx, i)
 				continue
 			}
 			flushFold() // 未完成步骤出现在合并行之后：先结算已完成部分
-			if rs := byBlock[b.ID]; len(rs) > 0 {
-				out = append(out, chatRow{Key: rs[0].Key, Kind: chatStep, Block: b, Row: rs[0], Turn: turn})
-			} else {
-				out = append(out, chatRow{Key: b.ID, Kind: chatStep, Block: b, Turn: turn})
-			}
+			push(stepRowOf(b))
 		}
 	}
 	flushFold()
 
+	if len(metas) == 0 {
+		return out
+	}
+	return withTurnMeta(d.ID, out, metas)
+}
+
+// withTurnMeta 给有耗时的回合补上元信息行：回合里有过程（步骤、合并行、子代理）且以正文收尾时，
+// 在收尾正文前插一条「耗时 …」分隔线；没有过程的问答只在回复末尾加一行灰字。
+// 同一个耗时每回合只出现一次。
+func withTurnMeta(sid string, rows []chatRow, metas map[int]TurnMeta) []chatRow {
+	out := make([]chatRow, 0, len(rows)+len(metas))
+	for i := 0; i < len(rows); {
+		turn := rows[i].Turn
+		j := i
+		for j < len(rows) && rows[j].Turn == turn {
+			j++
+		}
+		seg := rows[i:j]
+		meta, ok := metas[turn]
+		label := TurnDurationLabel(meta.Elapsed)
+		if !ok || label == "" || turn < 0 {
+			out = append(out, seg...)
+			i = j
+			continue
+		}
+		key := sid + "/turn/" + itoa(turn)
+		// 收尾正文：回合末尾连续的 chatText 行。
+		tail := len(seg)
+		for tail > 0 && seg[tail-1].Kind == chatText {
+			tail--
+		}
+		process := false
+		for _, r := range seg[:tail] {
+			switch r.Kind {
+			case chatFold, chatStep, chatParallel, chatWorker:
+				process = true
+			}
+		}
+		switch {
+		case process && tail < len(seg):
+			out = append(out, seg[:tail]...)
+			out = append(out, chatRow{Key: "divider:" + key, Kind: chatDivider, Turn: turn, Label: "耗时 " + label})
+			out = append(out, seg[tail:]...)
+		default:
+			out = append(out, seg...)
+			out = append(out, chatRow{Key: "meta:" + key, Kind: chatMeta, Turn: turn, Label: label})
+		}
+		i = j
+	}
 	return out
 }
 
@@ -248,7 +321,7 @@ func chatTimeline(m *Model, a Actions) {
 				})
 			}, func() {
 				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					components.EmptyState(components.IconChat, "这个对话还没有消息", "在下面写下要求，Enter 发送，Shift+Enter 换行", nil)
+					components.EmptyState(components.IconChat, "这个对话还没有消息", "", nil)
 				})
 			})
 		}, func() {
@@ -266,11 +339,12 @@ func chatRowView(m *Model, a Actions, r chatRow, folds *foldSet, hold func()) {
 		parallelCards(m, r.FoldKey, folds, hold)
 	case chatUser:
 		components.RailRow(components.RailOpts{Gap: components.SpaceM}, func() {
-			ui.Column().Style(
+			// 用户消息是右侧的浅底气泡（不再有「我的要求」小标题：位置与底色已经说明是谁说的）。
+			ui.Column().Label("我的消息").Style(
 				components.WashSurface,
-				s.Padding(components.WashPadY, components.WashPadX), s.Gap(components.SpaceXS), s.Shrink(0),
+				s.Padding(components.SpaceSPlus, components.WashPadX), s.Gap(components.SpaceXS), s.Shrink(0),
+				s.AlignSelf(s.End), s.MaxWidth(s.Percent(userBubbleMaxPercent)), s.MinWidth(0),
 			).Children(func() {
-				ui.Text("我的要求").Unselectable().Style(components.MetaText)
 				if r.Row.Block.Body != "" {
 					ui.Text(r.Row.Block.Body).Selectable().Style(components.ReadingText)
 				}
@@ -335,6 +409,14 @@ func chatRowView(m *Model, a Actions, r chatRow, folds *foldSet, hold func()) {
 		chatStepRow(r, hold)
 	case chatText:
 		chatTextRow(m, r)
+	case chatDivider:
+		components.RailRow(components.RailOpts{Gap: components.SpaceS}, func() {
+			components.DurationDivider(r.Label)
+		})
+	case chatMeta:
+		components.RailRow(components.RailOpts{Gap: components.SpaceL}, func() {
+			ui.Text(r.Label).Label("回合耗时 "+r.Label).Unselectable().Style(components.MetaText, components.NumericText, s.NoWrap(true))
+		})
 	}
 }
 
@@ -352,7 +434,16 @@ func chatStepRow(r chatRow, hold func()) {
 	}
 	switch b.Kind {
 	case KindThinking:
-		p.Label, p.Target, p.Italic = "思考过程", firstLine(b.Body, 48), true
+		// 完成：「已思考 12 秒」一行，展开看全文；进行中：「正在思考」+ 首句摘要。
+		// 耗时未知时不编数字，退回「思考过程」。
+		switch {
+		case b.Status == StatusDone && b.Elapsed > 0:
+			p.Label, p.Time = "已思考 "+TurnDurationLabel(b.Elapsed), ""
+		case b.Status == StatusDone:
+			p.Label = "思考过程"
+		default:
+			p.Label, p.Target, p.Italic = "正在思考", firstLine(b.Body, 48), true
+		}
 	case KindApproval:
 		p.Label = "审批记录 · " + b.Title
 		p.Target = b.Target

@@ -170,6 +170,15 @@ type Block struct {
 	// AF01 / AF02: 用户消息附带的持久图片与显式材料引用。
 	Images     []MessageImage
 	References []MessageReference
+	// TurnMeta 是这条助手消息所在回合的元信息（服务端持久的回合耗时），只挂在该回合
+	// 最后一块上；没有数据时为零值，时间轴不画耗时。
+	TurnMeta TurnMeta
+}
+
+// TurnMeta 是一个回合结束后才有的元信息。字段都来自服务端快照，不在前端估算。
+type TurnMeta struct {
+	// Elapsed 是整回合耗时（消息 meta.ms）；0 表示未知。
+	Elapsed time.Duration
 }
 
 // Equal 比较两个 Block 是否完全一致（含切片字段 Images 与 References）。
@@ -177,7 +186,7 @@ func (b Block) Equal(o Block) bool {
 	if b.ParallelID != o.ParallelID || b.RunID != o.RunID || b.Trace != o.Trace ||
 		b.ID != o.ID || b.Kind != o.Kind || b.Status != o.Status || b.Elapsed != o.Elapsed ||
 		b.Title != o.Title || b.Target != o.Target || b.Body != o.Body ||
-		b.User != o.User || b.Model != o.Model || b.Decision != o.Decision {
+		b.User != o.User || b.Model != o.Model || b.Decision != o.Decision || b.TurnMeta != o.TurnMeta {
 		return false
 	}
 	if len(b.Images) != len(o.Images) || len(b.References) != len(o.References) {
@@ -194,6 +203,33 @@ func (b Block) Equal(o Block) bool {
 		}
 	}
 	return true
+}
+
+// TurnDurationLabel 是回合耗时的中文短写：「8 秒」「5 分 49 秒」「1 小时 5 分」；0 返回空。
+// 与步骤耗时（18 ms / 1.2 s）不同：回合是人感知的时长，取整到秒。
+func TurnDurationLabel(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	sec := int((d + time.Second/2) / time.Second)
+	if sec < 1 {
+		sec = 1
+	}
+	switch {
+	case sec < 60:
+		return itoa(sec) + " 秒"
+	case sec < 3600:
+		if sec%60 == 0 {
+			return itoa(sec/60) + " 分"
+		}
+		return itoa(sec/60) + " 分 " + itoa(sec%60) + " 秒"
+	default:
+		h, m := sec/3600, sec%3600/60
+		if m == 0 {
+			return itoa(h) + " 小时"
+		}
+		return itoa(h) + " 小时 " + itoa(m) + " 分"
+	}
 }
 
 // ElapsedLabel 把耗时写成 18 ms / 1.2 s 这样的短标签。
