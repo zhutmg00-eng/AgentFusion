@@ -67,7 +67,8 @@ internal/host|platform|prefs|protocol  宿主进程、Win32、偏好文件、控
 | 布局 | `Card`、`Panel`、`SettingsCard`、`Expander` / `InlineExpander` / `Chevron`、`Drawer`、`Rule` / `VRule`；属性包 `CardSurface`、`CardInteractive`、`WashSurface`、`ListRow`、`ListRowSelected` / `RowSelected`、`SelectedAccent`、`HRow`、`InputSurface` + `InputFocusRing` | 卡片、列表行、输入盒 |
 | 选择 | `Segmented`、`SelectorBar`、`TextSegmented`、`SearchField` | 分段、思考强度、搜索 |
 | 图库 | `GalleryGrid`、`GalleryCard`、`GalleryTile`、`GalleryPaper` + **`GalleryPaperText`**（底部渐隐的纸片文字列）、`GalleryName`、`GalleryMeta`、`GroupHeader` / `GroupTitle` | 产物页；任何「卡片网格」 |
-| 时间轴 | `Stepper`、`RailRow`、`FoldRow`、`StepRow`、`StepDetailText`、`Lanes` / `SplitLanes`、`MotionApprovalPage` | 会话时间轴与并行卡片 |
+| 时间轴 | `Stepper`、`RailRow`、`FoldRow`、`StepRow`、`StepDetailText`、`Lanes` / `SplitLanes`、`MotionApprovalPage`、**`DurationDivider`** | 会话时间轴与并行卡片、回合耗时 |
+| 丰富化（ui-rich） | `PillTabs`、`OptionRow`、`PageDots`（`components/rich.go`，DESIGN_TOKENS §14） | 左栏分段、提问卡 |
 | 图标 | `Icon(name, size, tint)`、`FileIcon(name)`、`NavigationIcon`、`AppMark`、`IconSVG` | 线框为主；用户图标 / logo 不改 |
 | 光效 | `AmbientLight`、`NewEffects` / `EffectsLevels` | 新对话首屏，可降级 |
 
@@ -115,7 +116,7 @@ AF_SHOTS_DIR=/path/to/shots go test -count=1 -run TestShotsPolish ./internal/vie
 
 - 只有设置 `AF_SHOTS_DIR` 时写文件，文件名 `pNN-<界面>-<light|dark>.png`（1320×860，窄窗 1040×700）；断言只检查主内容在场，不比像素。
 - 字体样张：`go test -run TestShotsTypeSpecimen ./internal/views/`（同样受 `AF_SHOTS_DIR` 控制）出 `specimen-light/dark.png`，每级字阶一行中英混排。分数 DPI 用 `AF_SHOTS_SCALE=1.5`。
-- 覆盖：对话阅读 / 聚焦 / 提示气泡、运行中会话与步骤详情、并行卡片、回顾卡、新任务（空 / 带待办）、审阅队列、设置八个分区、产物页（首页、项目页、空、全量、按类型、搜索无结果、搜索、窄窗、加载）。
+- 覆盖：对话阅读 / 聚焦 / 提示气泡、运行中会话与步骤详情、并行卡片、回顾卡、新任务（空 / 带待办）、审阅队列、设置八个分区、产物页（首页、项目页、空、全量、按类型、搜索无结果、搜索、窄窗、加载），以及 ui-rich 的 p29–p33（思考行与耗时分隔线、提问卡、左栏按项目、左栏搜索、新对话首屏标志，`views/shots_rich_test.go`）。
 - 行为不变的重构用「逐像素对比前后两套截图」验收（Python + PIL `ImageChops.difference(...).getbbox()` 为空）；本轮的文件拆分与令牌收口就是这样验证的。
 - 绘图测试串行跑（#4856）。旧的 `TestShots*` / `visual_shots_test.go` 是早期轮次的对照图，保留不删。
 

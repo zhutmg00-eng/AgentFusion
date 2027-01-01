@@ -131,7 +131,10 @@ func TestTimelineView(t *testing.T) {
 	if !tt.HasText("等待审批") || !tt.HasText("12.4 s") {
 		t.Errorf("步进条说明缺失: %q", tt.Texts())
 	}
-	if !tt.HasText("已执行 6 个步骤") {
+	// ui-rich：完成的思考单独一行「已思考 12 秒」，合并行只数执行过的步骤；合并行留在步骤实际发生的
+	// 位置，被两段正文分开，所以原来的「已执行 6 个步骤」变成「2 个」与「3 个」两行。
+	// （「已思考 12 秒」在列表顶部，注册随包字体后可能已滚出虚拟列表，由 p29 截图用例断言。）
+	if !tt.HasText("已执行 2 个步骤") || !tt.HasText("已执行 3 个步骤") {
 		t.Errorf("时间轴缺合并步骤行: %q", tt.Texts())
 	}
 	if tt.HasText("主代理结论") {

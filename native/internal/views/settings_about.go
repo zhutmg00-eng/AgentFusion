@@ -18,7 +18,7 @@ func settingsAboutSection(m *Model, a Actions) {
 
 	ui.Row().Style(components.HRow, s.Gap(components.SpaceM)).Children(func() {
 		components.AppMark(components.Space4XL)
-		settingsPageTitle("关于 AgentFusion", "版本、内核、目录与模块就绪状态。更新只在你点「检查更新」时查询。")
+		settingsPageTitle("关于 AgentFusion")
 	})
 
 	settingsGroupHeader("版本与目录", nil)
@@ -40,7 +40,7 @@ func settingsAboutSection(m *Model, a Actions) {
 	})
 
 	// 显式检查更新（从不自动弹出）。
-	settingsCardWithBody(components.IconRefresh, "版本更新", "仅在手动点击时查询官方发布页，不会自动弹窗或后台下载。", func() {
+	settingsCardWithBody(components.IconRefresh, "版本更新", "只在手动检查时查询", func() {
 		btn := components.Button("检查更新", func() {
 			if a.OnCheckUpdate != nil {
 				a.OnCheckUpdate()

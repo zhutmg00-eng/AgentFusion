@@ -51,7 +51,7 @@ func skillProposalStatus(status string) (string, components.Tone) {
 func settingsSkillsSection(m *Model, a Actions) {
 	st := func() SettingsState { return m.Settings.Get() }
 
-	settingsPageTitle("技能", "已加载技能与技能提案；提案经审核后采纳才会写入技能目录。")
+	settingsPageTitle("技能")
 
 	ui.Show(func() bool { return st().SkillsError != "" }, func() {
 		inlineMessage(func() string { return st().SkillsError }, components.ToneFailed)

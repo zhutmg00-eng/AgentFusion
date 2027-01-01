@@ -200,7 +200,8 @@ func TestShots(t *testing.T) {
 				m := demoModel(StateRunning)
 				tt := openShell(t, m, mode.dark, 1320, 860)
 				writeShot(t, tt, "forms-composer-running-"+mode.suffix+".png")
-				if !tt.HasText("停止本轮") || !tt.HasText("插话") || !tt.HasText("Enter 插话") {
+				if !tt.HasText("停止本轮") || !tt.HasText("插话") || tt.HasText("Enter 插话") {
+					// ui-rich：「Enter 插话…」说明从输入盒下的状态栏删掉（插话按钮的提示里仍有），这里改为断言它不在。
 					t.Errorf("运行中输入区缺内容: %q", tt.Texts())
 				}
 				tt.Close()
@@ -343,7 +344,8 @@ func TestShotsTimeline(t *testing.T) {
 					t.Fatalf("展开合并步骤: %v", err)
 				}
 				tt.Advance(time.Second)
-				if err := tt.Click("思考过程"); err != nil {
+				// ui-rich：完成的思考是独立的「已思考 12 秒」行（耗时已知时不再叫「思考过程」）。
+				if err := tt.Click("已思考 12 秒"); err != nil {
 					t.Fatalf("展开思考: %v", err)
 				}
 				tt.Advance(time.Second)

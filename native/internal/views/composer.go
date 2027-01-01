@@ -61,13 +61,7 @@ func composerToolbar(m *Model, a Actions, first bool, enabled *ui.Memo[bool], su
 					a.OnPickImages()
 				}).Tooltip("添加 PNG/JPEG 图片（或 Ctrl+V / 拖入）").Disabled(func() bool { return running.Get() || len(m.DraftImages.Get()) >= MaxDraftImages })
 			}
-			name := func() string {
-				if d := m.Detail.Get(); d != nil && d.ProjectName != "" {
-					return d.ProjectName
-				}
-				return "未绑定项目"
-			}
-			ui.Text(name).Tooltip(name).Style(components.BodySecondaryText, s.MarginLeft(components.SpaceS), s.SingleLine(true), s.MaxWidth(projectNameWidth), s.MinWidth(0), s.Shrink(1))
+			// 项目名已在顶栏面包屑里，输入盒不再重复一份。
 		}
 		ui.Spacer()
 		if !first {
@@ -102,7 +96,8 @@ func composerToolbar(m *Model, a Actions, first bool, enabled *ui.Memo[bool], su
 			})
 			ui.SelectNamed(val, opts, func(v string) string { return "强度 · " + v }).Label(label).Style(composerMenu, s.Shrink(0)).Tooltip(func() string { return m.Effort.Get().Hint() })
 		}, func() {
-			ui.Text("强度").Style(components.MetaText, s.NoWrap(true), s.Shrink(0))
+			// 灯泡图标代替「强度」二字（提示给出档位说明）。
+			components.Icon(components.IconBulb, components.IconMd, components.MetaColor)
 			effortSegmented(m, a, label).Tooltip(func() string { return m.Effort.Get().Hint() })
 		})
 		if first {
@@ -186,7 +181,7 @@ func sessionComposer(m *Model, a Actions) {
 
 	ui.Column().Style(s.Gap(components.SpaceXSPlus), s.Shrink(0), s.MinWidth(0)).Children(func() {
 		composerDropSurface(m, a, &ta, func() {
-			ta = ui.TextArea(m.Draft).Lines(1, 6).Placeholder("继续这个话题，输入 / 查看命令，@ 引用文件或 Ctrl+V 粘贴截图…").
+			ta = ui.TextArea(m.Draft).Lines(1, 6).Placeholder("继续追问 — @ 引用文件，/ 使用命令").
 				OnPaste(func(text string) bool { return handleComposerPaste(m, a, text) }).OnSubmit(submit)
 			ta.Label("补充要求")
 			ta.Style(s.MinHeight(composerInputMinHeight), s.FontSize(components.FontSizeReading), s.LineHeight(components.LineHeightInput), s.MarginTop(components.SpaceM), s.MarginBottom(components.SpaceXS), s.Padding(0, components.SpaceXL), s.Background(s.Transparent), s.TextColor(components.TextColor), s.BorderWidth(0), s.Width(s.Fill))
@@ -199,8 +194,7 @@ func sessionComposer(m *Model, a Actions) {
 	})
 }
 
-// composerStatusBar 是输入盒下的灰色状态栏：运行提示和上下文占用。
-// 每一段只在快照里有值时出现（上下文没有数据时不显示 0）。
+// composerStatusBar 是输入盒下的灰色状态栏：只在停止中、或运行中输入了模式命令时出现。
 func composerStatusBar(m *Model) {
 	parts := ui.NewMemoFunc(func() []string {
 		d := m.Detail.Get()
@@ -208,17 +202,12 @@ func composerStatusBar(m *Model) {
 			return nil
 		}
 		var out []string
+		// 只留会改变用户下一步的状态：「正在停止」与模式命令要等本轮结束。
+		// 「Enter 插话」的说明在插话按钮的提示里；上下文占用移到左栏底部状态栏。
 		if d.Stopping {
 			out = append(out, "正在停止…")
-		} else if d.Running() {
-			if parseCommands(m.Draft.Get()).hasMode() {
-				out = append(out, "本轮结束后可发送模式命令")
-			} else {
-				out = append(out, "Enter 插话，当前步骤结束后生效")
-			}
-		}
-		if p := d.Usage.Percent(); p >= 0 {
-			out = append(out, "上下文 "+itoa(p)+"%")
+		} else if d.Running() && parseCommands(m.Draft.Get()).hasMode() {
+			out = append(out, "本轮结束后可发送模式命令")
 		}
 		return out
 	}, slices.Equal[[]string])

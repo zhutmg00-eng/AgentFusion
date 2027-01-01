@@ -15,7 +15,7 @@ func TestShotsRestraint(t *testing.T) {
 				tt := openShell(t, missionModel(3), mode.dark, 1320, 860)
 				writeShot(t, tt, "after-session"+mode.suffix+".png")
 				// 自然时间轴：审批卡仍在输入区上方；完成步骤合并成一行；不再有结论卡头。
-				if !tt.HasText("需要审批 · 写入项目文件") || !tt.HasText("已执行 6 个步骤") {
+				if !tt.HasText("需要审批 · 写入项目文件") || !tt.HasText("已执行 2 个步骤") || !tt.HasText("已执行 3 个步骤") /* ui-rich：思考单独成行「已思考 12 秒」，不计入步骤；步骤留在发生的位置，按正文分成两段（2 + 3） */ {
 					t.Errorf("会话缺内容: %q", tt.Texts())
 				}
 				for _, want := range []string{"子代理 worker", "子代理 explore", "子代理 reviewer", "请求写入 settings.go", "已返回", "进行中", "worker 等待审批"} {

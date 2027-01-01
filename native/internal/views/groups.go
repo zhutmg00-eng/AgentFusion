@@ -1,6 +1,11 @@
 package views
 
-import "agentfusion/native/internal/components"
+import (
+	"slices"
+	"strings"
+
+	"agentfusion/native/internal/components"
+)
 
 // TaskGroup 是左栏的四个分组（MYGO_SCREENS §1 + mission-fluent 设计）：
 // 分组完全由客户端从 SessionSummary 推出来，不需要新的服务端字段。
@@ -148,4 +153,77 @@ func InboxSessions(ss []SessionSummary) []SessionSummary {
 		}
 	}
 	return append(out, g[GroupReview]...)
+}
+
+// FilterSessions 是左栏的可见会话：先按项目筛选（pid 为空表示全部项目），再按标题搜索
+// （不区分大小写、按子串匹配；query 只含空白时不过滤）。纯函数：不读信号、不改输入。
+func FilterSessions(ss []SessionSummary, pid, query string) []SessionSummary {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if pid == "" && q == "" {
+		return ss
+	}
+	out := make([]SessionSummary, 0, len(ss))
+	for _, item := range ss {
+		if pid != "" && item.ProjectID != pid {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(item.Title), q) {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// ProjectGroup 是左栏「按项目」的一个分组。Key 是项目 ID（未绑定项目的会话 Key 为空）。
+type ProjectGroup struct {
+	Key      string
+	Name     string
+	Sessions []SessionSummary
+}
+
+// GroupByProject 把会话按项目分组：顺序跟项目列表一致，列表里没有的项目按首次出现排在后面，
+// 未绑定项目的会话最后一组「未绑定项目」；没有会话的项目不出分组。组内保持输入顺序。
+func GroupByProject(ss []SessionSummary, projects []Project) []ProjectGroup {
+	idx := map[string]int{}
+	var out []ProjectGroup
+	add := func(key, name string) {
+		if _, ok := idx[key]; ok {
+			return
+		}
+		idx[key] = len(out)
+		out = append(out, ProjectGroup{Key: key, Name: name})
+	}
+	present := map[string]bool{}
+	for _, item := range ss {
+		present[item.ProjectID] = true
+	}
+	for _, p := range projects {
+		if present[p.ID] && p.ID != "" {
+			add(p.ID, p.Name)
+		}
+	}
+	for _, item := range ss {
+		if item.ProjectID != "" {
+			name := item.ProjectName
+			if name == "" {
+				name = item.ProjectID
+			}
+			add(item.ProjectID, name)
+		}
+	}
+	if present[""] {
+		add("", "未绑定项目")
+	}
+	for _, item := range ss {
+		i := idx[item.ProjectID]
+		out[i].Sessions = append(out[i].Sessions, item)
+	}
+	return out
+}
+
+func projectGroupsEqual(a, b []ProjectGroup) bool {
+	return slices.EqualFunc(a, b, func(x, y ProjectGroup) bool {
+		return x.Key == y.Key && x.Name == y.Name && slices.Equal(x.Sessions, y.Sessions)
+	})
 }

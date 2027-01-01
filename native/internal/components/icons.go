@@ -74,6 +74,8 @@ const (
 	IconTrash      IconName = "trash"
 	IconRename     IconName = "rename"
 	IconWrench     IconName = "wrench"
+	// ui-rich：输入盒思考强度。
+	IconBulb IconName = "bulb"
 )
 
 const svgHead = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">`
@@ -116,6 +118,7 @@ var iconPaths = map[IconName]string{
 	IconTrash:     `<path d="M3.5 5.5h13M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M5 5.5l.8 10.6a1 1 0 0 0 1 .9h6.4a1 1 0 0 0 1-.9L15 5.5M8.5 9v5M11.5 9v5"/>`,
 	IconRename:    `<path d="M11.5 4.5l4 4L8 16H4v-4z"/><path d="M10 6l4 4"/>`,
 	IconWrench:    `<path d="M12.6 3.2a4 4 0 0 0-4.9 5.2L3.4 12.7a1.6 1.6 0 0 0 2.3 2.3l4.3-4.3a4 4 0 0 0 5.2-4.9l-2.4 2.4-2.1-.6-.6-2.1z"/>`,
+	IconBulb:      `<path d="M7.2 13.2a5 5 0 1 1 5.6 0c-.5.4-.8.9-.8 1.5v.3H8v-.3c0-.6-.3-1.1-.8-1.5z"/><path d="M8.2 17.5h3.6"/>`,
 	IconSave:      `<path d="M4 3.5h9.5L16.5 6.5V16a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M6.5 3.5v4h6v-4M6.5 16.5v-5h7v5"/>`,
 }
 

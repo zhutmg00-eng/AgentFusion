@@ -64,7 +64,7 @@ func settingsAutomationSection(m *Model, a Actions) {
 	})
 	emergencyStopped := func() bool { cur := automationMemo.Get(); return cur != nil && cur.EmergencyStopped }
 
-	settingsPageTitle("桌面自动化", "浏览器与桌面驱动的可用状态；紧急停止会立刻终止全部自动化会话。")
+	settingsPageTitle("桌面自动化")
 
 	ui.Show(func() bool { return st().AutomationError != "" }, func() {
 		inlineMessage(func() string { return st().AutomationError }, components.ToneFailed)
@@ -104,7 +104,7 @@ func settingsAutomationSection(m *Model, a Actions) {
 	})
 
 	// ---- 紧急停止 ----
-	settingsCardWithBody(components.IconShield, "紧急停止", "立即停止所有浏览器与桌面自动化会话；停止后需要在这里恢复才能再次使用。", func() {
+	settingsCardWithBody(components.IconShield, "紧急停止", "停止后需在这里恢复才能再用", func() {
 		ui.Show(emergencyStopped, func() {
 			components.Badge("已紧急停止", components.ToneFailed).Style(components.MotionAppear)
 		})

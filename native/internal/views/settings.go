@@ -141,13 +141,11 @@ func settingsSidebar(m *Model, a Actions) {
 	})
 }
 
-// settingsPageTitle 是分区大标题 + 一句说明。
-func settingsPageTitle(title, desc string) {
+// settingsPageTitle 是分区大标题。ui-rich 起不再带一句「这个分区管什么」的说明：
+// 左侧导航名与下面的分组标题已经说清，说明只在会改变操作后果的卡片上保留。
+func settingsPageTitle(title string) {
 	ui.Column().Style(s.Gap(components.SpaceXS), s.PaddingBottom(components.SpaceS)).Children(func() {
 		components.Subtitle(title)
-		if desc != "" {
-			ui.Text(desc).Style(components.BodySecondaryText)
-		}
 	})
 }
 
@@ -191,11 +189,10 @@ func settingsCardWithBody(icon components.IconName, header, desc string, trailin
 // 五个已接通后端的分区各自有 settingsXSection 渲染器；在它们的真实界面落地之前，
 // 这些渲染器暂时回落到这里，因此界面上不会出现任何假数据或假开关。
 func settingsNextStageSection(sec SettingsSectionItem) {
-	settingsPageTitle(sec.Label, "")
+	settingsPageTitle(sec.Label)
 	components.SettingsCard(settingsSectionIcon(sec.Section), sec.Label, sec.Summary, func() {
 		components.Status("下一阶段", components.TonePending)
 	})
-	components.Muted("本阶段只交付真实接通后端的设置项（模型连接、审批、关于），不放置假开关。")
 }
 
 // inlineMessage 是就地呈现的结果/错误：浅灰底 + 状态形状 + 文字（ui-polish-2 去掉状态色浅底与描边，

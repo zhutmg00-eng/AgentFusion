@@ -62,7 +62,7 @@ func subagentProfileListEqual(a, b []SubagentProfile) bool {
 func settingsSubagentsSection(m *Model, a Actions) {
 	st := func() SettingsState { return m.Settings.Get() }
 
-	settingsPageTitle("子代理", "主代理可委派的子代理档案；自定义档案放在项目 .fusion/agents 目录，重新打开设置即可加载。")
+	settingsPageTitle("子代理")
 
 	ui.Show(func() bool { return st().SubagentsError != "" }, func() {
 		inlineMessage(func() string { return st().SubagentsError }, components.ToneFailed)
@@ -120,7 +120,5 @@ func settingsSubagentsSection(m *Model, a Actions) {
 			})
 		})
 	})
-
-	settingsGroupHeader("说明", nil)
-	components.SettingsCard(components.IconBranch, "委派方式", "主代理通过 subagent 工具按名称委派；子代理的写入与运行请求沿用「审批」里的模式。", nil)
+	// ui-rich：删掉只有说明文字的「说明 · 委派方式」卡片。
 }

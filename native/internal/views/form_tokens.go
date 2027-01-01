@@ -100,6 +100,13 @@ const (
 	// paperMaxLines 是文字预览「纸片」最多显示的行数。
 	paperMaxLines = 7
 
+	// brandTileSize 是新对话首屏 Daydream 标志的边长（圆角 = RadiusCard，约为图标自身 22% 圆角）。
+	brandTileSize = 56
+
+	// 对话。
+	// userBubbleMaxPercent 是用户消息气泡相对会话列的最大宽度（百分比），右对齐。
+	userBubbleMaxPercent = 82
+
 	// AF01–AF04 专用布局尺寸。
 	draftThumbSize       = 56
 	chatImageThumbWidth  = 140

@@ -21,7 +21,7 @@ func settingsModelSection(m *Model, a Actions) {
 		}
 	}
 
-	settingsPageTitle("模型连接", "服务商、网关地址与只写密钥；新任务和子代理默认使用这里选中的模型。")
+	settingsPageTitle("模型连接")
 
 	// 就地结果 / 错误（出错不清空输入）。
 	ui.Show(func() bool { return st().ModelError != "" }, func() {
@@ -56,7 +56,7 @@ func settingsModelSection(m *Model, a Actions) {
 	for _, p := range KnownProviders {
 		providerIDs = append(providerIDs, p.ID)
 	}
-	components.SettingsCard(components.IconCloud, "模型服务商", "选中的服务商决定默认网关地址；保存连接只改服务商与地址，保留现有密钥。", func() {
+	components.SettingsCard(components.IconCloud, "模型服务商", "", func() {
 		ui.SelectNamed(m.SettingsProvider, func() []string {
 			cur := m.SettingsProvider.Get()
 			if cur != "" && !slices.Contains(providerIDs, cur) {
@@ -77,7 +77,7 @@ func settingsModelSection(m *Model, a Actions) {
 			}
 		}).Style(s.Width(settingsControlWidth))
 	})
-	components.SettingsCard(components.IconGlobe, "网关地址", "OpenAI 兼容 /v1 接口；留空或换服务商时使用其官方地址。", func() {
+	components.SettingsCard(components.IconGlobe, "网关地址", "", func() {
 		ui.TextInput(m.SettingsGatewayURL).
 			Placeholder("https://api.openai.com/v1").
 			Label("网关地址").
@@ -85,7 +85,7 @@ func settingsModelSection(m *Model, a Actions) {
 	})
 
 	// 只写密钥：保持（不填，保存连接即保留）/ 替换（填入后替换）/ 清除。
-	settingsCardWithBody(components.IconKey, "API 密钥", "只写不读：保存后不会回显、不写日志；Windows 下用 DPAPI 加密保存。", func() {
+	settingsCardWithBody(components.IconKey, "API 密钥", "只写不读：不回显、不写日志", func() {
 		components.DynamicStatusBadge(
 			func() string {
 				cur := st()
@@ -100,7 +100,7 @@ func settingsModelSection(m *Model, a Actions) {
 		ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
 			ui.TextInput(m.SettingsAPIKey).
 				Password(true).
-				Placeholder("输入新的 API Key（提交后清空，绝不回显）").
+				Placeholder("输入新的 API Key").
 				Label("API Key").
 				Style(s.Grow(1), s.MinWidth(0))
 			// 未配置：保存密钥；已配置：替换密钥。两者都只在输入非空时可点。
@@ -127,18 +127,12 @@ func settingsModelSection(m *Model, a Actions) {
 			})
 			clearBtn.Disabled(func() bool { return st().Saving || !st().APIKeyConfigured })
 		})
-		ui.Text(func() string {
-			if st().APIKeyConfigured {
-				return "保持：留空并点「保存连接」即保留现有密钥；替换：填入新密钥后点「替换密钥」；清除：删除已保存的密钥。"
-			}
-			return "填入密钥后点「保存密钥」；也可以先保存服务商与地址，稍后再填。"
-		}).Style(components.CaptionText)
 	})
 
 	// ---- 模型 ----
 	settingsGroupHeader("模型", nil)
 
-	settingsCardWithBody(components.IconSparkle, "默认模型", "来自服务端模型目录；目录里没有时可手动填写并验证。", func() {
+	settingsCardWithBody(components.IconSparkle, "默认模型", "", func() {
 		ui.Text(func() string {
 			if cur := st().Model; cur != "" {
 				return cur
@@ -161,7 +155,7 @@ func settingsModelSection(m *Model, a Actions) {
 
 		modelsMemo := ui.NewMemoFunc(func() []ModelOption { return m.Settings.Get().Models }, slices.Equal[[]ModelOption])
 		ui.Show(func() bool { return len(modelsMemo.Get()) == 0 }, func() {
-			components.Muted("暂无目录模型；请先保存连接并点击「刷新模型」，或在下方输入手动模型 ID 并验证。")
+			components.Muted("目录里还没有模型")
 		}, func() {
 			ui.Column().Style(s.Gap(components.GapTight), s.MinWidth(0)).Children(func() {
 				ui.For(modelsMemo, func(item ModelOption) string { return item.ID }, func(item ModelOption) {
@@ -193,7 +187,7 @@ func settingsModelSection(m *Model, a Actions) {
 		})
 	})
 
-	settingsCardWithBody(components.IconCheck, "手动模型 ID 与显式验证", "目标模型不在目录里时，先验证再设为默认。", nil, func() {
+	settingsCardWithBody(components.IconCheck, "手动模型 ID 与显式验证", "", nil, func() {
 		ui.Row().Style(components.HRow, s.MinWidth(0)).Children(func() {
 			ui.TextInput(m.SettingsManualModel).
 				Placeholder("例如：gpt-4.1-mini 或 deepseek-chat").
@@ -255,7 +249,7 @@ func settingsModelSection(m *Model, a Actions) {
 	ui.Show(func() bool { return st().AuxNotice != "" }, func() {
 		inlineMessage(func() string { return st().AuxNotice }, components.ToneDone)
 	})
-	settingsCardWithBody(components.IconSparkle, "后台辅助模型与预算", "留空则不调用辅助模型，标题走本地回退；复盘默认关闭。", func() {
+	settingsCardWithBody(components.IconSparkle, "后台辅助模型与预算", "留空则不调用辅助模型", func() {
 		current := func() string {
 			if cur := st().AuxModel; cur != "" {
 				return cur

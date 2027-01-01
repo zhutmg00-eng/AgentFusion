@@ -380,3 +380,18 @@ Daydream 标志保留在程序图标和“关于”页，窗口边框不显示�
 | `LineLabel 16` | 需要固定单行高的标签（`s.FixedLineHeight`），不随 Caption 行高变化 |
 | `FontSizeStepNumeral 9` | 步进条节点圆里由 Painter 直接排的序号 |
 
+
+## 14. 丰富化小件（ui-rich，2027-01-02）
+
+定义在 `components/rich.go`；规则与取舍见 [UI_RESTRAINT.md](UI_RESTRAINT.md) §10。全部由现有颜色 / 字阶 / 圆角令牌组成，静止不请求帧。
+
+| 令牌 / 小件 | 值 | 用在 |
+| --- | --- | --- |
+| `PillTabs(sel, label, options…)` / `PillTabHeight` | 26 高、横向内边距 10、圆角 `RadiusSm`；选中 `NavSelectedColor` 底 + 正文色中粗，未选中 Text2；单选组 | 左栏分段「状态 / 项目」 |
+| `DurationDivider(label)` | 两段 `HairlineColor` 1 DIP 线夹一行 `MetaText` 等宽数字 | 回合「耗时 5 分 49 秒」 |
+| `OptionRow(index, text, accessName, onClick)` / `OptionIndexBox` / `OptionRowMinHeight` | 数字方块 20（`RadiusXs`、发丝线）；行高 ≥ 40、`LayerColor` 底、发丝线框、圆角 8；悬停 / 焦点描边换 `TextColor` | 提问卡候选项 |
+| `PageDots(n, cur)` / `PageDotSize` / `PageDotActiveWidth` | 点 6，当前页 16 宽胶囊（Text2），其余 `StrokeStrongColor` | 提问卡分页 |
+| `SidebarRowLimit` | 5 | 左栏每组默认显示行数 |
+| `StepRow` 行为 | 只有标题的行宽度随内容（`stepTriggerBare`），箭头紧跟文字 | 「已思考 N 秒」 |
+| `IconBulb` | 20 网格、1.5 线宽 | 输入盒思考强度 |
+| 视图私有（`views/form_tokens.go`） | `userBubbleMaxPercent 82`、`brandTileSize 56` | 用户气泡最大宽、新对话首屏标志 |
