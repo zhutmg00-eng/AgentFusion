@@ -116,6 +116,24 @@ func (b *ApprovalBroker) refresh(a *approvalItem) {
 		b.settle(a, "expired", "deny", "system")
 	}
 }
+
+// prune forgets once-only requests that were consumed and whose TTL has
+// passed a second time. Without it every request stays in memory and the 4096
+// cap eventually refuses all further approvals. Audit history is kept.
+func (b *ApprovalBroker) prune(now time.Time) {
+	keep := b.order[:0]
+	for _, id := range b.order {
+		a := b.rows[id]
+		if a != nil && a.consumed && !now.Before(a.expires.Add(b.ttl)) {
+			delete(b.rows, id)
+			delete(b.keys, a.session+"\x00"+a.turn+"\x00"+a.call)
+			continue
+		}
+		keep = append(keep, id)
+	}
+	clear(b.order[len(keep):])
+	b.order = keep
+}
 func (b *ApprovalBroker) Ask(ctx context.Context, sid, tid, id, name, summary string) (bool, error) {
 	return b.AskNotify(ctx, sid, tid, id, name, summary, nil)
 }
@@ -136,6 +154,7 @@ func (b *ApprovalBroker) AskNotify(ctx context.Context, sid, tid, call, name, _ 
 	a := &approvalItem{id: id, session: sid, turn: tid, call: call, name: name, reason: reason, status: "pending", at: now, expires: now.Add(b.ttl), ready: make(chan struct{}), ctx: ctx}
 	key := sid + "\x00" + tid + "\x00" + call
 	b.mu.Lock()
+	b.prune(now)
 	if b.closed || b.auditFailed || len(b.rows) >= 4096 || b.keys[key] {
 		b.mu.Unlock()
 		return false, errors.New("approval unavailable or duplicated")
@@ -236,6 +255,7 @@ func (b *ApprovalBroker) HTTP(method, path string, q url.Values, body M) (int, a
 	for _, a := range b.rows {
 		b.refresh(a)
 	}
+	b.prune(time.Now())
 	conflict := func(why string) (int, any, bool) { return 409, M{"ok": false, "error": why}, true }
 	if path == "/api/approval/mode" {
 		if method == "GET" {

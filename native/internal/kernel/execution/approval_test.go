@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -130,5 +131,47 @@ func TestCancelExpireCloseDenyLateDecisions(t *testing.T) {
 				t.Fatal("late action")
 			}
 		})
+	}
+}
+
+// Consumed once-only requests are forgotten after their TTL, so the in-memory
+// table (capped at 4096) does not fill up and refuse every later approval.
+func TestApprovalBrokerPrunesConsumed(t *testing.T) {
+	b := NewApprovalBroker(15 * time.Millisecond)
+	for i := 0; i < 5; i++ {
+		if ok, _ := b.Ask(context.Background(), "s", "t", fmt.Sprintf("c%d", i), "browser_close", ""); ok {
+			t.Fatal("approved without a decision")
+		}
+	}
+	b.mu.Lock()
+	n := len(b.rows)
+	b.mu.Unlock()
+	if n == 0 || n > 5 {
+		t.Fatal("rows before prune", n) // later asks already prune older ones
+	}
+	time.Sleep(40 * time.Millisecond)
+	code, body, _ := b.HTTP("GET", "/api/approvals/audit", url.Values{}, nil)
+	b.mu.Lock()
+	n, orderN := len(b.rows), len(b.order)
+	b.mu.Unlock()
+	if n != 0 || orderN != 0 {
+		t.Fatal("consumed rows not pruned", n, orderN)
+	}
+	if code != 200 || len(body.(M)["audit"].([]M)) != 5 {
+		t.Fatal("audit history must survive pruning", body)
+	}
+	// A still-pending request is never pruned.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { b.Ask(ctx, "s", "t2", "live", "browser_close", ""); close(done) }()
+	time.Sleep(5 * time.Millisecond)
+	b.mu.Lock()
+	b.prune(time.Now().Add(time.Hour))
+	n = len(b.rows)
+	b.mu.Unlock()
+	cancel()
+	<-done
+	if n != 1 {
+		t.Fatal("pending request pruned", n)
 	}
 }
