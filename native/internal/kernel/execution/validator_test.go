@@ -19,7 +19,7 @@ func TestLiveSchemaSnapshot(t *testing.T) {
 		Valid      bool
 	}
 	b, e := os.ReadFile("testdata/tool-schemas.json")
-	if e != nil || json.Unmarshal(b, &schemas) != nil || len(schemas) != 45 {
+	if e != nil || json.Unmarshal(b, &schemas) != nil || len(schemas) != 47 {
 		t.Fatal(e, len(schemas))
 	}
 	b, e = os.ReadFile("testdata/schema-cases.json")

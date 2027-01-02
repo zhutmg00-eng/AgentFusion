@@ -1,0 +1,885 @@
+{
+  "description": "M07b Item 1: 显式模型验证离线对照样本（Node verifyProviderCompletion 与 Go catalog.Verify 共用）。<KEY> 仅代表合成测试密钥。",
+  "cases": [
+    {
+      "name": "chat-success-openai",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "gpt-4o-mini",
+      "response": {
+        "status": 200,
+        "json": {
+          "choices": [
+            { "message": { "role": "assistant", "content": "OK" } }
+          ]
+        }
+      },
+      "want": {
+        "ok": true,
+        "error": null,
+        "model": "gpt-4o-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.openai.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-4o-mini",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_completion_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "chat-success-groq-limit",
+      "provider": "groq",
+      "base": "https://api.groq.com/openai/v1",
+      "key": "fixture-secret",
+      "model": "llama-3.3-70b-versatile",
+      "response": {
+        "status": 200,
+        "json": {
+          "choices": [
+            { "message": { "role": "assistant", "content": "OK" } }
+          ]
+        }
+      },
+      "want": {
+        "ok": true,
+        "error": null,
+        "model": "llama-3.3-70b-versatile",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.groq.com/openai/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "llama-3.3-70b-versatile",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_completion_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "chat-success-deepseek-limit",
+      "provider": "deepseek",
+      "base": "https://api.deepseek.com/v1",
+      "key": "fixture-secret",
+      "model": "deepseek-chat",
+      "response": {
+        "status": 200,
+        "json": {
+          "choices": [
+            { "message": { "role": "assistant", "content": "OK" } }
+          ]
+        }
+      },
+      "want": {
+        "ok": true,
+        "error": null,
+        "model": "deepseek-chat",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.deepseek.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "deepseek-chat",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "chat-success-loopback-no-key",
+      "provider": "custom",
+      "base": "http://127.0.0.1:11434/v1",
+      "key": "",
+      "model": "local-llama",
+      "response": {
+        "status": 200,
+        "json": {
+          "choices": [
+            { "message": { "role": "assistant", "content": "OK" } }
+          ]
+        }
+      },
+      "want": {
+        "ok": true,
+        "error": null,
+        "model": "local-llama",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "http://127.0.0.1:11434/v1/chat/completions",
+            "auth": "none",
+            "body": {
+              "model": "local-llama",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode-responses-success",
+      "provider": "opencode",
+      "base": "https://opencode.ai/inference/openai/v1",
+      "key": "fixture-secret",
+      "model": "gpt-5-mini",
+      "modelApi": "openai-responses",
+      "response": {
+        "status": 200,
+        "json": {
+          "object": "response",
+          "status": "completed",
+          "output": [
+            { "type": "reasoning", "role": "assistant" },
+            { "type": "message", "role": "assistant", "content": [{ "type": "output_text", "text": "OK" }] }
+          ]
+        }
+      },
+      "want": {
+        "ok": true,
+        "error": null,
+        "model": "gpt-5-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://opencode.ai/inference/openai/v1/responses",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-5-mini",
+              "input": "Reply with OK.",
+              "stream": false,
+              "max_output_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode-go-responses-success",
+      "provider": "opencode-go",
+      "base": "https://opencode.ai/inference/go/openai/v1",
+      "key": "fixture-secret",
+      "model": "gpt-5-go",
+      "modelApi": "openai-responses",
+      "response": {
+        "status": 200,
+        "json": {
+          "object": "response",
+          "status": "completed",
+          "output": [
+            { "type": "message", "role": "assistant" }
+          ]
+        }
+      },
+      "want": {
+        "ok": true,
+        "error": null,
+        "model": "gpt-5-go",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://opencode.ai/inference/go/openai/v1/responses",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-5-go",
+              "input": "Reply with OK.",
+              "stream": false,
+              "max_output_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "opencode-chat-when-not-responses",
+      "provider": "opencode",
+      "base": "https://opencode.ai/inference/openai/v1",
+      "key": "fixture-secret",
+      "model": "deepseek-v4",
+      "modelApi": "openai-completions",
+      "response": {
+        "status": 200,
+        "json": {
+          "choices": [
+            { "message": { "role": "assistant", "content": "OK" } }
+          ]
+        }
+      },
+      "want": {
+        "ok": true,
+        "error": null,
+        "model": "deepseek-v4",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://opencode.ai/inference/openai/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "deepseek-v4",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "non-opencode-ignores-responses-api",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "gpt-5",
+      "modelApi": "openai-responses",
+      "response": {
+        "status": 200,
+        "json": {
+          "choices": [
+            { "message": { "role": "assistant", "content": "OK" } }
+          ]
+        }
+      },
+      "want": {
+        "ok": true,
+        "error": null,
+        "model": "gpt-5",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.openai.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-5",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_completion_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-empty-model-id",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "",
+      "want": {
+        "ok": false,
+        "error": "invalid_model",
+        "model": "",
+        "requests": []
+      }
+    },
+    {
+      "name": "reject-whitespace-model-id",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "gpt 4o",
+      "want": {
+        "ok": false,
+        "error": "invalid_model",
+        "model": "gpt 4o",
+        "requests": []
+      }
+    },
+    {
+      "name": "reject-control-char-model-id",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "gpt\n4o",
+      "want": {
+        "ok": false,
+        "error": "invalid_model",
+        "model": "gpt\n4o",
+        "requests": []
+      }
+    },
+    {
+      "name": "reject-secret-in-model-id",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "leak-fixture-secret",
+      "want": {
+        "ok": false,
+        "error": "invalid_model",
+        "model": "",
+        "requests": []
+      }
+    },
+    {
+      "name": "reject-missing-key-remote",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "",
+      "model": "gpt-4o-mini",
+      "want": {
+        "ok": false,
+        "error": "key_required",
+        "model": "gpt-4o-mini",
+        "requests": []
+      }
+    },
+    {
+      "name": "reject-invalid-remote-http",
+      "provider": "custom",
+      "base": "http://remote.invalid/v1",
+      "key": "fixture-secret",
+      "model": "demo-model",
+      "want": {
+        "ok": false,
+        "error": "invalid_config",
+        "model": "demo-model",
+        "requests": []
+      }
+    },
+    {
+      "name": "reject-provider-host-mismatch",
+      "provider": "openai",
+      "base": "https://evil.invalid/v1",
+      "key": "fixture-secret",
+      "model": "gpt-4o-mini",
+      "want": {
+        "ok": false,
+        "error": "invalid_config",
+        "model": "gpt-4o-mini",
+        "requests": []
+      }
+    },
+    {
+      "name": "reject-pre-canceled",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "gpt-4o-mini",
+      "preCancel": true,
+      "want": {
+        "ok": false,
+        "error": "canceled",
+        "model": "gpt-4o-mini",
+        "requests": []
+      }
+    },
+    {
+      "name": "reject-http-401",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "gpt-4o-mini",
+      "response": { "status": 401, "json": { "error": "unauthorized" } },
+      "want": {
+        "ok": false,
+        "error": "auth_rejected",
+        "model": "gpt-4o-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.openai.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-4o-mini",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_completion_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-http-403",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "gpt-4o-mini",
+      "response": { "status": 403, "json": { "error": "forbidden" } },
+      "want": {
+        "ok": false,
+        "error": "auth_rejected",
+        "model": "gpt-4o-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.openai.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-4o-mini",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_completion_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-http-429",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "gpt-4o-mini",
+      "response": { "status": 429, "json": { "error": "rate_limit" } },
+      "want": {
+        "ok": false,
+        "error": "rate_limited",
+        "model": "gpt-4o-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.openai.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-4o-mini",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_completion_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-http-400",
+      "provider": "deepseek",
+      "base": "https://api.deepseek.com/v1",
+      "key": "fixture-secret",
+      "model": "bad-model",
+      "response": { "status": 400, "json": { "error": "bad_request" } },
+      "want": {
+        "ok": false,
+        "error": "unsupported",
+        "model": "bad-model",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.deepseek.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "bad-model",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-http-404",
+      "provider": "deepseek",
+      "base": "https://api.deepseek.com/v1",
+      "key": "fixture-secret",
+      "model": "missing-model",
+      "response": { "status": 404, "json": { "error": "not_found" } },
+      "want": {
+        "ok": false,
+        "error": "unsupported",
+        "model": "missing-model",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.deepseek.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "missing-model",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-http-503",
+      "provider": "deepseek",
+      "base": "https://api.deepseek.com/v1",
+      "key": "fixture-secret",
+      "model": "deepseek-chat",
+      "response": { "status": 503, "json": { "error": "unavailable" } },
+      "want": {
+        "ok": false,
+        "error": "http_503",
+        "model": "deepseek-chat",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.deepseek.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "deepseek-chat",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-chat-empty-choices",
+      "provider": "deepseek",
+      "base": "https://api.deepseek.com/v1",
+      "key": "fixture-secret",
+      "model": "deepseek-chat",
+      "response": { "status": 200, "json": { "choices": [] } },
+      "want": {
+        "ok": false,
+        "error": "invalid_response",
+        "model": "deepseek-chat",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.deepseek.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "deepseek-chat",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-chat-wrong-role",
+      "provider": "deepseek",
+      "base": "https://api.deepseek.com/v1",
+      "key": "fixture-secret",
+      "model": "deepseek-chat",
+      "response": { "status": 200, "json": { "choices": [{ "message": { "role": "user", "content": "OK" } }] } },
+      "want": {
+        "ok": false,
+        "error": "invalid_response",
+        "model": "deepseek-chat",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.deepseek.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "deepseek-chat",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-chat-nonarray-choices",
+      "provider": "deepseek",
+      "base": "https://api.deepseek.com/v1",
+      "key": "fixture-secret",
+      "model": "deepseek-chat",
+      "response": { "status": 200, "json": { "choices": "not-an-array" } },
+      "want": {
+        "ok": false,
+        "error": "invalid_response",
+        "model": "deepseek-chat",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.deepseek.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "deepseek-chat",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-chat-non-json-200",
+      "provider": "deepseek",
+      "base": "https://api.deepseek.com/v1",
+      "key": "fixture-secret",
+      "model": "deepseek-chat",
+      "response": { "status": 200, "text": "<html>proxy ok</html>" },
+      "want": {
+        "ok": false,
+        "error": "invalid_response",
+        "model": "deepseek-chat",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.deepseek.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "deepseek-chat",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-responses-incomplete",
+      "provider": "opencode",
+      "base": "https://opencode.ai/inference/openai/v1",
+      "key": "fixture-secret",
+      "model": "gpt-5-mini",
+      "modelApi": "openai-responses",
+      "response": {
+        "status": 200,
+        "json": {
+          "object": "response",
+          "status": "incomplete",
+          "output": [{ "type": "message", "role": "assistant" }]
+        }
+      },
+      "want": {
+        "ok": false,
+        "error": "invalid_response",
+        "model": "gpt-5-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://opencode.ai/inference/openai/v1/responses",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-5-mini",
+              "input": "Reply with OK.",
+              "stream": false,
+              "max_output_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-responses-wrong-object",
+      "provider": "opencode",
+      "base": "https://opencode.ai/inference/openai/v1",
+      "key": "fixture-secret",
+      "model": "gpt-5-mini",
+      "modelApi": "openai-responses",
+      "response": {
+        "status": 200,
+        "json": {
+          "object": "chat.completion",
+          "status": "completed",
+          "output": [{ "type": "message", "role": "assistant" }]
+        }
+      },
+      "want": {
+        "ok": false,
+        "error": "invalid_response",
+        "model": "gpt-5-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://opencode.ai/inference/openai/v1/responses",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-5-mini",
+              "input": "Reply with OK.",
+              "stream": false,
+              "max_output_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-responses-no-assistant-with-null",
+      "provider": "opencode",
+      "base": "https://opencode.ai/inference/openai/v1",
+      "key": "fixture-secret",
+      "model": "gpt-5-mini",
+      "modelApi": "openai-responses",
+      "response": {
+        "status": 200,
+        "json": {
+          "object": "response",
+          "status": "completed",
+          "output": [null, { "type": "reasoning", "role": "assistant" }, { "type": "message", "role": "user" }]
+        }
+      },
+      "want": {
+        "ok": false,
+        "error": "invalid_response",
+        "model": "gpt-5-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://opencode.ai/inference/openai/v1/responses",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-5-mini",
+              "input": "Reply with OK.",
+              "stream": false,
+              "max_output_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-responses-nonarray-output",
+      "provider": "opencode",
+      "base": "https://opencode.ai/inference/openai/v1",
+      "key": "fixture-secret",
+      "model": "gpt-5-mini",
+      "modelApi": "openai-responses",
+      "response": {
+        "status": 200,
+        "json": {
+          "object": "response",
+          "status": "completed",
+          "output": "not-an-array"
+        }
+      },
+      "want": {
+        "ok": false,
+        "error": "invalid_response",
+        "model": "gpt-5-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://opencode.ai/inference/openai/v1/responses",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-5-mini",
+              "input": "Reply with OK.",
+              "stream": false,
+              "max_output_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-redirect",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "gpt-4o-mini",
+      "response": { "status": 302, "redirect": "https://evil.invalid/steal" },
+      "want": {
+        "ok": false,
+        "error": "network_or_redirect",
+        "model": "gpt-4o-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.openai.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-4o-mini",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_completion_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-network-error",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "gpt-4o-mini",
+      "response": { "throw": true },
+      "want": {
+        "ok": false,
+        "error": "network_or_redirect",
+        "model": "gpt-4o-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.openai.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-4o-mini",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_completion_tokens": 32
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reject-opencode-missing-model-api",
+      "provider": "opencode",
+      "base": "https://opencode.ai/inference/openai/v1",
+      "key": "fixture-secret",
+      "model": "manual-opencode-model",
+      "want": {
+        "ok": false,
+        "error": "invalid_config",
+        "model": "manual-opencode-model",
+        "requests": []
+      }
+    },
+    {
+      "name": "reject-opencode-go-invalid-model-api",
+      "provider": "opencode-go",
+      "base": "https://opencode.ai/inference/go/openai/v1",
+      "key": "fixture-secret",
+      "model": "manual-opencode-go",
+      "modelApi": "anthropic-messages",
+      "want": {
+        "ok": false,
+        "error": "invalid_config",
+        "model": "manual-opencode-go",
+        "requests": []
+      }
+    },
+    {
+      "name": "reject-timeout",
+      "provider": "openai",
+      "base": "https://api.openai.com/v1",
+      "key": "fixture-secret",
+      "model": "gpt-4o-mini",
+      "timeoutMs": 40,
+      "response": { "hang": true },
+      "want": {
+        "ok": false,
+        "error": "timeout",
+        "model": "gpt-4o-mini",
+        "requests": [
+          {
+            "method": "POST",
+            "url": "https://api.openai.com/v1/chat/completions",
+            "auth": "bearer",
+            "body": {
+              "model": "gpt-4o-mini",
+              "messages": [{ "role": "user", "content": "Reply with OK." }],
+              "stream": false,
+              "max_completion_tokens": 32
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

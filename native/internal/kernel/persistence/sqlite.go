@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,6 +96,12 @@ func Version() (string, error) {
 	return a.version(), nil
 }
 func open(path string, write bool) (*DB, error) {
+	return openDatabase(path, write, false)
+}
+
+// immutable must only be used with a frozen standalone database. SQLite
+// must not create -shm or -wal files while inspecting the supplied copy.
+func openDatabase(path string, write, immutable bool) (*DB, error) {
 	if !filepath.IsAbs(path) || strings.IndexByte(path, 0) >= 0 {
 		return nil, errors.New("absolute local database path required")
 	}
@@ -112,6 +119,17 @@ func open(path string, write bool) (*DB, error) {
 	flags := int32(1)
 	if write {
 		flags = 2
+	}
+	if immutable {
+		if write {
+			return nil, errors.New("immutable writer rejected")
+		}
+		local := filepath.ToSlash(path)
+		if filepath.VolumeName(path) != "" {
+			local = "/" + local
+		}
+		path = (&url.URL{Scheme: "file", Path: local, RawQuery: "mode=ro&immutable=1"}).String()
+		flags |= 0x40 // SQLITE_OPEN_URI
 	}
 	var h uintptr
 	if err = ck("open", a.open(path, &h, flags|0x10000, 0)); err != nil {

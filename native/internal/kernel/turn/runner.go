@@ -137,7 +137,16 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 		}
 		repeated := failedBatches > 2
 		report := repeated || (r.FinalReportPrompt != "" && res.Steps == maxSteps-1)
+		scope := Scope{SessionID: r.SessionID, TurnID: turnID, Step: res.Steps + 1, Cwd: r.Cwd}
+		system := r.System
 		specs := r.Specs
+		if r.Surface != nil {
+			surface, err := r.Surface(c, scope)
+			if err != nil {
+				return res, err
+			}
+			system, specs = surface.System, surface.Specs
+		}
 		if specs == nil {
 			specs = []any{}
 		}
@@ -155,6 +164,18 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 		if e != nil {
 			return res, e
 		}
+		if r.BeforeModel != nil {
+			observe(func() error {
+				return r.BeforeModel(c, BeforeModelStep{Scope: scope, ModelID: r.ModelID, System: system, Specs: specs, Messages: hist})
+			})
+			if c.Err() != nil {
+				return res, nil
+			}
+			hist, e = r.Store.History(c)
+			if e != nil {
+				return res, e
+			}
+		}
 		hist = PairToolResults(hist)
 		if len(pending) > 0 {
 			hist = append([]Object{}, hist...)
@@ -164,7 +185,7 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 					break
 				}
 				if m["role"] == "tool" {
-					if next := pending[str(m["toolCallId"])]; next != nil && next["toolName"] == m["toolName"] {
+					if next := pending[str(m["toolCallId"])]; next != nil && next["toolName"] == m["toolName"] && next["timestamp"] == m["timestamp"] {
 						t := copyObj(m)
 						t["content"] = next["content"]
 						hist[i] = t
@@ -172,7 +193,7 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 				}
 			}
 		}
-		req := Object{"messages": hist, "sessionKey": r.SessionID, "system": r.System, "tools": specs, "modelId": r.ModelID}
+		req := Object{"messages": hist, "sessionKey": r.SessionID, "system": system, "tools": specs, "modelId": r.ModelID}
 		if r.ThinkingLevel != "" {
 			req["thinkingLevel"] = r.ThinkingLevel
 		}
@@ -191,6 +212,19 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 					req = copyObj(req)
 					req["messages"] = paired
 				}
+			}
+		}
+		// Only the intersection of the trusted surface and the actual wire
+		// request is executable. Preparation can prune tools, not grant them.
+		wireAllowed := map[string]bool{}
+		for _, v := range arr(req["tools"]) {
+			wireAllowed[str(obj(v)["name"])] = true
+		}
+		allowed := map[string]bool{}
+		for _, v := range specs {
+			n := str(obj(v)["name"])
+			if n != "" && wireAllowed[n] {
+				allowed[n] = true
 			}
 		}
 		out := r.step(c, req, emit)
@@ -218,7 +252,7 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 			}
 			return res, nil
 		}
-		content, calls, invalid := prepareBatch(m, turnID, res.Steps+1)
+		content, calls, invalid, truncated := inspectMessage(m, turnID, res.Steps+1)
 		if invalid == nil && len(calls) == 0 && strings.TrimSpace(plain(content)) == "" {
 			res.Error = "模型返回了空响应"
 			if reason == "length" {
@@ -237,7 +271,6 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 				invalid = errors.New("max_steps")
 			}
 			msg := invalid.Error()
-			truncated := msg == "工具调用被截断"
 			if truncated {
 				truncations++
 			} else {
@@ -280,7 +313,16 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 			emit(Object{"type": "text_segment", "text": txt})
 		}
 		used()
+		finishStep := func() {
+			if r.AfterStep != nil {
+				observe(func() error { return r.AfterStep(c, AfterModelStep{Scope: scope, Message: m, Text: txt, Calls: calls}) })
+			}
+		}
 		if len(calls) == 0 {
+			finishStep()
+			if c.Err() != nil {
+				return res, nil
+			}
 			if r.hasSteering() {
 				continue
 			}
@@ -310,10 +352,6 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 		}
 		// A schema description from a model cannot grant a tool. Only the frozen
 		// request allowlist and the executor's per-action policy authorize its use.
-		allowed := map[string]bool{}
-		for _, v := range specs {
-			allowed[str(obj(v)["name"])] = true
-		}
 		if r.Execute == nil {
 			res.Error = "工具执行器未启用"
 			return res, nil
@@ -341,7 +379,7 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 		bad := 0
 		errPos := -1
 		records := make([]Object, len(calls))
-		unknown := false
+		unknown := len(results) != len(calls)
 		for i, call := range calls {
 			name, id := str(call["name"]), str(call["id"])
 			var v Object
@@ -350,7 +388,7 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 			}
 			if v == nil && stopped {
 				v = abortedResult(call)
-			} else if v == nil || (v["toolCallId"] != nil && str(v["toolCallId"]) != id) || (v["toolName"] != nil && str(v["toolName"]) != name) {
+			} else if v == nil || v["toolCallId"] != id || v["toolName"] != name {
 				unknown = true
 				v = Object{"isError": true, "content": "工具未返回匹配的结果。执行状态未知，先核实结果，勿重复写入。"}
 			}
@@ -439,7 +477,8 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 		if appendErr != nil {
 			return res, appendErr
 		}
-		if stopped {
+		finishStep()
+		if stopped || c.Err() != nil {
 			return res, nil
 		}
 		if execErr != nil || unknown {

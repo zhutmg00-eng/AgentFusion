@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -30,6 +31,7 @@ type ApprovalBroker struct {
 	closed      bool
 }
 type approvalItem struct {
+	preview                                                 json.RawMessage
 	id, session, turn, call, name, status, decision, reason string
 	at, expires                                             time.Time
 	ready                                                   chan struct{}
@@ -99,6 +101,7 @@ func (b *ApprovalBroker) settle(a *approvalItem, status, decision, by string) {
 			record["by"] = "system"
 		}
 	}
+	a.preview = nil
 	a.status = status
 	a.decision = decision
 	b.audit = append(b.audit, record)
@@ -138,6 +141,20 @@ func (b *ApprovalBroker) Ask(ctx context.Context, sid, tid, id, name, summary st
 	return b.AskNotify(ctx, sid, tid, id, name, summary, nil)
 }
 func (b *ApprovalBroker) AskNotify(ctx context.Context, sid, tid, call, name, _ string, notify ApprovalNotify) (bool, error) {
+	return b.AskExternal(ctx, sid, tid, call, name, nil, notify)
+}
+
+// AskExternal keeps the host-provided preview in memory only while pending.
+// Neither the event journal, the audit, nor the resolved request includes it.
+func (b *ApprovalBroker) AskExternal(ctx context.Context, sid, tid, call, name string, preview M, notify ApprovalNotify) (bool, error) {
+	var raw json.RawMessage
+	if preview != nil {
+		data, e := json.Marshal(preview)
+		if e != nil || len(data) > 8192 {
+			return false, errors.New("invalid approval preview")
+		}
+		raw = data
+	}
 	if b == nil || ctx == nil || ctx.Err() != nil || !cleanID(sid) || !cleanID(tid) || !cleanID(call) || !cleanID(name) {
 		return false, errors.New("invalid approval context")
 	}
@@ -151,7 +168,7 @@ func (b *ApprovalBroker) AskNotify(ctx context.Context, sid, tid, call, name, _ 
 	if name == "browser_close" {
 		reason = "关闭本次试验的隔离浏览器会话"
 	}
-	a := &approvalItem{id: id, session: sid, turn: tid, call: call, name: name, reason: reason, status: "pending", at: now, expires: now.Add(b.ttl), ready: make(chan struct{}), ctx: ctx}
+	a := &approvalItem{preview: raw, id: id, session: sid, turn: tid, call: call, name: name, reason: reason, status: "pending", at: now, expires: now.Add(b.ttl), ready: make(chan struct{}), ctx: ctx}
 	key := sid + "\x00" + tid + "\x00" + call
 	b.mu.Lock()
 	b.prune(now)
@@ -301,7 +318,11 @@ func (b *ApprovalBroker) HTTP(method, path string, q url.Values, body M) (int, a
 			}
 			a := b.rows[b.order[j]]
 			if (all || a.status == "pending") && match(a) {
-				items = append(items, b.row(a))
+				row := b.row(a)
+				if a.status == "pending" && len(a.preview) > 0 {
+					row["input"] = append(json.RawMessage(nil), a.preview...)
+				}
+				items = append(items, row)
 			}
 		}
 		return 200, M{"approvals": items, "mode": "ask", "stats": stats}, true

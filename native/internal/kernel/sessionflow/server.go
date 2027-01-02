@@ -1,5 +1,4 @@
-// Package sessionflow is the isolated native migration pilot, not the production database owner.
-// It only accepts an explicit loopback model fixture behind the host's fixture handshake.
+// Package sessionflow owns the Go desktop session service and the separate synthetic pilot.
 package sessionflow
 
 import (
@@ -39,6 +38,12 @@ type file struct {
 	History                              []string
 }
 type record struct {
+	Board                                                                     *nativeBoard `json:",omitempty"`
+	Imported                                                                  bool         `json:",omitempty"`
+	Aux                                                                       auxRecord
+	pendingImages                                                             []imageUpload
+	ImageRefs                                                                 []imageRef     `json:",omitempty"`
+	Source                                                                    string         `json:",omitempty"`
 	Inputs                                                                    []privateInput `json:",omitempty"`
 	FirstInputDisplay, FirstInputTurn                                         string         `json:",omitempty"`
 	Compactions                                                               []savedCut
@@ -73,6 +78,7 @@ type question struct {
 	closed bool
 }
 type Server struct {
+	desktop           *desktopState
 	endpoint          string
 	contextTrials     map[string]ContextTrial
 	automationMu      sync.Mutex
@@ -92,6 +98,8 @@ type Server struct {
 	records           map[string]record
 	runs              map[string]*run
 	publish           Notify
+	terminalSink      func(persistence.TerminalBatch) (bool, error)
+	terminalPending   bool
 	closing           bool
 	wg                sync.WaitGroup
 	sw                sessionWrites
@@ -129,6 +137,17 @@ func OpenWithProtocol(ctx context.Context, root, endpoint, protocol string, publ
 	if ctx == nil || !onlyLoopback(endpoint) || !filepath.IsAbs(root) {
 		return nil, errors.New("explicit absolute pilot root and loopback model fixture required")
 	}
+	return openServer(ctx, root, endpoint, protocol, nil, publish)
+}
+
+func OpenDesktop(ctx context.Context, root string, vault Vault, publish Notify) (*Server, error) {
+	if ctx == nil || !filepath.IsAbs(root) || vault == nil {
+		return nil, errors.New("独立 Go 服务需要独立数据根和凭据保护")
+	}
+	return openServer(ctx, root, "", "", &desktopState{vault: vault}, publish)
+}
+
+func openServer(ctx context.Context, root, endpoint, protocol string, desktop *desktopState, publish Notify) (*Server, error) {
 	root = filepath.Clean(root)
 	rr, e := filepath.EvalSymlinks(root)
 	if e != nil || !strings.EqualFold(rr, root) {
@@ -161,20 +180,29 @@ func OpenWithProtocol(ctx context.Context, root, endpoint, protocol string, publ
 	// by the transport, body inactivity by the adapters, total time by the turn ctx.
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.ResponseHeaderTimeout = 45 * time.Second
-	gw, e := gateway.New([]M{model}, "pilot-chat", "", &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }})
+	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	var gw *gateway.Gateway
+	if desktop != nil {
+		desktop.client = client
+		if e = desktop.restore(db); e == nil {
+			gw, e = gateway.New(desktop.profile.Models, desktop.profile.Model, desktop.profile.Config.Key, client)
+		}
+	} else {
+		gw, e = gateway.New([]M{model}, "pilot-chat", "", client)
+	}
 	if e != nil {
 		db.Close()
 		return nil, e
 	}
 	c, cancel := context.WithCancel(ctx)
-	srv := &Server{endpoint: endpoint, contextTrials: map[string]ContextTrial{}, protocol: protocol, root: root, workspace: filepath.Join(root, "workspace"), db: db, gw: gw, ctx: c, cancel: cancel, records: map[string]record{}, runs: map[string]*run{}, publish: publish}
+	srv := &Server{desktop: desktop, endpoint: endpoint, contextTrials: map[string]ContextTrial{}, protocol: protocol, root: root, workspace: filepath.Join(root, "workspace"), db: db, gw: gw, ctx: c, cancel: cancel, records: map[string]record{}, runs: map[string]*run{}, publish: publish}
 	srv.approvals = execution.NewApprovalBroker(0)
 	if e = srv.initApprovalAudit(); e != nil {
 		cancel()
 		db.Close()
 		return nil, e
 	}
-	srv.children, e = openChildren(root, srv.workspace, gw)
+	srv.children, e = openChildren(root, srv.workspace, gw, srv)
 	if e != nil {
 		srv.Close()
 		return nil, e
@@ -194,7 +222,7 @@ func OpenWithProtocol(ctx context.Context, root, endpoint, protocol string, publ
 		if stamp.Protocol == "" {
 			stamp.Protocol = "openai-completions"
 		}
-		if stamp.Protocol != protocol {
+		if desktop == nil && stamp.Protocol != protocol {
 			srv.Close()
 			return nil, errors.New("saved session belongs to a different pilot protocol")
 		}
@@ -205,7 +233,12 @@ func OpenWithProtocol(ctx context.Context, root, endpoint, protocol string, publ
 			srv.Close()
 			return nil, errors.New("invalid persistent pilot session")
 		}
+		if desktop != nil && (r.Source == "" || r.Model == "") {
+			srv.Close()
+			return nil, errors.New("会话缺少模型来源")
+		}
 		if r.Active != "" {
+			r.Board.settle("stopped", "服务重启，未重放成员任务")
 			r.Turns[r.Active] = "interrupted"
 			r.State = "attention"
 			r.Error = "上次回合被中断，已停止；不会自动重放工具。"
@@ -238,6 +271,9 @@ func (v *Server) Close() error {
 		v.approvals.Close()
 	}
 	v.wg.Wait()
+	if v.desktop != nil {
+		v.desktop.client.CloseIdleConnections()
+	}
 	var e error
 	if v.children != nil {
 		e = v.children.Close()
@@ -248,6 +284,9 @@ func (v *Server) Close() error {
 	return errors.Join(e, v.external.Close(), v.db.Close())
 }
 func (v *Server) save(r record) error {
+	return v.saveWithTerminal(r, nil)
+}
+func (v *Server) saveWithTerminal(r record, pending *persistence.TerminalBatch) error {
 	// Callers hold v.mu and must have quiesced r.ID before reading the record.
 	if v.writes().inflight[r.ID] {
 		return errConcurrentWrite
@@ -259,7 +298,7 @@ func (v *Server) save(r record) error {
 	if len(raw) > maxSessionBytes {
 		return errors.New("pilot session size limit")
 	}
-	if e = v.db.SavePilotSession(r.ID, raw); e != nil {
+	if e = v.db.SavePilotTerminal(r.ID, raw, pending); e != nil {
 		return e
 	}
 	v.records[r.ID] = r
@@ -313,11 +352,28 @@ func (v *Server) snapshot(r record, full bool) M {
 		speaker = s(m["speaker"])
 		ts = s(m["ts"])
 	}
-	w := M{"id": r.ID, "session_id": r.ID, "title": r.Title, "project_id": r.Project, "preset": r.Preset, "preset_label": r.Preset, "plan_mode": r.Plan, "goal_mode": r.Goal, "plan_pending": r.Plan && r.Approved == nil && r.Pending != nil && r.State == "ready", "read_only": ro, "allow_task_file_write": r.TaskWrite && (r.Active == "" || r.TurnWrite), "state": r.State, "model": r.Model, "busy": r.Active != "", "active": active, "error": problem, "pending_review": r.Pending, "accepted_review": r.Accepted, "pending_asks": asks, "created_at": r.Created, "updated_at": r.Updated, "last_message_at": ts, "last_preview": preview, "last_speaker": speaker, "message_count": len(msgs), "file_count": len(r.Files) + len(r.Inputs), "subrun_count": 0}
+	w := M{"id": r.ID, "session_id": r.ID, "title": r.Title, "project_id": r.Project, "preset": r.Preset, "preset_label": r.Preset, "plan_mode": r.Plan, "goal_mode": r.Goal, "plan_pending": r.Plan && r.Approved == nil && r.Pending != nil && r.State == "ready", "read_only": ro, "allow_task_file_write": r.TaskWrite && (r.Active == "" || r.TurnWrite), "state": r.State, "model": r.Model, "busy": r.Active != "", "active": active, "error": problem, "pending_review": r.Pending, "accepted_review": r.Accepted, "pending_asks": asks, "created_at": r.Created, "updated_at": r.Updated, "last_message_at": ts, "last_preview": preview, "last_speaker": speaker, "message_count": len(msgs), "file_count": len(r.Files) + len(r.Inputs) + len(r.ImageRefs), "subrun_count": 0}
+	if v.desktop != nil {
+		w["usage"] = v.db.DesktopUsage(r.ID)
+		if r.Imported {
+			w["source"] = "offline_import"
+			w["imported"] = true
+		}
+	}
 	if full {
+		if r.Board != nil {
+			w["swarm"] = r.Board
+		}
 		w["messages"] = msgs
 		w["files"] = filesOf(r)
 		w["subruns"] = []any{}
+		if v.desktop != nil && v.children != nil {
+			rows, err := v.children.manager.SessionRecords(v.ctx, r.Project, r.ID)
+			if err == nil {
+				w["subruns"] = rows
+				w["subrun_count"] = len(rows)
+			}
+		}
 		w["turn_changes"] = []any{}
 		w["settings"] = M{"plan_mode": r.Plan, "goal_mode": r.Goal, "workbench": M{"approved_plan": r.Approved, "pending_review": r.Pending, "accepted_review": r.Accepted}}
 	}
@@ -325,6 +381,11 @@ func (v *Server) snapshot(r record, full bool) M {
 }
 func filesOf(r record) []M {
 	out := []M{}
+	for _, im := range r.ImageRefs {
+		m := im.public()
+		m["tags"] = []string{"input", "image"}
+		out = append(out, m)
+	}
 	for _, f := range r.Inputs {
 		out = append(out, f.meta())
 	}
@@ -354,6 +415,11 @@ func reply(w http.ResponseWriter, n int, x any) {
 	_ = json.NewEncoder(w).Encode(x)
 }
 func fail(w http.ResponseWriter, e error) {
+	var vc *visionConflict
+	if errors.As(e, &vc) {
+		reply(w, 409, M{"error": vc.Error(), "code": "VISION_MODEL_REQUIRED", "model": vc.model, "vision_models": vc.choices})
+		return
+	}
 	msg := e.Error()
 	if code(e) >= 500 {
 		msg = "本地试用服务不可用；未切换后端。"

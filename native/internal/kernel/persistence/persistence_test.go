@@ -21,17 +21,6 @@ func require(t *testing.T, e error) {
 		t.Fatal(e)
 	}
 }
-func fixture(t *testing.T, mode, r string) []byte {
-	t.Helper()
-	c := exec.Command("node", "testdata/fixture.mjs", mode, r)
-	var errout bytes.Buffer
-	c.Stderr = &errout
-	b, e := c.Output()
-	if e != nil {
-		t.Fatalf("synthetic Node %s: %v %s", mode, e, errout.String())
-	}
-	return b
-}
 func read(t *testing.T, f string) []byte { t.Helper(); b, e := os.ReadFile(f); require(t, e); return b }
 func cols(t *testing.T, d *DB, q string) [][]cell {
 	t.Helper()
@@ -43,8 +32,15 @@ func cols(t *testing.T, d *DB, q string) [][]cell {
 func TestSchemaAndBranchInterop(t *testing.T) {
 	root := t.TempDir()
 	file := func(s string) string { return filepath.Join(root, s) }
-	fixture(t, "seed", root)
+	frozen := materialize041(t)
+	require(t, os.WriteFile(file("old.db"), read(t, filepath.Join(frozen, "reference.db")), 0600))
+
 	var vec struct {
+		Seed []struct {
+			ID, Kind string
+			Parent   *string
+			Payload  json.RawMessage
+		}
 		Branches []struct {
 			Leaf     string
 			Context  bool
@@ -52,6 +48,7 @@ func TestSchemaAndBranchInterop(t *testing.T) {
 		}
 	}
 	require(t, json.Unmarshal(read(t, "testdata/vectors.json"), &vec))
+
 	require(t, Backup(t.Context(), file("old.db"), file("go-new.db")))
 	old := read(t, file("old.db"))
 	for i := 0; i < 2; i++ {
@@ -60,12 +57,6 @@ func TestSchemaAndBranchInterop(t *testing.T) {
 		require(t, b.MigrateBusiness())
 		require(t, b.Integrity())
 		require(t, b.Close())
-	}
-	var got, want any
-	require(t, json.Unmarshal(fixture(t, "go-summary", root), &got))
-	require(t, json.Unmarshal(read(t, file("node-summary.json")), &want))
-	if !reflect.DeepEqual(got, want) {
-		t.Fatal("Node and Go table/index/retained-row mismatch")
 	}
 	if !bytes.Equal(read(t, file("old.db")), old) {
 		t.Fatal("source changed by replica upgrade")
@@ -82,6 +73,19 @@ func TestSchemaAndBranchInterop(t *testing.T) {
 	if _, e := os.Stat(file("cancelled")); !os.IsNotExist(e) {
 		t.Fatal("published aborted backup")
 	}
+
+	// Build a fresh kernel.db from testdata/vectors.json and verify branch traversal & transaction safety.
+	require(t, os.WriteFile(file("kernel.db"), nil, 0600))
+	kd, e := OpenExclusive(file("kernel.db"))
+	require(t, e)
+	require(t, kd.MigrateKernel())
+	require(t, kd.CreateSession("A", "", "", nil, "fixed"))
+	require(t, kd.CreateSession("B", "", "", nil, "fixed"))
+	for _, m := range vec.Seed {
+		require(t, kd.AppendEntries("A", []EntryInput{{ID: m.ID, ParentID: m.Parent, Kind: m.Kind, CreatedAt: "fixed", Payload: m.Payload}}, "fixed"))
+	}
+	require(t, kd.Close())
+
 	require(t, Backup(t.Context(), file("kernel.db"), file("kernel-copy.db")))
 	d, e := OpenExclusive(file("kernel-copy.db"))
 	require(t, e)
@@ -124,7 +128,7 @@ func TestSchemaAndBranchInterop(t *testing.T) {
 	require(t, d.AppendEntries("A", items("go1", "go2"), "t"))
 	require(t, d.Integrity())
 	require(t, d.Close())
-	fixture(t, "readback", root)
+
 	// Reopen the clean backup, not an old program writing the migrated replica.
 	ro, e := OpenReadOnly(file("old.db"))
 	require(t, e)
@@ -133,33 +137,51 @@ func TestSchemaAndBranchInterop(t *testing.T) {
 	if e = ro.MigrateBusiness(); e == nil {
 		t.Fatal("read-only migration accepted")
 	}
-	if r := cols(t, ro, "SELECT COUNT(*) FROM pragma_table_info('artifacts') WHERE name='availability_state'"); r[0][0].s != "0" {
-		t.Fatal("old source no longer old")
-	}
-	a, e := OpenReadOnly(file("artifacts.db"))
+	// Verify snapshot integrity against frozen 0.4.1 snapshots.
+	refs, e := ro.SnapshotRefs()
 	require(t, e)
-	refs, e := a.SnapshotRefs()
-	require(t, e)
-	require(t, a.Close())
-	if len(refs) != 1 {
-		t.Fatal(len(refs))
+	if len(refs) != 2 {
+		t.Fatalf("expected 2 frozen snapshot refs, got %d", len(refs))
 	}
-	require(t, VerifySnapshots(file("files"), refs))
+	snaps := filepath.Join(frozen, "snapshots")
+	require(t, VerifySnapshots(snaps, refs))
 	invalid := append([]ArtifactVersion(nil), refs...)
 	invalid[0].Path = "../escape"
-	if VerifySnapshots(file("files"), invalid) == nil {
+	if VerifySnapshots(snaps, invalid) == nil {
 		t.Fatal("unscoped path accepted")
 	}
-	require(t, os.WriteFile(file("files/one/v1.txt"), []byte("wrong!\n"), 0600))
-	if VerifySnapshots(file("files"), refs) == nil {
+	require(t, os.WriteFile(filepath.Join(snaps, filepath.FromSlash(refs[0].Path)), []byte("wrong!\n"), 0600))
+	if VerifySnapshots(snaps, refs) == nil {
 		t.Fatal("corrupt snapshot accepted")
 	}
 }
 
 func TestCommittedWALAndSingleWriterAfterAbruptExit(t *testing.T) {
+	if holdRoot := os.Getenv("AF_WAL_HOLD_ROOT"); holdRoot != "" {
+		dbPath := filepath.Join(holdRoot, "wal.db")
+		require(t, os.WriteFile(dbPath, nil, 0600))
+		w, e := OpenExclusive(dbPath)
+		require(t, e)
+		require(t, w.exec("PRAGMA locking_mode=NORMAL; PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE probe(k INTEGER PRIMARY KEY, v TEXT)"))
+		require(t, w.tx(func() error {
+			for i := 0; i < 200; i++ {
+				if _, e := w.query("INSERT INTO probe(k,v) VALUES(?,?)", i, "committed"); e != nil {
+					return e
+				}
+			}
+			return nil
+		}))
+		// Open an uncommitted transaction and hold it until killed.
+		require(t, w.exec("BEGIN IMMEDIATE; INSERT INTO probe(k,v) VALUES(999,'uncommitted')"))
+		require(t, os.WriteFile(filepath.Join(holdRoot, "ready"), []byte("1"), 0600))
+		time.Sleep(60 * time.Second)
+		os.Exit(0)
+	}
+
 	root := t.TempDir()
 	f := func(n string) string { return filepath.Join(root, n) }
-	c := exec.Command("node", "testdata/fixture.mjs", "hold-wal", root)
+	c := exec.Command(os.Args[0], "-test.run=^TestCommittedWALAndSingleWriterAfterAbruptExit$")
+	c.Env = append(os.Environ(), "AF_WAL_HOLD_ROOT="+root)
 	c.Stdout = io.Discard
 	var er bytes.Buffer
 	c.Stderr = &er
@@ -177,7 +199,7 @@ func TestCommittedWALAndSingleWriterAfterAbruptExit(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("WAL fixture startup timed out")
+			t.Fatalf("WAL fixture startup timed out: %s", er.String())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

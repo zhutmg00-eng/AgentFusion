@@ -16,12 +16,24 @@ func TestBundleAndDelivery(t *testing.T) {
 	p := func(s string) string { return filepath.Join(base, filepath.FromSlash(s)) }
 	require(t, os.MkdirAll(p("live/data"), 0700))
 	require(t, os.MkdirAll(p("live/harness"), 0700))
-	fixture(t, "seed", base)
-	require(t, os.Rename(p("files"), p("live/harness/artifacts")))
-	require(t, os.Rename(p("artifacts.db"), p("live/data/fusion.db")))
-	require(t, os.Rename(p("kernel.db"), p("live/data/kernel.db")))
+	frozen := materialize041(t)
+	for _, s := range []string{"alpha", "beta", "crashed"} {
+		files := p("live/harness/files/" + s)
+		require(t, os.MkdirAll(filepath.Join(files, "inputs"), 0700))
+		require(t, os.WriteFile(filepath.Join(files, "inputs", "source.txt"), []byte("input:"+s), 0600))
+		require(t, os.WriteFile(filepath.Join(files, "报告.md"), []byte("output:"+s), 0600))
+	}
+	require(t, os.Rename(filepath.Join(frozen, "snapshots"), p("live/harness/artifacts")))
+	require(t, os.Rename(filepath.Join(frozen, "reference.db"), p("live/data/fusion.db")))
+	require(t, os.WriteFile(p("live/data/kernel.db"), nil, 0600))
+	kd, e := OpenExclusive(p("live/data/kernel.db"))
+	require(t, e)
+	require(t, kd.MigrateKernel())
+	require(t, kd.CreateSession("A", "", "", nil, "fixed"))
+	require(t, kd.Close())
 	d, e := OpenExclusive(p("live/data/fusion.db"))
 	require(t, e)
+	require(t, d.MigrateBusiness())
 	defer d.Close()
 	d2 := Delivery{ArtifactID: "two", SessionID: "A", ProjectID: "P", FileID: "f2", At: "fixed", Title: "report", Path: "report.md", EventKey: "evt-v1"}
 	r, e := d.CommitApprovedDelivery(p("live/harness/artifacts"), d2, []byte("version one"))
@@ -110,7 +122,7 @@ func TestBundleAndDelivery(t *testing.T) {
 	require(t, d.Close())
 	m, e := BackupQuiescent(t.Context(), p("live"), p("bundle"))
 	require(t, e)
-	if m.Versions != 4 || len(m.Databases) != 2 {
+	if m.Versions != 5 || len(m.Databases) != 2 {
 		t.Fatal(m)
 	}
 	require(t, RestoreRecoverySet(t.Context(), p("bundle"), p("restored")))
@@ -130,8 +142,7 @@ func TestBundleAndDelivery(t *testing.T) {
 	require(t, e)
 	require(t, db.Close())
 	require(t, VerifySnapshots(p("restored/harness/artifacts"), refs))
-	fixture(t, "restored-readback", base)
-	require(t, os.WriteFile(p("bundle/harness/artifacts/one/v1.txt"), []byte("DAMAGED"), 0600))
+	require(t, os.WriteFile(p("bundle/harness/artifacts/doc/v1.md"), []byte("DAMAGED"), 0600))
 	if e = RestoreRecoverySet(t.Context(), p("bundle"), p("failed-restore")); e == nil {
 		t.Fatal("corrupt recovery set restored")
 	}

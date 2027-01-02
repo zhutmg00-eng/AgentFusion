@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "runtimes": [
+    {
+      "kind": "browser",
+      "program": "REPLACE_WITH_ABSOLUTE_PATH",
+      "sha256": "REPLACE_WITH_SHA256",
+      "tools": [
+        {
+          "name": "browser_open",
+          "description": "读取公网 HTTP(S) 页面，用隔离 Edge 解析静态副本。返回可跟随的同源链接 ref 和目标，不运行网站脚本。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "browser_snapshot",
+          "description": "查看本回合静态 DOM 与可跟随的同源链接。",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "browser_find",
+          "description": "查找本回合打开的页面文字。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "browser_click",
+          "description": "只跟随当前快照中的同源普通链接。逐次批准时显示 ref 和完整目标；不触发脚本/表单/登录。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "ref",
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "browser_table_rows",
+          "description": "分页读取当前静态页面的 HTML 表格行；offset 从 0 起，结果有界。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2097152
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "browser_read_pages",
+          "description": "一次申请仅读 1–6 个公开 HTTPS 文档。支持 HTML/文本/CSV/JSON，不跟随重定向。可选筛选、JSON 路径、嵌入 JSON、数值降序与分页；不运行脚本。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "urls": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 6,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                }
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2097152
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "contains": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "sort_by": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "rows_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "json_script": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "urls"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "browser_close",
+          "description": "清除本回合的静态页面及链接引用。",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -34,14 +34,14 @@ func TestSessionWriteOutsideGlobalLock(t *testing.T) {
 	defer func() { beforeSessionWrite = nil }()
 	aDone := make(chan error, 1)
 	go func() {
-		aDone <- journal{v, "sess-a", "turn-sess-a"}.Append(context.Background(), "turn-sess-a", []M{{"role": "tool", "toolCallId": "x", "content": "a"}})
+		aDone <- journal{srv: v, sid: "sess-a", tid: "turn-sess-a"}.Append(context.Background(), "turn-sess-a", []M{{"role": "tool", "toolCallId": "x", "content": "a"}})
 	}()
 	<-entered
 	// Other session: read and journal write both complete while A is on disk.
 	done := make(chan error, 1)
 	go func() {
 		wire(t, v, "GET", "/api/sessions/sess-b", nil, 200)
-		done <- journal{v, "sess-b", "turn-sess-b"}.Append(context.Background(), "turn-sess-b", []M{{"role": "tool", "toolCallId": "y", "content": "b"}})
+		done <- journal{srv: v, sid: "sess-b", tid: "turn-sess-b"}.Append(context.Background(), "turn-sess-b", []M{{"role": "tool", "toolCallId": "y", "content": "b"}})
 	}()
 	select {
 	case e := <-done:
@@ -54,7 +54,7 @@ func TestSessionWriteOutsideGlobalLock(t *testing.T) {
 	// Same session: a second journal write waits for the first.
 	sameDone := make(chan error, 1)
 	go func() {
-		sameDone <- journal{v, "sess-a", "turn-sess-a"}.Append(context.Background(), "turn-sess-a", []M{{"role": "tool", "toolCallId": "z", "content": "a2"}})
+		sameDone <- journal{srv: v, sid: "sess-a", tid: "turn-sess-a"}.Append(context.Background(), "turn-sess-a", []M{{"role": "tool", "toolCallId": "z", "content": "a2"}})
 	}()
 	select {
 	case <-sameDone:

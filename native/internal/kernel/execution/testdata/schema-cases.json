@@ -4442,5 +4442,84 @@
    "offset": "9007199254740995"
   },
   "valid": false
- }
+ },
+  {
+    "tool": "data_analyze",
+    "name": "valid",
+    "args": {
+      "path": "news.json",
+      "sort_by": "n",
+      "limit": 10
+    },
+    "valid": true
+  },
+  {
+    "tool": "data_analyze",
+    "name": "missing path",
+    "args": {},
+    "valid": false
+  },
+  {
+    "tool": "data_analyze",
+    "name": "reject script",
+    "args": {
+      "path": "news.json",
+      "script": "test"
+    },
+    "valid": false
+  },
+  {
+    "tool": "data_analyze",
+    "name": "invalid limit",
+    "args": {
+      "path": "news.json",
+      "limit": 101
+    },
+    "valid": false
+  },
+  {
+    "tool": "browser_read_pages",
+    "name": "valid",
+    "args": {
+      "urls": [
+        "https://example.org/"
+      ]
+    },
+    "valid": true
+  },
+  {
+    "tool": "browser_read_pages",
+    "name": "empty",
+    "args": {
+      "urls": []
+    },
+    "valid": false
+  },
+  {
+    "tool": "browser_read_pages",
+    "name": "oversize",
+    "args": {
+      "urls": [
+        "https://example.org/",
+        "https://example.org/",
+        "https://example.org/",
+        "https://example.org/",
+        "https://example.org/",
+        "https://example.org/",
+        "https://example.org/"
+      ]
+    },
+    "valid": false
+  },
+  {
+    "tool": "browser_read_pages",
+    "name": "reject arbitrary headers",
+    "args": {
+      "urls": [
+        "https://example.org/"
+      ],
+      "headers": {}
+    },
+    "valid": false
+  }
 ]

@@ -79,6 +79,9 @@ type Model struct {
 	NewTaskInputs     *ui.Signal[[]Attachment]
 	NewTaskError      *ui.Signal[string]
 	NewTaskSubmitting *ui.Signal[bool]
+	// Local UI attempt ID only (never a server capability).
+	AdmissionAttempt *ui.Signal[string]
+	AdmissionTarget  *ui.Signal[string]
 
 	// Settings v1 state. SettingsAPIKey is write-only: always blank on open,
 	// cleared only after server confirmation, never populated from server.
@@ -91,6 +94,7 @@ type Model struct {
 	SettingsManualModel *ui.Signal[string]
 	// Aux model settings form inputs (BUG-05)
 	SettingsAuxModel                              *ui.Signal[string]
+	SettingsReviewer                              *ui.Signal[string]
 	SettingsAuxRecap                              *ui.Signal[bool]
 	SettingsAuxReflection                         *ui.Signal[bool]
 	SettingsAuxIdleMinutes                        *ui.Signal[string]
@@ -168,12 +172,13 @@ func newModelWithEffort(e Effort) *Model {
 		Live:                        ui.NewSignal(Live{}),
 		Presets:                     ui.NewSignalFunc[[]PresetOption](defaultPresetOptions(), slices.Equal[[]PresetOption]),
 		// BUG-12：新对话默认不隐式携带旧 preset（空串走服务端自然对话 promptless 路径）。
-		NewTaskPreset:           ui.NewSignal(""),
-		NewTaskProjectID:        ui.NewSignal(inheritProject),
-		NewTaskTitle:            ui.NewSignal(""),
-		NewTaskInputs:           ui.NewSignalFunc[[]Attachment](nil, slices.Equal[[]Attachment]),
-		NewTaskError:            ui.NewSignal(""),
-		NewTaskSubmitting:       ui.NewSignal(false),
+		NewTaskPreset:     ui.NewSignal(""),
+		NewTaskProjectID:  ui.NewSignal(inheritProject),
+		NewTaskTitle:      ui.NewSignal(""),
+		NewTaskInputs:     ui.NewSignalFunc[[]Attachment](nil, slices.Equal[[]Attachment]),
+		NewTaskError:      ui.NewSignal(""),
+		NewTaskSubmitting: ui.NewSignal(false),
+		AdmissionAttempt:  ui.NewSignal(""), AdmissionTarget: ui.NewSignal(""),
 		SettingsOpen:            ui.NewSignal(false),
 		SettingsSection:         ui.NewSignal(SettingsModel),
 		Settings:                ui.NewSignalFunc(SettingsState{ApprovalMode: "smart", AuxRecapEnabled: true, AuxIdleMinutes: 10, AuxDisplayHours: 72}, settingsStateEqual),
@@ -182,6 +187,7 @@ func newModelWithEffort(e Effort) *Model {
 		SettingsGatewayURL:      ui.NewSignal(""),
 		SettingsManualModel:     ui.NewSignal(""),
 		SettingsAuxModel:        ui.NewSignal(""),
+		SettingsReviewer:        ui.NewSignal(""),
 		SettingsAuxRecap:        ui.NewSignal(true),
 		SettingsAuxReflection:   ui.NewSignal(false),
 		SettingsAuxIdleMinutes:  ui.NewSignal("10"),
@@ -412,6 +418,7 @@ func (m *Model) SetSettings(st SettingsState, syncForm bool) {
 		}
 		m.SettingsGatewayURL.Set(st.GatewayURL)
 		m.SettingsAuxModel.Set(st.AuxModel)
+		m.SettingsReviewer.Set(st.ApprovalReviewer)
 		m.SettingsAuxRecap.Set(st.AuxRecapEnabled)
 		m.SettingsAuxReflection.Set(st.AuxReflectionEnabled)
 		if st.AuxIdleMinutes > 0 {

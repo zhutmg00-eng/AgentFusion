@@ -14,7 +14,7 @@ import (
 
 var validID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,80}$")
 var reqID = regexp.MustCompile("^[a-f0-9]{32}$")
-var commands = regexp.MustCompile("(?i)^/(plan|goal)(?:\\s+|$)")
+var commands = regexp.MustCompile("(?i)^/(plan|goal|swarm)(?:\\s+|$)")
 var reviewUser = regexp.MustCompile("(?i)(?:完成后|交付后?|生成后?|修改后?|更新后?|做完后?|给我|交给我|等我|提交|供我?)(?:请|来|再)?(?:审阅|验收|评审|复核|确认|把关)|待我?(?:审阅|验收)|请验收|验收确认|给我把好关|帮我把?关")
 var reviewAgent = regexp.MustCompile("(?i)(?:请你?|帮我|帮忙)(?:审查|审阅|审读|复核|复查|评审|review)(?:一下|下|这|该|那|上面|当前|附件|资料|文档|代码|文件|报告)")
 var reviewOther = regexp.MustCompile("(?i)审阅|审查|审读|复核|复查|验收|评审|给我把好关|帮我把?关|cross[- ]?check|\\breview\\b")
@@ -22,17 +22,23 @@ var reviewOther = regexp.MustCompile("(?i)审阅|审查|审读|复核|复查|验
 func review(q string) bool {
 	return reviewUser.MatchString(q) || !reviewAgent.MatchString(q) && reviewOther.MatchString(q)
 }
-func modes(raw string) (text string, plan, goal bool) {
+
+// modes strips the leading /plan, /goal and /swarm commands. The swarm runs
+// only on the Node session host (docs/SWARM.md); callers here refuse it.
+func modes(raw string) (text string, plan, goal, swarm bool) {
 	text = strings.TrimSpace(raw)
 	for {
 		m := commands.FindStringSubmatch(text)
 		if len(m) == 0 {
 			break
 		}
-		if strings.EqualFold(m[1], "plan") {
+		switch strings.ToLower(m[1]) {
+		case "plan":
 			plan = true
-		} else {
+		case "goal":
 			goal = true
+		default:
+			swarm = true
 		}
 		text = strings.TrimSpace(text[len(m[0]):])
 	}
@@ -48,13 +54,16 @@ func ro(v any, allowTurn bool) (string, error) {
 	return "", bad(400, "无效的只读设置")
 }
 func startRecord(body M) (record, string, error) {
-	if e := checkedKeys(body, "request_id", "session_id", "preset", "title", "project_id", "settings", "prompt", "allow_empty", "model", "thinking_level", "read_only", "task_file_write", "inputs", "markdown_input"); e != nil {
+	return startWithModel(body, "pilot-chat", localProject)
+}
+func startWithModel(body M, model, project string) (record, string, error) {
+	if e := checkedKeys(body, "request_id", "session_id", "preset", "title", "project_id", "settings", "prompt", "allow_empty", "model", "thinking_level", "read_only", "task_file_write", "inputs", "markdown_input", "images", "image_policy"); e != nil {
 		return record{}, "", e
 	}
-	if raw, ok := body["project_id"]; ok && raw != "pilot-project" {
-		return record{}, "", bad(422, "仅支持独立试验项目")
+	if raw, ok := body["project_id"]; ok && raw != project {
+		return record{}, "", bad(422, "仅支持当前独立工作区")
 	}
-	if v := body["model"]; v != nil && v != "" && v != "pilot-chat" {
+	if v := body["model"]; v != nil && v != "" && v != model {
 		return record{}, "", bad(422, "未启用此模型")
 	}
 	settings := o(body["settings"])
@@ -80,10 +89,20 @@ func startRecord(body M) (record, string, error) {
 	default:
 		return record{}, "", bad(400, "未知任务方式")
 	}
-	text, p, g := modes(s(body["prompt"]))
+	text, p, g, sw := modes(s(body["prompt"]))
+	if sw {
+		return record{}, "", bad(400, "当前宿主暂不支持 /swarm")
+	}
 	inputs, md, ierr := collectInputs(body)
 	if ierr != nil {
 		return record{}, "", ierr
+	}
+	ims, ie := uploadRequest(body)
+	if ie != nil {
+		return record{}, "", ie
+	}
+	if len(ims) > 0 && text == "" && md == "" {
+		text = "请查看附件图片。"
 	}
 	if jsLen(text) > 16000 || text == "" && md == "" && (p || g || len(inputs) == 0 && body["allow_empty"] != true) {
 		return record{}, "", bad(400, "任务描述不能为空或过长")
@@ -146,7 +165,7 @@ func startRecord(body M) (record, string, error) {
 	if md != "" {
 		text, display = markdownInstruction(text, md)
 	}
-	return record{Inputs: inputs, FirstInputDisplay: display, ID: sid, Project: "pilot-project", Title: title, Preset: preset, Model: "pilot-chat", State: "idle", Plan: p || settings["plan_mode"] == true || preset == "plan", Goal: g || settings["goal_mode"] == true || preset == "goal", SessionRO: scope == "session", TurnRO: scope == "turn", TaskWrite: write, TurnWrite: write, DisableChildren: settings["subagents_enabled"] == false, BrowserEnabled: settings["allow_browser"] == true, Created: now(), Updated: now(), Files: map[string]file{}, Actions: map[string]bool{}, Turns: map[string]string{}, RequestHash: hash}, text, nil
+	return record{pendingImages: ims, Inputs: inputs, FirstInputDisplay: display, ID: sid, Project: project, Title: title, Preset: preset, Model: model, State: "idle", Plan: p || settings["plan_mode"] == true || preset == "plan", Goal: g || settings["goal_mode"] == true || preset == "goal", SessionRO: scope == "session", TurnRO: scope == "turn", TaskWrite: write, TurnWrite: write, DisableChildren: settings["subagents_enabled"] == false, BrowserEnabled: settings["allow_browser"] == true, Created: now(), Updated: now(), Files: map[string]file{}, Actions: map[string]bool{}, Turns: map[string]string{}, RequestHash: hash}, text, nil
 }
 func planning(r record) bool { return r.Plan && r.Approved == nil }
 func current(r record, b *binding, plan bool) bool {
@@ -188,7 +207,11 @@ func contentText(v any) string {
 	return b.String()
 }
 func newMessage(r *record, who, text string) M {
-	m := M{"session_id": r.ID, "seq": len(r.Messages) + 1, "speaker": who, "kind": who, "content": text, "ts": now(), "meta": M{"turn_id": r.Active}}
+	next := 1
+	if n := len(r.Messages); n > 0 {
+		next = seq(r.Messages[n-1]["seq"]) + 1
+	}
+	m := M{"session_id": r.ID, "seq": next, "speaker": who, "kind": who, "content": text, "ts": now(), "meta": M{"turn_id": r.Active}}
 	r.Messages = append(r.Messages, m)
 	return m
 }
@@ -196,6 +219,7 @@ func newMessage(r *record, who, text string) M {
 type journal struct {
 	srv      *Server
 	sid, tid string
+	stopExt  func()
 }
 
 func (j journal) Begin(ctx context.Context, tid string) error {
@@ -242,9 +266,24 @@ func (j journal) Append(ctx context.Context, tid string, messages []M) error {
 	if tid != j.tid || r.Active != tid || r.Turns[tid] != "running" {
 		return errors.New("stale turn")
 	}
-	return v.writeOutside(j.sid, func(r *record) error {
-		r.History = append(r.History, messages...)
-		for _, m := range messages {
+	var titleText string
+	err := v.writeOutside(j.sid, func(r *record) error {
+		for _, msg := range messages {
+			m := msg
+			refs, _ := m["af_local_images"].([]imageRef)
+			if len(refs) > 0 {
+				m = M{}
+				for k, x := range msg {
+					if k != "af_local_images" {
+						m[k] = x
+					}
+				}
+				for i := range refs {
+					refs[i].Msg = len(r.History)
+					r.ImageRefs = append(r.ImageRefs, refs[i])
+				}
+			}
+			r.History = append(r.History, m)
 			if m["role"] == "user" && m["synthetic"] != true {
 				visible := contentText(m["content"])
 				if r.FirstInputTurn == tid && r.FirstInputDisplay != "" {
@@ -252,14 +291,34 @@ func (j journal) Append(ctx context.Context, tid string, messages []M) error {
 					r.FirstInputDisplay = ""
 					r.FirstInputTurn = ""
 				}
-				newMessage(r, "user", visible)
+				if r.Aux.AutoName && concrete(visible) {
+					titleText = visible
+				}
+				u := newMessage(r, "user", visible)
+				if len(refs) > 0 {
+					ims := []M{}
+					for _, ref := range refs {
+						ims = append(ims, ref.public())
+					}
+					o(u["meta"])["images"] = ims
+				}
 			}
 		}
 		r.Updated = now()
 		return nil
 	})
+	if err == nil && titleText != "" {
+		v.queueTitle(j.sid, tid, titleText)
+	}
+	return err
 }
 func (j journal) End(ctx context.Context, tid string, result turn.Result) error {
+	if j.stopExt != nil {
+		// Reclaim external worker processes and temporary profiles before
+		// committing r.Active="" so callers observing busy=false never race
+		// with still-running helpers.
+		j.stopExt()
+	}
 	v := j.srv
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -284,10 +343,22 @@ func (j journal) End(ctx context.Context, tid string, result turn.Result) error 
 	if r.State != "ready" {
 		r.Pending = nil
 	}
+	if r.Board != nil && r.Board.Status == "running" {
+		if result.Status == "aborted" {
+			r.Board.settle("stopped", "用户停止协作")
+		} else {
+			r.Board.settle("failed", "本回合没有经独立验证者确认收尾")
+			r.State = "attention"
+			r.Error = "协作未完成验收"
+		}
+	}
 	r.Active = ""
 	r.TurnRO = false
 	r.TurnWrite = r.TaskWrite
 	r.Updated = now()
+	if v.terminalSink != nil {
+		return v.commitTerminal(r, tid)
+	}
 	return v.save(r)
 }
 func sortedIDs(rs map[string]record) []string {

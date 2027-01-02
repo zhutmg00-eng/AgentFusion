@@ -16,8 +16,8 @@ type approvalModeOption struct {
 }
 
 var approvalModeOptions = []approvalModeOption{
-	{Key: "smart", Title: "智能审批（smart）", Desc: "只读检索与低风险操作自动放行，文件修改、命令执行和外部动作需要确认。"},
-	{Key: "ask", Title: "逐项确认（ask）", Desc: "所有工具调用在执行前都弹出审批，适合高敏项目与严格审计。"},
+	{Key: "smart", Title: "智能审批（smart）", Desc: "只读检索、常规构建和工作区内编辑直接放行，其他操作按规则确认。"},
+	{Key: "ask", Title: "逐项确认（ask）", Desc: "基础读取以外的操作逐项确认，适合高敏项目。"},
 	{Key: "yolo", Title: "自动放行（yolo）", Desc: "常规工具自动放行以减少打断；硬阻断规则与前台桌面接管仍受服务端保护。"},
 }
 
@@ -60,6 +60,61 @@ func settingsApprovalSection(m *Model, a Actions) {
 		inlineMessage(func() string { return st().ApprovalNotice }, components.ToneDone)
 	})
 
+	choices := func() []string {
+		state := st()
+		ids := make([]string, 0, len(state.Models))
+		for _, opt := range state.Models {
+			if opt.ID != "" && opt.ID != state.Model {
+				ids = append(ids, opt.ID)
+			}
+		}
+		return ids
+	}
+	available := func() bool {
+		for _, id := range choices() {
+			if id == m.SettingsReviewer.Get() {
+				return true
+			}
+		}
+		return false
+	}
+	settingsCardWithBody(components.IconSparkle, "帮我批准", "独立模型按次审查低风险操作，拿不准时再问你。", func() {
+		ui.Show(func() bool { return st().ApprovalMode == "assist" && !st().ReviewUnavailable }, func() {
+			components.Badge("已启用", components.ToneDone)
+		})
+	}, func() {
+		components.Caption("可代审文本处理、创建子目录、滚动和切换标签。批量网页选「本会话允许」后，同站公开读取可代审。")
+		components.Caption("审批模型只收到操作摘要，按模型用量计费。联网脚本、登录和提交仍需确认。")
+		ui.Show(func() bool { return len(choices()) > 0 }, func() {
+			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
+				ui.SelectNamed(m.SettingsReviewer, choices, func(id string) string {
+					if id == "" {
+						return "选择独立审批模型"
+					}
+					return id
+				}).Label("审批模型").Style(s.MaxWidth(settingsControlWidth), s.MinWidth(0))
+				components.AccentButton("启用帮我批准", func() {
+					if a.OnSetApprovalMode != nil {
+						a.OnSetApprovalMode("assist")
+					}
+				}).Disabled(func() bool {
+					return st().SavingApproval || !available() ||
+						(st().ApprovalMode == "assist" && !st().ReviewUnavailable && st().ApprovalReviewer == m.SettingsReviewer.Get())
+				})
+			})
+		})
+		ui.Show(func() bool { return len(choices()) == 0 }, func() {
+			components.Caption("请先在模型设置中连接并刷新目录，至少需要两个不同的模型。")
+		})
+		ui.Show(func() bool { return st().ReviewUnavailable }, func() {
+			components.Caption("审批模型不可用或连接已变更，当前转人工。请重新选择并启用。")
+		})
+		ui.Show(func() bool { return st().ApprovalMode == "assist" && !st().ReviewUnavailable }, func() {
+			components.Caption(func() string {
+				return "当前审批模型为 " + st().ApprovalReviewer + "。选择下方其他模式即可关闭。"
+			})
+		})
+	})
 	settingsGroupHeader("审批模式", func() {
 		ui.Show(func() bool { return st().SavingApproval }, func() {
 			components.Status("正在保存…", components.ToneRunning).Style(components.MotionAppear)
@@ -100,6 +155,8 @@ func settingsApprovalSection(m *Model, a Actions) {
 
 func approvalModeLabel(mode string) string {
 	switch mode {
+	case "assist":
+		return "帮我批准"
 	case "ask":
 		return "逐项确认（ask）"
 	case "yolo":

@@ -15,7 +15,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 type Obj = map[string]any
@@ -137,6 +136,17 @@ func first(xs ...any) any {
 	}
 	return nil
 }
+
+// firstString returns the first non-empty string; non-string IDs are never
+// coerced (C3 in docs/go-migration/M07a.md).
+func firstString(xs ...any) string {
+	for _, x := range xs {
+		if s, ok := x.(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
 func array(x any) []any { v, _ := x.([]any); return v }
 func readRows(v any) []any {
 	if list, ok := v.([]any); ok {
@@ -151,36 +161,110 @@ func readRows(v any) []any {
 	return nil
 }
 
-var badID = regexp.MustCompile(`[\x00-\x20\x7f]`)
 var excludedID = regexp.MustCompile(`(?i)(^|[/_-])(embedding|embed|rerank|moderation|tts|whisper|image|imagen|veo|dall-e|realtime|video|audio)($|[-_.0-9])`)
 var excludedType = regexp.MustCompile(`(?i)^(embedding|embeddings|moderation|transcription|image|video|rerank|speech)$`)
 
+// DiscoverOptions controls optional timeout for catalog discovery.
+type DiscoverOptions struct {
+	Timeout time.Duration
+}
+
+// DiscoverResult mirrors Node fetchGatewayModels with explicit cancellation
+// and HTTP status metadata for desktop bridge handoff (M07c).
+type DiscoverResult struct {
+	OK       bool   `json:"ok"`
+	URL      string `json:"url"`
+	Models   []Obj  `json:"models"`
+	Status   int    `json:"status,omitempty"`
+	Error    string `json:"error,omitempty"`
+	Canceled bool   `json:"canceled,omitempty"`
+	MS       int64  `json:"ms"`
+	cause    error
+}
+
 func Discover(ctx context.Context, c Config, client *http.Client) ([]Obj, error) {
+	res := DiscoverDetailed(ctx, c, DiscoverOptions{}, client)
+	if !res.OK {
+		if res.cause != nil {
+			return nil, res.cause
+		}
+		if res.Error != "" {
+			return nil, errors.New(res.Error)
+		}
+		return nil, errors.New("empty catalog")
+	}
+	return res.Models, nil
+}
+
+func DiscoverDetailed(ctx context.Context, c Config, opts DiscoverOptions, client *http.Client) DiscoverResult {
+	started := time.Now()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	fail := func(endpoint string, status int, canceled bool, msg string, cause error) DiscoverResult {
+		if cause == nil && msg != "" {
+			cause = errors.New(msg)
+		}
+		return DiscoverResult{
+			OK:       false,
+			URL:      endpoint,
+			Models:   []Obj{},
+			Status:   status,
+			Error:    msg,
+			Canceled: canceled,
+			MS:       time.Since(started).Milliseconds(),
+			cause:    cause,
+		}
+	}
 	cfg, e := Normalize(c)
 	if e != nil {
-		return nil, e
+		return fail("", 0, false, e.Error(), e)
 	}
 	u, _ := url.Parse(cfg.Base)
-	if cfg.Key == "" && !loop(u) {
-		return nil, errors.New("API key is required")
-	}
 	url0 := cfg.Base + "/models"
 	if cfg.Provider == "opencode" {
 		url0 = "https://opencode.ai/inference/v1/models"
 	} else if cfg.Provider == "opencode-go" {
 		url0 = "https://opencode.ai/inference/go/v1/models"
 	}
-	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	if cfg.Key == "" && !loop(u) {
+		err := errors.New("API key is required")
+		return fail(url0, 0, false, err.Error(), err)
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 8 * time.Second
+	}
+	if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return fail(url0, 0, true, "canceled", ctx.Err())
+		}
+		return fail(url0, 0, false, fmt.Sprintf("timeout after %dms", timeout.Milliseconds()), ctx.Err())
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect rejected") }}
 	if client != nil {
 		hc.Transport = client.Transport
 		hc.Timeout = client.Timeout
 	}
-	read := func(target, h string) (int, any, error) {
+	classifyCtxErr := func(fallbackMsg string, fallbackErr error) (bool, string, error) {
+		if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return true, "canceled", ctx.Err()
+			}
+			return false, fmt.Sprintf("timeout after %dms", timeout.Milliseconds()), ctx.Err()
+		}
+		if cctx.Err() != nil {
+			return false, fmt.Sprintf("timeout after %dms", timeout.Milliseconds()), cctx.Err()
+		}
+		return false, fallbackMsg, fallbackErr
+	}
+	read := func(target, h string) (int, any, bool, string, error) {
 		r, e := http.NewRequestWithContext(cctx, "GET", target, nil)
 		if e != nil {
-			return 0, nil, errors.New("invalid model catalog URL")
+			err := errors.New("invalid model catalog URL")
+			return 0, nil, false, err.Error(), err
 		}
 		r.Header.Set("Accept", "application/json")
 		if cfg.Key != "" {
@@ -192,29 +276,33 @@ func Discover(ctx context.Context, c Config, client *http.Client) ([]Obj, error)
 		}
 		resp, e := hc.Do(r)
 		if e != nil {
-			if cctx.Err() != nil {
-				return 0, nil, cctx.Err()
-			}
-			return 0, nil, errors.New("model catalog request failed")
+			canceled, msg, cause := classifyCtxErr("model catalog request failed", errors.New("model catalog request failed"))
+			return 0, nil, canceled, msg, cause
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode/100 != 2 {
-			return resp.StatusCode, nil, nil
+			return resp.StatusCode, nil, false, "", nil
 		}
 		const maxBody = 8 << 20
 		b, e := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
-		if e != nil || len(b) > maxBody {
-			return 0, nil, errors.New("model catalog body invalid or over limit")
+		if e != nil {
+			canceled, msg, cause := classifyCtxErr("model catalog body invalid or over limit", errors.New("model catalog body invalid or over limit"))
+			return 0, nil, canceled, msg, cause
+		}
+		if len(b) > maxBody {
+			err := errors.New("model catalog body invalid or over limit")
+			return 0, nil, false, err.Error(), err
 		}
 		var v any
 		if json.Unmarshal(b, &v) != nil {
-			return 0, nil, errors.New("invalid model catalog JSON")
+			err := errors.New("invalid model catalog JSON")
+			return 0, nil, false, err.Error(), err
 		}
-		return resp.StatusCode, v, nil
+		return resp.StatusCode, v, false, "", nil
 	}
-	status, body, e := read(url0, "Authorization")
+	status, body, canceled, msg, e := read(url0, "Authorization")
 	if e != nil {
-		return nil, e
+		return fail(url0, 0, canceled, msg, e)
 	}
 	raw := readRows(body)
 	native := false
@@ -224,9 +312,9 @@ func Discover(ctx context.Context, c Config, client *http.Client) ([]Obj, error)
 		seen := map[string]bool{}
 		target := "https://generativelanguage.googleapis.com/v1beta/models"
 		for i := 0; i < 20; i++ {
-			status, body, e = read(target, "x-goog-api-key")
+			status, body, canceled, msg, e = read(target, "x-goog-api-key")
 			if e != nil {
-				return nil, e
+				return fail(url0, 0, canceled, msg, e)
 			}
 			if status/100 != 2 {
 				break
@@ -238,14 +326,16 @@ func Discover(ctx context.Context, c Config, client *http.Client) ([]Obj, error)
 			}
 			token, ok := v.(string)
 			if !ok || strings.Contains(token, cfg.Key) || seen[token] || i == 19 {
-				return nil, errors.New("invalid API pagination")
+				err := errors.New("invalid API pagination")
+				return fail(url0, 0, false, err.Error(), err)
 			}
 			seen[token] = true
 			target = "https://generativelanguage.googleapis.com/v1beta/models?pageToken=" + url.QueryEscape(token)
 		}
 	}
 	if status/100 != 2 {
-		return nil, fmt.Errorf("HTTP %d", status)
+		err := fmt.Errorf("HTTP %d", status)
+		return fail(url0, status, false, err.Error(), err)
 	}
 	out := []Obj{}
 	ids := map[string]bool{}
@@ -283,11 +373,11 @@ func Discover(ctx context.Context, c Config, client *http.Client) ([]Obj, error)
 				continue
 			}
 		}
-		id := strings.TrimSpace(ss(first(m["id"], m["model"], m["name"])))
+		id := strings.TrimSpace(firstString(m["id"], m["model"], m["name"]))
 		if cfg.Provider == "gemini" {
 			id = strings.TrimPrefix(id, "models/")
 		}
-		if id == "" || utf8.RuneCountInString(id) > 256 || badID.MatchString(id) || ids[id] || cfg.Key != "" && strings.Contains(id, cfg.Key) || !loop(u) && excludedID.MatchString(id) {
+		if !ValidID(id) || ids[id] || cfg.Key != "" && strings.Contains(id, cfg.Key) || !loop(u) && excludedID.MatchString(id) {
 			continue
 		}
 		ids[id] = true
@@ -305,9 +395,16 @@ func Discover(ctx context.Context, c Config, client *http.Client) ([]Obj, error)
 		out = append(out, model)
 	}
 	if len(out) == 0 {
-		return nil, errors.New("empty catalog")
+		err := errors.New("empty catalog")
+		return fail(url0, status, false, err.Error(), err)
 	}
-	return out, nil
+	return DiscoverResult{
+		OK:     true,
+		URL:    url0,
+		Models: out,
+		Status: status,
+		MS:     time.Since(started).Milliseconds(),
+	}
 }
 
 func applyCompatibility(model Obj, cfg Config, u *url.URL, id string) {

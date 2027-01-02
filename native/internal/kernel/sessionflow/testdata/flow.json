@@ -4,31 +4,57 @@
       "text": "ordinary",
       "plain": "ordinary",
       "plan": false,
-      "goal": false
+      "goal": false,
+      "swarm": false
     },
     {
       "text": "/plan inspect",
       "plain": "inspect",
       "plan": true,
-      "goal": false
+      "goal": false,
+      "swarm": false
     },
     {
       "text": "/goal verify",
       "plain": "verify",
       "plan": false,
-      "goal": true
+      "goal": true,
+      "swarm": false
     },
     {
       "text": "/GOAL /plan inspect",
       "plain": "inspect",
       "plan": true,
-      "goal": true
+      "goal": true,
+      "swarm": false
     },
     {
       "text": "/planet q",
       "plain": "/planet q",
       "plan": false,
-      "goal": false
+      "goal": false,
+      "swarm": false
+    },
+    {
+      "text": "/swarm split the tests",
+      "plain": "split the tests",
+      "plan": false,
+      "goal": false,
+      "swarm": true
+    },
+    {
+      "text": "/Goal /SWARM fix",
+      "plain": "fix",
+      "plan": false,
+      "goal": true,
+      "swarm": true
+    },
+    {
+      "text": "/swarmy q",
+      "plain": "/swarmy q",
+      "plan": false,
+      "goal": false,
+      "swarm": false
     }
   ],
   "ended": [

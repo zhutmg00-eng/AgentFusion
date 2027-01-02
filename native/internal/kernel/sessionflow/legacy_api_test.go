@@ -3,40 +3,79 @@ package sessionflow
 import (
 	"agentfusion/native/internal/client"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"io"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
 
-func TestMyGoCatalogExplicitLegacyCopy(t *testing.T) {
-	root := t.TempDir()
-	fx := filepath.Join(root, "fixture")
-	cmd := exec.Command("node", "../persistence/testdata/views_fixture.mjs", fx)
-	if out, e := cmd.CombinedOutput(); e != nil {
-		t.Fatalf("old Node fixture: %v %s", e, out)
+func materializeFrozen041(t *testing.T, dir string) (string, string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "persistence", "testdata", "legacy041.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	dir := filepath.Join(root, "legacy-copy")
-	if e := os.MkdirAll(filepath.Join(dir, "data"), 0700); e != nil {
-		t.Fatal(e)
+	var f struct {
+		SHA256, SQLiteGzip string
+		Snapshots          map[string]string
 	}
-	if e := os.MkdirAll(filepath.Join(dir, "harness"), 0700); e != nil {
-		t.Fatal(e)
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	z, err := base64.StdEncoding.DecodeString(f.SQLiteGzip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(z))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := io.ReadAll(io.LimitReader(gz, 2<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = gz.Close()
+	sum := sha256.Sum256(db)
+	if hex.EncodeToString(sum[:]) != f.SHA256 {
+		t.Fatal("frozen 0.4.1 fixture digest mismatch")
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0700); err != nil {
+		t.Fatal(err)
 	}
 	sdb := filepath.Join(dir, "data", "fusion.db")
-	db, e := os.ReadFile(filepath.Join(fx, "reference.db"))
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = os.WriteFile(sdb, db, 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(sdb, db, 0600); err != nil {
+		t.Fatal(err)
 	}
 	snap := filepath.Join(dir, "harness", "artifacts")
-	if e = os.CopyFS(snap, os.DirFS(filepath.Join(fx, "snapshots"))); e != nil {
-		t.Fatal(e)
+	if err := os.MkdirAll(filepath.Join(snap, "doc"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for rel, b64 := range f.Snapshots {
+		data, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(snap, filepath.FromSlash(rel)), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return sdb, snap
+}
+
+func TestMyGoCatalogExplicitLegacyCopy(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "legacy-copy")
+	sdb, snap := materializeFrozen041(t, dir)
+	db, err := os.ReadFile(sdb)
+	if err != nil {
+		t.Fatal(err)
 	}
 	ctx := context.Background()
 	v, e := Open(ctx, root, "http://127.0.0.1:9", nil)

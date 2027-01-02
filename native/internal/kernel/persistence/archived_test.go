@@ -13,7 +13,8 @@ import (
 	"testing"
 )
 
-func TestPublished041StoreAndHarnessManager(t *testing.T) {
+func materialize041(t *testing.T) string {
+	t.Helper()
 	var f struct {
 		SourceCommit, SHA256, SQLiteGzip string
 		Expected                         json.RawMessage
@@ -43,6 +44,11 @@ func TestPublished041StoreAndHarnessManager(t *testing.T) {
 		require(t, e)
 		require(t, os.WriteFile(filepath.Join(dir, "snapshots", filepath.FromSlash(rel)), b, 0600))
 	}
+	return dir
+}
+
+func TestPublished041StoreAndHarnessManager(t *testing.T) {
+	dir := materialize041(t)
 	checkLegacyViews(t, dir, true)
 	// Upgrade a clone twice; the original stays readable byte-for-byte. The newer
 	// optional goal table starts empty, not populated by invented criteria.

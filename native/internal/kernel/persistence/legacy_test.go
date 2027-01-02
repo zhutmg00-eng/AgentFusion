@@ -6,20 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
 )
 
-func TestLegacyBusinessReadProjection(t *testing.T) {
-	root := t.TempDir()
-	c := exec.Command("node", "testdata/views_fixture.mjs", root)
-	if b, e := c.CombinedOutput(); e != nil {
-		t.Fatalf("Node materialization: %v %s", e, b)
-	}
-	checkLegacyViews(t, root)
-}
 func checkLegacyViews(t *testing.T, root string, historical ...bool) {
 	t.Helper()
 	var exp map[string]map[string]any

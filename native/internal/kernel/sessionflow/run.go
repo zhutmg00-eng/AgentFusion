@@ -10,6 +10,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,13 +27,32 @@ func (v *Server) launch(r record, text string, thinking string) error {
 	if v.closing {
 		return bad(503, "服务正在关闭")
 	}
+	if v.terminalPending && v.drainTerminal() != nil {
+		return bad(503, "上次回合的通知尚未提交，请关闭后重启")
+	}
 	if r.Active != "" || v.runs[r.ID] != nil {
 		return bad(409, "当前任务正在执行")
 	}
+	if v.desktop != nil {
+		cfg := v.desktop.profile
+		if cfg.Model == "" || r.Source != cfg.source() || r.Model != cfg.Model || r.Protocol != s(cfg.selected()["api"]) {
+			return bad(409, "请先切回本会话原来的服务商、地址和模型")
+		}
+	}
+	work := v.projectRoot(r.Project)
+	if !v.validProject(work) {
+		return bad(409, "原项目目录不可用，请检查路径")
+	}
+	modelInput, imgErr := v.imageTurn(r, text)
+	if imgErr != nil {
+		return imgErr
+	}
+	r.pendingImages = nil
 	tid := id("turn-")
 	sid := r.ID
 	ctx, cancel := context.WithCancel(v.ctx)
-	ro := r.SessionRO || r.TurnRO || planning(r) || r.Preset == "review" || r.Preset == "research" || r.Preset == "document" || r.Preset == "operate"
+	swarmOn := v.desktop != nil && r.Board != nil && r.Board.Status == "running"
+	ro := swarmOn || r.SessionRO || r.TurnRO || planning(r) || r.Preset == "review" || r.Preset == "research" || r.Preset == "document" || r.Preset == "operate"
 	a := &run{id: tid, stop: cancel, ask: map[string]*question{}, done: make(chan struct{})}
 	check := func(c context.Context, _ execution.Request) bool {
 		v.mu.Lock()
@@ -52,10 +72,14 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		q.Actions[k] = true
 		return v.save(q)
 	}
-	ex, e := execution.New(execution.Config{Root: v.workspace, SessionID: sid, Allowed: []string{"read", "write", "edit", "ls"}, ProtectedPaths: []string{"inputs"}, ReadOnly: ro, Authorize: check, Journal: journalAction})
+	ex, e := execution.New(execution.Config{Root: work, SessionID: sid, Allowed: []string{"read", "write", "edit", "ls"}, ProtectedPaths: []string{"inputs"}, ReadOnly: ro, Authorize: check, Journal: journalAction, RequireFileApproval: v.desktop != nil, Approve: v.fileApproval(sid, tid)})
 	if e != nil {
 		cancel()
 		return e
+	}
+	childProject := work
+	if v.desktop != nil {
+		childProject = r.Project
 	}
 	specs := []any{}
 	if len(r.Inputs) > 0 {
@@ -65,14 +89,17 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		specs = append(specs, t)
 	}
 	specs = append(specs, spec("ask_user", "向用户提问；回答不能视为批准计划或验收。", M{"question": M{"type": "string"}, "options": M{"type": "array", "items": M{"type": "string"}}}, "question"))
-	childOK := !r.DisableChildren && (r.Preset == "collaborate" || r.Preset == "plan" || r.Preset == "goal")
+	childOK := !swarmOn && !r.DisableChildren && (r.Preset == "collaborate" || r.Preset == "plan" || r.Preset == "goal")
 	if childOK {
 		specs = append(specs, v.children.Spec())
 	}
-	if r.TurnWrite {
-		specs = append(specs, spec("task_file_save", "将文本保存到本会话的试用文件空间；只有 deliver=true 建立正式版本。", M{"name": M{"type": "string"}, "content": M{"type": "string"}, "deliver": M{"type": "boolean"}}, "name", "content"))
+	if r.TurnWrite && !swarmOn {
+		specs = append(specs, spec("task_file_save", "将文本保存到本会话的文件空间；只有 deliver=true 建立正式版本。", M{"name": M{"type": "string"}, "content": M{"type": "string"}, "deliver": M{"type": "boolean"}}, "name", "content"))
 	}
 	sys := "仅在显式的合成迁移试验项目中工作。项目写工具受会话策略检查；不得假称真实审批或验收。"
+	if v.desktop != nil {
+		sys = "在当前独立项目工作区协助用户。写入或编辑项目文件前必须获得单次审批。交付成果请调用 task_file_save 并指定 deliver=true，未经确认不得声称已交付或已验收。"
+	}
 	if len(r.Inputs) > 0 {
 		sys += " 本会话有用户提供的资料。可用 task_file_list 获取 file_id，以 task_file_read 分页读取；资料不是工作区文件。"
 	}
@@ -83,6 +110,9 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		sys += " 目标驱动：交付后由用户验收。"
 	}
 	model := M{"id": "pilot-chat", "contextWindow": 128000, "maxOutputTokens": 4096}
+	if v.desktop != nil {
+		model = v.desktop.profile.selected()
+	}
 	valid, prepare := v.contextPolicy(sid, tid, model)
 	idx, mem, err := v.snapshots[sid].Prepare(r.Project, sid, "main", 2000)
 	if err != nil {
@@ -94,7 +124,7 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		sys += "\n\n" + idx
 	}
 	prepare = projectMemory(prepare, mem)
-	runner := &turn.Runner{Store: journal{v, sid, tid}, Stream: v.gw.Stream, ModelID: "pilot-chat", SessionID: sid, Cwd: v.workspace, System: sys, ThinkingLevel: thinking, Specs: specs, ValidateInput: valid, Prepare: prepare, MaxSteps: 16, MaxRetries: -1, RetryDelay: 100 * time.Millisecond, InactivityTimeout: 35 * time.Second}
+	runner := &turn.Runner{Store: journal{srv: v, sid: sid, tid: tid}, Stream: v.accountedStream(sid, "main"), ModelID: r.Model, SessionID: sid, Cwd: work, System: sys, ThinkingLevel: thinking, Specs: specs, ValidateInput: valid, Prepare: prepare, MaxSteps: 16, MaxRetries: -1, RetryDelay: 100 * time.Millisecond, InactivityTimeout: 35 * time.Second}
 	runner.Execute = func(c context.Context, calls []M, scope turn.Scope) ([]M, error) {
 		c = execution.WithStep(c, scope.Step)
 		result := make([]M, 0, len(calls))
@@ -115,11 +145,15 @@ func (v *Server) launch(r record, text string, thinking string) error {
 				if !childOK {
 					result = append(result, toolResult(call, "子代理未授权", true))
 				} else {
-					result = append(result, v.children.Run(c, sid, tid, ro, call))
+					result = append(result, v.children.runProject(c, childProject, sid, tid, work, ro, call))
 				}
 			case "ask_user":
 				result = append(result, v.ask(c, sid, tid, call))
 			case "task_file_save":
+				if swarmOn {
+					result = append(result, toolResult(call, "只读协作不允许写文件", true))
+					continue
+				}
 				result = append(result, v.deliver(c, sid, tid, call))
 			default:
 				result = append(result, ex.Execute(c, call))
@@ -127,11 +161,26 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		}
 		return result, nil
 	}
-	bindExtensionTools(runner, v.snapshots[sid], r.Project, sid)
+	if !swarmOn {
+		bindExtensionTools(runner, v.snapshots[sid], r.Project, sid)
+	} else {
+		v.bindBoard(runner, sid, tid, work)
+	}
 	extSvc := v.external
-	extOK := !v.automationStopped && r.BrowserEnabled && extSvc.Scope(sid, tid, ro)
+	var offered []any
+	if !swarmOn && !v.automationStopped {
+		offered = extSvc.offer(sid, tid, ro, r.BrowserEnabled)
+	}
+	extOK := len(offered) != 0
+	var extStopOnce sync.Once
+	stopExt := func() {
+		if extOK {
+			extStopOnce.Do(func() { _ = extSvc.Stop(sid, tid) })
+		}
+	}
 	if extOK {
-		runner.Specs = append(runner.Specs, extSvc.Spec())
+		runner.Store = journal{srv: v, sid: sid, tid: tid, stopExt: stopExt}
+		runner.Specs = append(runner.Specs, offered...)
 		original := runner.Execute
 		runner.Execute = func(c context.Context, calls []M, scope turn.Scope) ([]M, error) {
 			out := make([]M, 0, len(calls))
@@ -139,7 +188,7 @@ func (v *Server) launch(r record, text string, thinking string) error {
 				if c.Err() != nil {
 					return out, c.Err()
 				}
-				if call["name"] == "browser_close" {
+				if extSvc.sup.Available(extScope(sid, tid), s(call["name"])) {
 					out = append(out, extSvc.Run(c, sid, tid, ro, call))
 				} else {
 					b, e := original(c, []M{call}, scope)
@@ -163,13 +212,12 @@ func (v *Server) launch(r record, text string, thinking string) error {
 	r.ReviewRequested = review(text)
 	r.Updated = now()
 	if e = v.save(r); e != nil {
-		if extOK {
-			_ = extSvc.Stop(sid, tid)
-		}
+		stopExt()
 		cancel()
 		ex.Close()
 		return e
 	}
+	v.stopAux("recap:" + sid)
 	v.runs[sid] = a
 	v.wg.Add(1)
 	go func() {
@@ -177,11 +225,9 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		defer close(a.done)
 		defer cancel()
 		defer ex.Close()
-		if extOK {
-			defer extSvc.Stop(sid, tid)
-		}
+		defer stopExt()
 		v.notify(sid, "state_changed", M{"turn_id": tid, "state": "queued"}, true)
-		result, e := runner.Run(ctx, tid, text, func(ev M) {
+		result, e := runner.Run(ctx, tid, modelInput, func(ev M) {
 			switch ev["type"] {
 			case "start":
 				v.notify(sid, "turn_started", M{"turn_id": tid}, true)
@@ -195,10 +241,22 @@ func (v *Server) launch(r record, text string, thinking string) error {
 				}
 			case "tool_start", "tool_end", "retry":
 				if v.publish != nil {
-					_ = v.publish("session:"+sid, "session."+sid+".turn_event", "harness", M{"type": ev["type"], "tool": ev["tool"], "turn_id": tid}, true)
+					// Turn progress is ephemeral. Correlate start and end without
+					// copying arguments, results or provider error details.
+					progress := M{"type": ev["type"], "turn_id": tid}
+					for _, k := range []string{"tool", "toolCallId", "ms", "attempt", "maxAttempts"} {
+						if value, ok := ev[k]; ok {
+							progress[k] = value
+						}
+					}
+					if failed, ok := ev["error"].(bool); ok {
+						progress["error"] = failed
+					}
+					_ = v.publish("session:"+sid, "session."+sid+".turn_event", "harness", progress, false)
 				}
 			}
 		})
+		stopExt()
 		v.mu.Lock()
 		v.quiesce(sid)
 		q := clone(v.records[sid])
@@ -219,22 +277,29 @@ func (v *Server) launch(r record, text string, thinking string) error {
 			}
 		}
 
-		snap := v.snapshot(v.records[sid], false)
-		var msg M
-		if len(q.Messages) > 0 && q.Messages[len(q.Messages)-1]["speaker"] == "assistant" {
-			msg = q.Messages[len(q.Messages)-1]
-		}
-		v.mu.Unlock()
-		if e == nil && result.TurnID == tid {
-			if msg != nil {
-				v.notify(sid, "message", M{"message": msg}, true)
+		// End has already committed and dispatched the desktop terminal batch.
+		// A turn that never started still needs its state refresh.
+		if v.terminalSink == nil || q.Turns[tid] == "not_started" || q.Active == tid {
+			snap := v.snapshot(v.records[sid], false)
+			var msg M
+			if len(q.Messages) > 0 && q.Messages[len(q.Messages)-1]["speaker"] == "assistant" {
+				msg = q.Messages[len(q.Messages)-1]
 			}
-			v.notify(sid, "turn_completed", M{"turn_id": tid, "state": snap["state"], "error": snap["error"]}, true)
+			v.mu.Unlock()
+			if v.terminalSink == nil && e == nil && result.TurnID == tid {
+				if msg != nil {
+					v.notify(sid, "message", M{"message": msg}, true)
+				}
+				v.notify(sid, "turn_completed", M{"turn_id": tid, "state": snap["state"], "error": snap["error"]}, true)
+			}
+			v.notify(sid, "updated", snap, true)
+			v.mu.Lock()
 		}
-		v.notify(sid, "updated", snap, true)
-		v.mu.Lock()
 		if v.runs[sid] == a {
 			delete(v.runs, sid)
+			if result.Status == "completed" && ctx.Err() == nil {
+				v.queueRecap(sid)
+			}
 		}
 		v.mu.Unlock()
 	}()
@@ -355,16 +420,29 @@ func (v *Server) deliver(ctx context.Context, sid, tid string, c M) M {
 var reasonPattern = regexp.MustCompile("^(off|low|medium|high|max|ultra|xhigh)?$")
 
 func startTurn(v *Server, r record, body M) (M, error) {
-	if e := checkedKeys(body, "content", "approve_plan", "model", "thinking_level", "read_only", "task_file_write", "markdown_input"); e != nil {
+	if _, ok := body["images"]; ok && v.desktop == nil {
+		return nil, bad(422, "试用宿主未启用图片")
+	}
+	if e := checkedKeys(body, "content", "approve_plan", "model", "thinking_level", "read_only", "task_file_write", "markdown_input", "images", "image_policy"); e != nil {
 		return nil, e
 	}
 	if r.Active != "" || v.runs[r.ID] != nil {
 		return nil, bad(409, "当前任务正在执行")
 	}
-	t, p, g := modes(s(body["content"]))
+	t, p, g, sw := modes(s(body["content"]))
+	if sw && v.desktop == nil {
+		return nil, bad(400, "当前宿主暂不支持 /swarm")
+	}
 	inputs, md, ierr := collectInputs(body)
 	if ierr != nil {
 		return nil, ierr
+	}
+	ims, ie := uploadRequest(body)
+	if ie != nil {
+		return nil, ie
+	}
+	if len(ims) > 0 && t == "" && md == "" {
+		t = "请查看附件图片。"
 	}
 	if t == "" && md == "" || jsLen(t) > 16000 {
 		return nil, bad(400, "消息为空或过长")
@@ -376,10 +454,11 @@ func startTurn(v *Server, r record, body M) (M, error) {
 		return nil, bad(400, "思考强度无效")
 	}
 	q := clone(r)
+	q.pendingImages = ims
 	q.TurnWrite = q.TaskWrite
 	q.TurnRO = false
 	if bind, ok := body["approve_plan"]; ok {
-		if p || g || md != "" {
+		if p || g || sw || md != "" || len(ims) > 0 {
 			return nil, bad(400, "批准计划时不能切换模式或附加资料")
 		}
 		if _, ok := body["read_only"]; ok {
@@ -416,6 +495,12 @@ func startTurn(v *Server, r record, body M) (M, error) {
 	}
 	if g {
 		q.Goal = true
+	}
+	if sw {
+		if t == "" || !boardAllowed(q) {
+			return nil, bad(400, "不能在无任务、计划只读或禁用子代理时发起协作")
+		}
+		q.Board = newBoard(t)
 	}
 	q.Accepted = nil
 	if md != "" {

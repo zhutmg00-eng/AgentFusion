@@ -97,8 +97,8 @@ func TestFixtureFlowMatrix(t *testing.T) {
 	}
 	var f struct {
 		Modes []struct {
-			Text, Plain string
-			Plan, Goal  bool
+			Text, Plain       string
+			Plan, Goal, Swarm bool
 		}
 		Ended []struct {
 			Preset, Text, Result string
@@ -109,8 +109,8 @@ func TestFixtureFlowMatrix(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, x := range f.Modes {
-		t1, p, g := modes(x.Text)
-		if t1 != x.Plain || p != x.Plan || g != x.Goal {
+		t1, p, g, sw := modes(x.Text)
+		if t1 != x.Plain || p != x.Plan || g != x.Goal || sw != x.Swarm {
 			t.Error("mode", x.Text)
 		}
 	}

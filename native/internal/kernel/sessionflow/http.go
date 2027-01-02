@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (v *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -42,7 +43,22 @@ func (v *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var n int
 	var body any
 	var e error
-	if req.URL.Path == "/api/automation/status" || req.URL.Path == "/api/automation/kill" {
+	if v.desktop != nil && req.URL.Path == "/api/stats" {
+		if req.Method != http.MethodGet {
+			fail(w, bad(405, "GET required"))
+			return
+		}
+		result, err := v.desktopStats(req.Context())
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, 200, result)
+		return
+	}
+	if v.desktop != nil && desktopRoute(req.URL.Path) {
+		n, body, e = v.desktopAPI(req, b)
+	} else if req.URL.Path == "/api/automation/status" || req.URL.Path == "/api/automation/kill" {
 		n, body, e = v.routeAutomation(req, b)
 	} else {
 		n, body, e = v.dispatch(req, b)
@@ -89,9 +105,23 @@ func (v *Server) dispatch(req *http.Request, b M) (int, any, error) {
 					rows = append(rows, a)
 				}
 			}
-			return 200, M{"sessions": rows, "active_project_id": "pilot-project"}, nil
+			return 200, M{"sessions": rows, "active_project_id": v.activeProject()}, nil
 		case "POST":
-			r, t, e := startRecord(b)
+			ticket, e := v.claim(req, "create:"+s(b["request_id"]))
+			if e != nil {
+				return 0, nil, e
+			}
+			if _, ok := b["images"]; ok && v.desktop == nil {
+				return 0, nil, bad(422, "试用宿主未启用图片")
+			}
+			pid := v.activeProject()
+			if x, ok := b["project_id"]; ok {
+				pid = s(x)
+			}
+			if v.projectRoot(pid) == "" {
+				return 0, nil, bad(422, "请先选择当前已绑定的工作区")
+			}
+			r, t, e := v.startDesktopAware(b, v.gw.Selected(), pid)
 			if e != nil {
 				return 0, nil, e
 			}
@@ -104,6 +134,18 @@ func (v *Server) dispatch(req *http.Request, b M) (int, any, error) {
 					return 0, nil, bad(409, "请求编号已被不同内容占用")
 				}
 				return 200, v.snapshot(prev, true), nil
+			}
+			if v.desktop != nil {
+				r.Aux.AutoName = s(b["title"]) == "" && b["markdown_input"] == nil
+				cfg := v.desktop.profile
+				if cfg.Model == "" {
+					return 0, nil, bad(409, "请先在设置中连接模型")
+				}
+				if _, explicit := o(b["settings"])["allow_browser"]; !explicit && v.external.hasBrowser() {
+					r.BrowserEnabled = true
+				}
+				r.Source = cfg.source()
+				r.Protocol = s(cfg.selected()["api"])
 			}
 			if gone, e := v.db.PilotDeleted(r.ID); e != nil {
 				return 0, nil, e
@@ -118,6 +160,7 @@ func (v *Server) dispatch(req *http.Request, b M) (int, any, error) {
 			if e != nil {
 				return 0, nil, e
 			}
+			ticket.bind(v.records[r.ID])
 			return 201, v.snapshot(v.records[r.ID], true), nil
 		}
 		return 0, nil, bad(405, "unsupported method")
@@ -126,6 +169,20 @@ func (v *Server) dispatch(req *http.Request, b M) (int, any, error) {
 	// Wait for this session's in-flight journal write (releases v.mu), then
 	// re-check shutdown: every mutation below reads the settled record.
 	v.quiesce(sid)
+	// End has committed the terminal snapshot but the last events can still
+	// be draining. Do not expose "idle" and then reject the very next input.
+	if a := v.runs[sid]; v.desktop != nil && a != nil && v.records[sid].Active == "" {
+		v.mu.Unlock()
+		select {
+		case <-a.done:
+		case <-req.Context().Done():
+		}
+		v.mu.Lock()
+		if req.Context().Err() != nil {
+			return 0, nil, bad(409, "请求已取消")
+		}
+		v.quiesce(sid)
+	}
 	if v.closing {
 		return 0, nil, bad(503, "试用服务已关闭")
 	}
@@ -170,6 +227,8 @@ func (v *Server) dispatch(req *http.Request, b M) (int, any, error) {
 					return 0, nil, bad(400, "标题为空或过长")
 				}
 				r.Title = t
+				r.Aux.AutoName = false
+				r.Aux.Revision++
 			}
 			r.Updated = now()
 			if e := v.save(r); e != nil {
@@ -181,11 +240,43 @@ func (v *Server) dispatch(req *http.Request, b M) (int, any, error) {
 		}
 		return 0, nil, bad(405, "unsupported method")
 	}
+	if v.desktop != nil && len(p) >= 4 && p[3] == "recap" {
+		if len(p) == 4 && req.Method == "GET" {
+			return 200, v.recapView(r, req.URL.Query().Get("manual") == "1"), nil
+		}
+		if len(p) == 5 && p[4] == "ack" && req.Method == "POST" {
+			if e := checkedKeys(b, "shown", "recap_id"); e != nil {
+				return 0, nil, e
+			}
+			shown, ok := b["shown"].(bool)
+			if !ok {
+				return 0, nil, bad(400, "缺少回顾展示状态")
+			}
+			if shown {
+				if r.Aux.Recap == nil || r.Aux.Recap.ID != s(b["recap_id"]) {
+					return 0, nil, bad(409, "回顾版本已变更")
+				}
+				r.Aux.Shown = r.Aux.Recap.ID
+			}
+			r.Aux.Opened = time.Now().UTC()
+			if e := v.save(r); e != nil {
+				return 0, nil, e
+			}
+			return 200, M{"ok": true}, nil
+		}
+	}
 	if len(p) == 4 {
 		switch p[3] {
 		case "messages":
 			if req.Method == "POST" {
+				ticket, e := v.claim(req, "send:"+sid)
+				if e != nil {
+					return 0, nil, e
+				}
 				out, e := startTurn(v, r, b)
+				if e == nil {
+					ticket.bind(v.records[sid])
+				}
 				return 202, out, e
 			}
 			if req.Method == "GET" {
@@ -284,6 +375,13 @@ func (v *Server) dispatch(req *http.Request, b M) (int, any, error) {
 		return 200, M{"ok": true, "session_id": sid, "ask": M{"id": q.id, "question": q.text, "options": q.opts, "created_at": q.created, "answer": t}}, nil
 	}
 	if len(p) == 5 && p[3] == "files" && req.Method == "GET" {
+		if im, ok := findImage(r, p[4]); ok {
+			m := im.public()
+			m["binary"] = true
+			m["size"] = im.Bytes
+			m["session_id"] = sid
+			return 200, m, nil
+		}
 		if f, ok := findInput(r, p[4]); ok {
 			return 200, inputPreview(sid, f), nil
 		}

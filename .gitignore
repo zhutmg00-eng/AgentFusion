@@ -16,6 +16,7 @@
 !.env.example
 
 # 运行数据（默认在 D:\AgentFusion；若有人用 FUSION_DATA_ROOT 指到仓库内，也不会被提交）
+/AgentFusion-GoData/
 /data/
 /logs/
 /rooms/

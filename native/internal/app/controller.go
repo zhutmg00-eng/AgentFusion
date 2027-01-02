@@ -86,7 +86,7 @@ type API interface {
 	Approvals(ctx context.Context) (*client.Approvals, error)
 	ApprovalsAudit(ctx context.Context) ([]client.ApprovalAuditEntry, error)
 	ApprovalMode(ctx context.Context) (*client.ApprovalModeResult, error)
-	SetApprovalMode(ctx context.Context, mode string) (*client.ApprovalModeResult, error)
+	SetApprovalMode(ctx context.Context, mode string, reviewer ...string) (*client.ApprovalModeResult, error)
 	Settings(ctx context.Context) (*client.Settings, error)
 	UpdateSettings(ctx context.Context, req client.UpdateSettingsRequest) (*client.Settings, error)
 	Models(ctx context.Context) (*client.ModelsResponse, error)
@@ -105,6 +105,7 @@ type API interface {
 	TurnChangeDiff(ctx context.Context, sessionID, turnID, entryID, relPath string) (*client.TurnChangeDiffResponse, error)
 	SessionGoal(ctx context.Context, sessionID string) (*client.SessionGoalResponse, error)
 	RevalidateGoalCriterion(ctx context.Context, sessionID, criterionID, reason string) (*client.GoalChecklist, error)
+	RestoreSwarm(ctx context.Context, sessionID string) error
 	Steer(ctx context.Context, sessionID, turnID, content string) error
 	Abort(ctx context.Context, sessionID, turnID string) (*client.AbortResult, error)
 	Accept(ctx context.Context, sessionID string) (*client.Session, error)
@@ -293,6 +294,7 @@ type Controller struct {
 	pendingNewTaskReqID string
 
 	submitting atomic.Bool
+	admission  *pendingAdmission // mu protected
 	retry      chan struct{}
 
 	// Main-thread only (touched inside Post callbacks).
@@ -352,6 +354,7 @@ type fetchedSession struct {
 	TurnChanges        []client.TurnChangeRecord
 	GoalProgress       *client.GoalProgress
 	GoalChecklist      *client.GoalChecklist
+	Swarm              *client.Swarm
 }
 
 // slimSession 把一次会话响应（列表行或全量快照）投影成驻留形态。
@@ -373,6 +376,7 @@ func slimSession(s *client.Session) fetchedSession {
 		TurnChanges:        append([]client.TurnChangeRecord(nil), s.TurnChanges...),
 		GoalProgress:       s.GoalProgress,
 		GoalChecklist:      s.GoalChecklist,
+		Swarm:              s.Swarm,
 	}
 	if s.Model != nil {
 		out.Model = *s.Model
@@ -1430,6 +1434,7 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 		detail.Inputs, detail.Deliverables = fileItems(fetched.Files)
 		detail.TurnChanges = viewTurnChanges(fetched.TurnChanges)
 		detail.GoalChecklist = viewGoalChecklist(fetched.GoalChecklist)
+		detail.Swarm = viewSwarm(fetched.Swarm, time.Now())
 		detail.UpdatedAt = timeLabel(fetched.UpdatedAt, time.Now())
 	}
 	detail.State = taskState(stateText)
@@ -1552,7 +1557,9 @@ func (c *Controller) buildActions() views.Actions {
 		ResolveReference:        c.resolveReference,
 		OnOpenDiff:              c.actionOpenDiff,
 		OnRevalidateGoal:        c.actionRevalidateGoal,
+		OnRestoreSwarm:          c.actionRestoreSwarm,
 		OnStop:                  c.actionStop,
+		OnCancelAdmission:       c.cancelAdmission,
 		OnAccept:                c.actionAccept,
 		OnDeleteSession:         c.actionDeleteSession,
 		OnRenameSession:         c.actionRenameSession,
@@ -1680,7 +1687,7 @@ func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 		defer c.submitting.Store(false)
 		ctx, cancel := c.reqCtx()
 		defer cancel()
-		sess, err := api.CreateSession(ctx, payload)
+		sess, err := withAdmission(c, ctx, api, "", "create:"+reqID, func(ctx context.Context) (*client.Session, error) { return api.CreateSession(ctx, payload) })
 		if err != nil || sess == nil {
 			if vc, ok := client.ParseVisionConflict(err); ok {
 				choice := &views.VisionChoiceState{
@@ -1984,7 +1991,7 @@ func (c *Controller) actionSubmit(text, markdown string) {
 				ThinkingLevel: level,
 				RequestID:     newRequestID(),
 			}
-			sess, err := api.CreateSession(ctx, req)
+			sess, err := withAdmission(c, ctx, api, "", "create:"+req.RequestID, func(ctx context.Context) (*client.Session, error) { return api.CreateSession(ctx, req) })
 			if err != nil || sess == nil {
 				c.postToMain(func() { c.model.NewTaskError.Set(friendlyError(err)) })
 				c.markDirty()
@@ -2030,7 +2037,9 @@ func (c *Controller) actionSubmit(text, markdown string) {
 			c.markDirty()
 			return
 		}
-		res, err := api.SendMessage(ctx, sel, text, markdown, level)
+		res, err := withAdmission(c, ctx, api, sel, "send:"+sel, func(ctx context.Context) (*client.SendMessageResult, error) {
+			return api.SendMessage(ctx, sel, text, markdown, level)
+		})
 		if err != nil {
 			// 409（运行中）或失败：保留草稿，刷新快照，绝不盲重试。
 			msg := friendlyError(err)
@@ -2045,6 +2054,9 @@ func (c *Controller) actionSubmit(text, markdown string) {
 			updated := slimSession(res.Session)
 			if len(updated.Files) == 0 && len(prev.Files) > 0 {
 				updated.Files = prev.Files
+			}
+			if updated.Swarm == nil {
+				updated.Swarm = prev.Swarm
 			}
 			c.sessions[sel] = updated
 			c.mu.Unlock()
@@ -2180,6 +2192,14 @@ func (c *Controller) activeTurnLocked(sel string) string {
 }
 
 func (c *Controller) actionStop() {
+	c.mu.Lock()
+	if p := c.admission; p != nil && p.target == c.selected {
+		key := p.key
+		c.mu.Unlock()
+		c.cancelAdmission(key)
+		return
+	}
+	c.mu.Unlock()
 	c.invalidateFreshInstall()
 	c.mu.Lock()
 	api, sel := c.api, c.selected
@@ -2362,7 +2382,9 @@ func (c *Controller) actionApprovePlan() {
 		defer c.submitting.Store(false)
 		ctx, cancel := c.reqCtx()
 		defer cancel()
-		res, err := api.ApprovePlan(ctx, sel, binding)
+		res, err := withAdmission(c, ctx, api, sel, "send:"+sel, func(ctx context.Context) (*client.SendMessageResult, error) {
+			return api.ApprovePlan(ctx, sel, binding)
+		})
 		c.postToMain(func() {
 			if c.model.Selected.Peek() != sel {
 				return

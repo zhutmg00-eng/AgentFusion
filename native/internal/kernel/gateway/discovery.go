@@ -46,5 +46,14 @@ func (r *Runtime) Refresh(ctx context.Context, cfg catalog.Config, selected stri
 	if r.revision != gen {
 		return errors.New("catalog refresh superseded")
 	}
-	return r.gw.Replace(rows, selected, c.Key)
+	effective := ""
+	if selected != "" {
+		for _, m := range rows {
+			if id, _ := m["id"].(string); id == selected {
+				effective = selected
+				break
+			}
+		}
+	}
+	return r.gw.Replace(rows, effective, c.Key)
 }

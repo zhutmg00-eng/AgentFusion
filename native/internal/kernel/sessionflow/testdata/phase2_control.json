@@ -1,0 +1,896 @@
+[
+ {
+  "name": "normal",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": false,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "start"
+  }
+ },
+ {
+  "name": "plan",
+  "phase": "admit",
+  "facts": {
+   "plan": true,
+   "goal": false,
+   "swarm": false,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "start",
+   "turnReadOnly": true
+  }
+ },
+ {
+  "name": "goal",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": true,
+   "swarm": false,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "start"
+  }
+ },
+ {
+  "name": "plan-goal",
+  "phase": "admit",
+  "facts": {
+   "plan": true,
+   "goal": true,
+   "swarm": false,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "start",
+   "turnReadOnly": true
+  }
+ },
+ {
+  "name": "turn-readonly",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": false,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": true,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": true,
+   "requestedTurnRO": true
+  },
+  "want": {
+   "action": "start",
+   "turnReadOnly": true
+  }
+ },
+ {
+  "name": "plan-followup",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": false,
+   "planning": true,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "start",
+   "turnReadOnly": true
+  }
+ },
+ {
+  "name": "swarm",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": true,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "start"
+  }
+ },
+ {
+  "name": "swarm-goal",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": true,
+   "swarm": true,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "start"
+  }
+ },
+ {
+  "name": "plan-swarm",
+  "phase": "admit",
+  "facts": {
+   "plan": true,
+   "goal": false,
+   "swarm": true,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "reject",
+   "code": "swarm_plan"
+  }
+ },
+ {
+  "name": "swarm-preset",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": true,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": false,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "reject",
+   "code": "swarm_disabled"
+  }
+ },
+ {
+  "name": "swarm-request-readonly",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": true,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": true,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": true,
+   "requestedTurnRO": true
+  },
+  "want": {
+   "action": "reject",
+   "code": "swarm_readonly"
+  }
+ },
+ {
+  "name": "swarm-session-readonly",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": true,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": true,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "reject",
+   "code": "swarm_readonly"
+  }
+ },
+ {
+  "name": "no-input",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": false,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": false,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "reject",
+   "code": "missing_input"
+  }
+ },
+ {
+  "name": "empty-swarm",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": true,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": false,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "reject",
+   "code": "missing_task"
+  }
+ },
+ {
+  "name": "busy",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": false,
+   "planning": false,
+   "approval": false,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": true,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "reject",
+   "code": "busy"
+  }
+ },
+ {
+  "name": "approve-with-mode",
+  "phase": "admit",
+  "facts": {
+   "plan": true,
+   "goal": false,
+   "swarm": false,
+   "planning": false,
+   "approval": true,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": false,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "reject",
+   "code": "mode_with_approval"
+  }
+ },
+ {
+  "name": "stale-plan",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": false,
+   "planning": true,
+   "approval": true,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": true,
+   "bindingMatches": false,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "reject",
+   "code": "stale_plan"
+  }
+ },
+ {
+  "name": "approve-good",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": false,
+   "planning": true,
+   "approval": true,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": true,
+   "bindingMatches": true,
+   "extraApprovalInput": false,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "approve_start"
+  }
+ },
+ {
+  "name": "approve-with-material",
+  "phase": "admit",
+  "facts": {
+   "plan": false,
+   "goal": false,
+   "swarm": false,
+   "planning": true,
+   "approval": true,
+   "childrenAllowed": true,
+   "effectiveRO": false,
+   "requestedRO": false,
+   "hasInput": true,
+   "busy": false,
+   "ready": true,
+   "bindingMatches": true,
+   "extraApprovalInput": true,
+   "requestedTurnRO": false
+  },
+  "want": {
+   "action": "reject",
+   "code": "approval_extra"
+  }
+ },
+ {
+  "name": "stopped",
+  "phase": "finish",
+  "facts": {
+   "stopped": true,
+   "aborted": true,
+   "failed": true,
+   "planning": false,
+   "plan": false,
+   "goal": false,
+   "latestDelivery": false,
+   "currentPlan": false,
+   "hasDeliveries": false,
+   "reviewRequested": false
+  },
+  "want": {
+   "action": "idle"
+  }
+ },
+ {
+  "name": "aborted",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": true,
+   "failed": false,
+   "planning": false,
+   "plan": false,
+   "goal": false,
+   "latestDelivery": false,
+   "currentPlan": false,
+   "hasDeliveries": false,
+   "reviewRequested": false
+  },
+  "want": {
+   "action": "attention"
+  }
+ },
+ {
+  "name": "failed",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": false,
+   "failed": true,
+   "planning": false,
+   "plan": false,
+   "goal": false,
+   "latestDelivery": false,
+   "currentPlan": false,
+   "hasDeliveries": false,
+   "reviewRequested": false
+  },
+  "want": {
+   "action": "attention"
+  }
+ },
+ {
+  "name": "normal",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": false,
+   "failed": false,
+   "planning": false,
+   "plan": false,
+   "goal": false,
+   "latestDelivery": false,
+   "currentPlan": false,
+   "hasDeliveries": false,
+   "reviewRequested": false
+  },
+  "want": {
+   "action": "idle"
+  }
+ },
+ {
+  "name": "plan-no-delivery",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": false,
+   "failed": false,
+   "planning": true,
+   "plan": true,
+   "goal": false,
+   "latestDelivery": false,
+   "currentPlan": false,
+   "hasDeliveries": false,
+   "reviewRequested": false
+  },
+  "want": {
+   "action": "idle"
+  }
+ },
+ {
+  "name": "plan-current",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": false,
+   "failed": false,
+   "planning": true,
+   "plan": true,
+   "goal": false,
+   "latestDelivery": false,
+   "currentPlan": true,
+   "hasDeliveries": false,
+   "reviewRequested": false
+  },
+  "want": {
+   "action": "ready"
+  }
+ },
+ {
+  "name": "plan-delivered",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": false,
+   "failed": false,
+   "planning": true,
+   "plan": true,
+   "goal": false,
+   "latestDelivery": true,
+   "currentPlan": false,
+   "hasDeliveries": true,
+   "reviewRequested": false
+  },
+  "want": {
+   "action": "ready"
+  }
+ },
+ {
+  "name": "goal-alone",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": false,
+   "failed": false,
+   "planning": false,
+   "plan": false,
+   "goal": true,
+   "latestDelivery": false,
+   "currentPlan": false,
+   "hasDeliveries": false,
+   "reviewRequested": false
+  },
+  "want": {
+   "action": "idle"
+  }
+ },
+ {
+  "name": "goal-delivered",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": false,
+   "failed": false,
+   "planning": false,
+   "plan": false,
+   "goal": true,
+   "latestDelivery": true,
+   "currentPlan": false,
+   "hasDeliveries": true,
+   "reviewRequested": false
+  },
+  "want": {
+   "action": "ready"
+  }
+ },
+ {
+  "name": "plain-delivered",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": false,
+   "failed": false,
+   "planning": false,
+   "plan": false,
+   "goal": false,
+   "latestDelivery": true,
+   "currentPlan": false,
+   "hasDeliveries": true,
+   "reviewRequested": false
+  },
+  "want": {
+   "action": "idle"
+  }
+ },
+ {
+  "name": "review-delivered",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": false,
+   "failed": false,
+   "planning": false,
+   "plan": false,
+   "goal": false,
+   "latestDelivery": true,
+   "currentPlan": false,
+   "hasDeliveries": true,
+   "reviewRequested": true
+  },
+  "want": {
+   "action": "ready"
+  }
+ },
+ {
+  "name": "review-no-artifact",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": false,
+   "failed": false,
+   "planning": false,
+   "plan": false,
+   "goal": false,
+   "latestDelivery": false,
+   "currentPlan": false,
+   "hasDeliveries": false,
+   "reviewRequested": true
+  },
+  "want": {
+   "action": "idle"
+  }
+ },
+ {
+  "name": "approved-plan-delivery",
+  "phase": "finish",
+  "facts": {
+   "stopped": false,
+   "aborted": false,
+   "failed": false,
+   "planning": false,
+   "plan": true,
+   "goal": false,
+   "latestDelivery": true,
+   "currentPlan": false,
+   "hasDeliveries": true,
+   "reviewRequested": false
+  },
+  "want": {
+   "action": "ready"
+  }
+ },
+ {
+  "name": "ready",
+  "phase": "accept",
+  "facts": {
+   "closed": false,
+   "terminal": true,
+   "planning": false,
+   "badVersion": false,
+   "already": false,
+   "idMatches": true,
+   "versionMatches": true,
+   "pendingVersionCurrent": true
+  },
+  "want": {
+   "action": "accept"
+  }
+ },
+ {
+  "name": "closed",
+  "phase": "accept",
+  "facts": {
+   "closed": true,
+   "terminal": true,
+   "planning": false,
+   "badVersion": false,
+   "already": false,
+   "idMatches": true,
+   "versionMatches": true,
+   "pendingVersionCurrent": true
+  },
+  "want": {
+   "action": "reject",
+   "code": "closed"
+  }
+ },
+ {
+  "name": "inflight",
+  "phase": "accept",
+  "facts": {
+   "closed": false,
+   "terminal": false,
+   "planning": false,
+   "badVersion": false,
+   "already": false,
+   "idMatches": true,
+   "versionMatches": true,
+   "pendingVersionCurrent": true
+  },
+  "want": {
+   "action": "reject",
+   "code": "unfinished"
+  }
+ },
+ {
+  "name": "plan",
+  "phase": "accept",
+  "facts": {
+   "closed": false,
+   "terminal": true,
+   "planning": true,
+   "badVersion": false,
+   "already": false,
+   "idMatches": true,
+   "versionMatches": true,
+   "pendingVersionCurrent": true
+  },
+  "want": {
+   "action": "reject",
+   "code": "unapproved"
+  }
+ },
+ {
+  "name": "invalid-version",
+  "phase": "accept",
+  "facts": {
+   "closed": false,
+   "terminal": true,
+   "planning": false,
+   "badVersion": true,
+   "already": false,
+   "idMatches": true,
+   "versionMatches": false,
+   "pendingVersionCurrent": true
+  },
+  "want": {
+   "action": "reject",
+   "code": "bad_version"
+  }
+ },
+ {
+  "name": "already",
+  "phase": "accept",
+  "facts": {
+   "closed": false,
+   "terminal": true,
+   "planning": false,
+   "badVersion": false,
+   "already": true,
+   "idMatches": true,
+   "versionMatches": true,
+   "pendingVersionCurrent": true
+  },
+  "want": {
+   "action": "idempotent"
+  }
+ },
+ {
+  "name": "already-other-id",
+  "phase": "accept",
+  "facts": {
+   "closed": false,
+   "terminal": true,
+   "planning": false,
+   "badVersion": false,
+   "already": true,
+   "idMatches": false,
+   "versionMatches": true,
+   "pendingVersionCurrent": true
+  },
+  "want": {
+   "action": "reject",
+   "code": "accepted_id"
+  }
+ },
+ {
+  "name": "already-other-version",
+  "phase": "accept",
+  "facts": {
+   "closed": false,
+   "terminal": true,
+   "planning": false,
+   "badVersion": false,
+   "already": true,
+   "idMatches": true,
+   "versionMatches": false,
+   "pendingVersionCurrent": true
+  },
+  "want": {
+   "action": "reject",
+   "code": "accepted_version"
+  }
+ },
+ {
+  "name": "pending-other-id",
+  "phase": "accept",
+  "facts": {
+   "closed": false,
+   "terminal": true,
+   "planning": false,
+   "badVersion": false,
+   "already": false,
+   "idMatches": false,
+   "versionMatches": true,
+   "pendingVersionCurrent": true
+  },
+  "want": {
+   "action": "reject",
+   "code": "pending_id"
+  }
+ },
+ {
+  "name": "pending-other-version",
+  "phase": "accept",
+  "facts": {
+   "closed": false,
+   "terminal": true,
+   "planning": false,
+   "badVersion": false,
+   "already": false,
+   "idMatches": true,
+   "versionMatches": false,
+   "pendingVersionCurrent": true
+  },
+  "want": {
+   "action": "reject",
+   "code": "pending_version"
+  }
+ },
+ {
+  "name": "artifact-advanced",
+  "phase": "accept",
+  "facts": {
+   "closed": false,
+   "terminal": true,
+   "planning": false,
+   "badVersion": false,
+   "already": false,
+   "idMatches": true,
+   "versionMatches": true,
+   "pendingVersionCurrent": false
+  },
+  "want": {
+   "action": "reject",
+   "code": "outdated_version"
+  }
+ }
+]

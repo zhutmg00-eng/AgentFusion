@@ -1,6 +1,8 @@
 package migrationhost
 
 import (
+	"agentfusion/native/internal/kernel/persistence"
+
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -25,6 +27,7 @@ type App interface {
 }
 type Factory func(ctx context.Context, root, endpoint string, publish func(thread, topic, sender string, payload any, persistent bool) error) (App, error)
 type Options struct {
+	Standalone                            bool
 	DataRoot, Endpoint, Version, Protocol string
 	Open                                  Factory
 }
@@ -51,7 +54,11 @@ func Start(parent context.Context, o Options) (*Instance, error) {
 	if e != nil {
 		return nil, e
 	}
-	root, e := PrepareRoot(o.DataRoot)
+	prepare := PrepareRoot
+	if o.Standalone {
+		prepare = PrepareStandalone
+	}
+	root, e := prepare(o.DataRoot)
 	if e != nil {
 		return nil, e
 	}
@@ -65,14 +72,26 @@ func Start(parent context.Context, o Options) (*Instance, error) {
 			owner.Close()
 		}
 	}()
-	endpoint, e := VerifyEndpoint(parent, o.Endpoint)
+	endpoint := ""
+	if !o.Standalone {
+		endpoint, e = VerifyEndpoint(parent, o.Endpoint)
+	}
 	if e != nil {
 		return nil, e
 	}
-	bus, e := newBus(root)
+	openBus := newBus
+	if o.Standalone {
+		openBus = newDurableBus
+	}
+	bus, e := openBus(root)
 	if e != nil {
 		return nil, e
 	}
+	defer func() {
+		if !ready {
+			bus.close()
+		}
+	}()
 	key := make([]byte, 32)
 	if _, e = rand.Read(key); e != nil {
 		return nil, e
@@ -84,7 +103,15 @@ func Start(parent context.Context, o Options) (*Instance, error) {
 	ctx, stop := context.WithCancel(parent)
 	backend, e := o.Open(ctx, root, endpoint, bus.publish)
 	if e == nil && backend != nil {
-		if e = bus.reconcile(ctx, backend.IsPilotDeleted); e != nil {
+		e = bus.reconcile(ctx, backend.IsPilotDeleted)
+		if e == nil && o.Standalone {
+			if sink, ok := backend.(interface {
+				BindTerminalSink(func(persistence.TerminalBatch) (bool, error)) error
+			}); ok {
+				e = sink.BindTerminalSink(bus.publishTerminal)
+			}
+		}
+		if e != nil {
 			_ = backend.Close()
 		}
 	}
@@ -124,7 +151,7 @@ func Start(parent context.Context, o Options) (*Instance, error) {
 			reject(w, 400, "invalid target")
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+p.Token)) != 1 {
+		if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+p.Token)) != 1 {
 			reject(w, 401, "unauthorized")
 			return
 		}
@@ -146,6 +173,10 @@ func Start(parent context.Context, o Options) (*Instance, error) {
 			limit = 10 << 20
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		if o.Standalone && strings.HasPrefix(path, "/api/thread/") && strings.HasSuffix(path, "/events") {
+			bus.serveThread(w, r)
+			return
+		}
 		if path == "/api/events" {
 			if r.Method != "GET" {
 				reject(w, 405, "method not allowed")
@@ -154,7 +185,7 @@ func Start(parent context.Context, o Options) (*Instance, error) {
 			bus.serveEvents(w, r)
 			return
 		}
-		if path == "/api/automation/status" || path == "/api/automation/kill" || path == "/api/approval/mode" || path == "/api/approvals" || strings.HasPrefix(path, "/api/approvals/") || path == "/api/sessions" || strings.HasPrefix(path, "/api/sessions/") || path == "/api/artifacts" || strings.HasPrefix(path, "/api/artifacts/") || strings.HasPrefix(path, "/api/projects/") && strings.HasSuffix(path, "/artifacts") {
+		if o.Standalone || path == "/api/automation/status" || path == "/api/automation/kill" || path == "/api/approval/mode" || path == "/api/approvals" || strings.HasPrefix(path, "/api/approvals/") || path == "/api/sessions" || strings.HasPrefix(path, "/api/sessions/") || path == "/api/artifacts" || strings.HasPrefix(path, "/api/artifacts/") || strings.HasPrefix(path, "/api/projects/") && strings.HasSuffix(path, "/artifacts") {
 			backend.ServeHTTP(w, r)
 			return
 		}

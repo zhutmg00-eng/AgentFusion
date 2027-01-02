@@ -14,7 +14,17 @@ import (
 
 // Immutable, per-session inputs are committed in the same SQLite record as the
 // create reservation. No attachment path is resolved on the host filesystem.
-type privateInput struct{ ID, Path, Content, Description, Updated string }
+type privateInput struct {
+	ID, Path, Content, Description, Updated string
+	BinaryData                              []byte `json:",omitempty"`
+}
+
+func (f privateInput) bytes() []byte {
+	if f.BinaryData != nil {
+		return f.BinaryData
+	}
+	return []byte(f.Content)
+}
 
 var inputExt = regexp.MustCompile("(?i)\\.(txt|md|csv|json|ya?ml|log)$")
 var invalidInputName = regexp.MustCompile("[\\\\/\\x00-\\x1f]")
@@ -49,7 +59,7 @@ func collectInputs(b M) (docs []privateInput, markdown string, err error) {
 			if e := checkedKeys(m, "name", "content"); e != nil {
 				return nil, "", e
 			}
-			docs = append(docs, privateInput{id(""), fmt.Sprintf("inputs/%d-%s", i+1, sanitizeInputName.ReplaceAllString(name, "_")), content, "任务输入资料", now()})
+			docs = append(docs, privateInput{id(""), fmt.Sprintf("inputs/%d-%s", i+1, sanitizeInputName.ReplaceAllString(name, "_")), content, "任务输入资料", now(), nil})
 		}
 	}
 	if val, ok := b["markdown_input"]; ok {
@@ -57,7 +67,7 @@ func collectInputs(b M) (docs []privateInput, markdown string, err error) {
 		if !yes || jsTrim(t) == "" || len(t) > 2_000_000 {
 			return nil, "", bad(400, "长文本须为非空文本，最多 2 MB")
 		}
-		md := privateInput{id(""), "inputs/" + id("") + "/长文本.md", t, "输入的长文本", now()}
+		md := privateInput{id(""), "inputs/" + id("") + "/长文本.md", t, "输入的长文本", now(), nil}
 		docs = append(docs, md)
 		markdown = md.ID
 	}
@@ -112,6 +122,13 @@ func findInput(r record, fid string) (privateInput, bool) {
 func inputPreview(sid string, f privateInput) M {
 	m := f.meta()
 	m["session_id"] = sid
+	if f.BinaryData != nil {
+		m["binary"] = true
+		m["size"] = len(f.BinaryData)
+		m["content"] = ""
+		m["truncated"] = false
+		return m
+	}
 	m["binary"] = false
 	m["size"] = len(f.Content)
 	n := min(len(f.Content), 200000)
@@ -143,6 +160,9 @@ func positiveArg(m M, key string, def, top int) (int, error) {
 	return 0, errors.New(key + " 须为范围内的正整数")
 }
 func privatePage(f privateInput, args M) (string, error) {
+	if f.BinaryData != nil {
+		return "", errors.New("二进制归档仅支持下载，不能作为文本自动提交给模型")
+	}
 	if e := checkedKeys(args, "file_id", "start_line", "line_count", "start_column", "contains"); e != nil {
 		return "", e
 	}

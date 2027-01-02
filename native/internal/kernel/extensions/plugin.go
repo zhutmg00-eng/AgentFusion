@@ -192,7 +192,7 @@ func (s *Snapshot) discoverPlugins(scope Scope, src Source, r *os.Root) {
 			s.issue("plugin", src.Kind, "scan limit")
 			break
 		}
-		if !entry.IsDir() {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(),".") {
 			continue
 		}
 		var raw string

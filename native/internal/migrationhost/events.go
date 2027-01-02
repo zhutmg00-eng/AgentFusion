@@ -1,6 +1,8 @@
 package migrationhost
 
 import (
+	"agentfusion/native/internal/kernel/persistence"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -35,6 +37,7 @@ type subscriber struct {
 	ch     chan envelope
 }
 type bus struct {
+	journal *persistence.EventJournal
 	privacy sync.RWMutex
 	retired map[string]bool
 	mu      sync.Mutex
@@ -150,6 +153,37 @@ func (b *bus) reconcile(ctx context.Context, check func(context.Context, string)
 	defer b.privacy.Unlock()
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.journal != nil {
+		threads, e := b.journal.SessionThreads()
+		if e != nil {
+			return e
+		}
+		for thread, deleted := range threads {
+			sid, ok := sessionThread(thread)
+			if !ok {
+				return errors.New("invalid session thread")
+			}
+			del, e := check(ctx, sid)
+			if e != nil {
+				return e
+			}
+			if deleted && !del {
+				return errors.New("event tombstone disagrees with session store")
+			}
+			if !del {
+				continue
+			}
+			b.retired[thread] = true
+			if !deleted {
+				// A crash may have interrupted deletion after the business commit.
+				if e = b.journal.Append(persistence.JournalEntry{Thread: thread, Seq: b.seq + 1, Deleted: true, Wire: cleanDelete(sid)}); e != nil {
+					return e
+				}
+				b.seq++
+			}
+		}
+		return b.retireApprovalPrompts(ctx)
+	}
 	seen := map[string]bool{}
 	for _, r := range b.history {
 		sid, ok := sessionThread(r.Thread)
@@ -189,13 +223,16 @@ func (b *bus) publish(thread, topic, sender string, payload any, persistent bool
 	if e != nil {
 		return e
 	}
-	if len(w) > maxEvent {
+	if (b.journal == nil && len(w) > maxEvent) || len(w) > (1<<20)-256 {
 		return errors.New("pilot event over size limit")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
 		return errors.New("pilot event bus closed")
+	}
+	if b.retired[thread] && isDelete {
+		return nil
 	}
 	if b.retired[thread] && !isDelete {
 		return errors.New("deleted session no longer accepts events")
@@ -207,25 +244,37 @@ func (b *bus) publish(thread, topic, sender string, payload any, persistent bool
 	row := envelope{Thread: thread, Wire: w, Deleted: isDelete}
 	if persistent {
 		if b.seq >= 9007199254740991 {
+			b.closeLocked()
 			return errors.New("pilot sequence exhausted")
 		}
 		row.Seq = b.seq + 1
-		rows := append(append([]envelope(nil), b.history...), row)
-		size := b.size + len(w) + len(thread) + 32
-		for len(rows) > maxKeep || size > maxHistory {
-			size -= len(rows[0].Wire) + len(rows[0].Thread) + 32
-			rows = rows[1:]
-		}
-		if e = b.checkpoint(rows); e != nil {
-			if isDelete {
+		if b.journal != nil {
+			if e = b.journal.Append(persistence.JournalEntry{Seq: row.Seq, Deleted: isDelete, Wire: row.Wire, Thread: thread}); e != nil {
 				b.closeLocked()
+				return e
 			}
-			return e
+		} else {
+			rows := append(append([]envelope(nil), b.history...), row)
+			size := b.size + len(w) + len(thread) + 32
+			for len(rows) > maxKeep || size > maxHistory {
+				size -= len(rows[0].Wire) + len(rows[0].Thread) + 32
+				rows = rows[1:]
+			}
+			if e = b.checkpoint(rows); e != nil {
+				if isDelete {
+					b.closeLocked()
+				}
+				return e
+			}
+			b.history = rows
+			b.size = size
 		}
-		b.history = rows
 		b.seq = row.Seq
-		b.size = size
 	}
+	b.fanoutLocked(row)
+	return nil
+}
+func (b *bus) fanoutLocked(row envelope) {
 	for s := range b.subs {
 		if !matchTopic(s.thread, row.Thread) {
 			continue
@@ -237,7 +286,6 @@ func (b *bus) publish(thread, topic, sender string, payload any, persistent bool
 			close(s.ch)
 		}
 	}
-	return nil
 }
 func matchTopic(wanted, actual string) bool {
 	return wanted == "" || actual == "" || wanted == actual || !strings.Contains(wanted, ":") && "session:"+wanted == actual
@@ -257,6 +305,9 @@ func eventSize(w uint64, c *http.Request) (uint64, bool) {
 	return w, false
 }
 func (b *bus) serveEvents(w http.ResponseWriter, r *http.Request) {
+	if !b.checkImportedCursor(w, r, true) {
+		return
+	}
 	s := &subscriber{thread: strings.TrimSpace(r.URL.Query().Get("thread")), ch: make(chan envelope, 16)}
 	b.mu.Lock()
 	if b.closed {
@@ -320,6 +371,28 @@ func (b *bus) serveEvents(w http.ResponseWriter, r *http.Request) {
 		raw.WriteString("\n\n")
 		return write(raw.Bytes())
 	}
+	if replay && b.journal != nil {
+		if latest > maxKeep {
+			cursor = max(cursor, latest-maxKeep)
+		}
+		for cursor < latest {
+			rows, e := b.journal.ReadPage(r.Context(), "", cursor, latest, 8)
+			if e != nil || len(rows) == 0 {
+				return
+			}
+			for _, row := range rows {
+				if row.Seq != cursor+1 {
+					return
+				}
+				cursor = row.Seq
+				if matchTopic(s.thread, row.Thread) {
+					if e = send(envelope{Thread: row.Thread, Seq: row.Seq, Deleted: row.Deleted, Wire: row.Wire}); e != nil {
+						return
+					}
+				}
+			}
+		}
+	}
 	for _, f := range history {
 		if e := send(f); e != nil {
 			return
@@ -358,8 +431,135 @@ func (b *bus) closeLocked() {
 		return
 	}
 	b.closed = true
+	if b.journal != nil {
+		_ = b.journal.Close()
+	}
 	for s := range b.subs {
 		delete(b.subs, s)
 		close(s.ch)
 	}
+}
+
+func newDurableBus(root string) (*bus, error) {
+	dir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	if real, err := filepath.EvalSymlinks(dir); err != nil || !samePath(real, dir) {
+		return nil, errors.New("invalid event directory")
+	}
+	j, seq, err := persistence.OpenEventJournal(filepath.Join(dir, "go-events.db"))
+	if err != nil {
+		return nil, err
+	}
+	return &bus{journal: j, seq: seq, retired: map[string]bool{}, subs: map[*subscriber]bool{}}, nil
+}
+
+// Stream bounded pages rather than allocating an unbounded response. A single
+// deadline caps the time a slow reader can defer a privacy-sensitive delete.
+func (b *bus) serveThread(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		reject(w, 405, "method not allowed")
+		return
+	}
+	thread := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/thread/"), "/events")
+	if thread == "" || strings.ContainsAny(thread, "/\x00") || len(thread) > 512 || r.URL.Path != "/api/thread/"+thread+"/events" {
+		reject(w, 404, "not found")
+		return
+	}
+	if !b.checkImportedCursor(w, r, false) {
+		return
+	}
+	q := r.URL.Query()
+	after, err := strconv.ParseUint(q.Get("after_seq"), 10, 53)
+	if err != nil {
+		after = 0
+	}
+	limit, err := strconv.Atoi(q.Get("limit"))
+	if err != nil {
+		limit = 500
+	}
+	limit = min(max(limit, 0), 5000)
+	b.privacy.RLock()
+	defer b.privacy.RUnlock()
+	b.mu.Lock()
+	latest, closed := b.seq, b.closed
+	b.mu.Unlock()
+	if closed {
+		reject(w, 503, "closed")
+		return
+	}
+	ctrl := http.NewResponseController(w)
+	_ = ctrl.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	key, _ := json.Marshal(thread)
+	first := true
+	writeHeader := func() error {
+		_, err := fmt.Fprintf(w, "{\"thread_id\":%s,\"events\":[", key)
+		return err
+	}
+	for after < latest && limit > 0 {
+		rows, err := b.journal.ReadPage(r.Context(), thread, after, latest, min(limit, 8))
+		if err != nil {
+			if first {
+				reject(w, 503, "history unavailable")
+			}
+			return
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			if first {
+				if writeHeader() != nil {
+					return
+				}
+				first = false
+			} else if _, err = io.WriteString(w, ","); err != nil {
+				return
+			}
+			event := struct {
+				Seq     uint64          `json:"seq"`
+				TS      float64         `json:"ts"`
+				Thread  string          `json:"thread_id"`
+				Topic   string          `json:"topic"`
+				Sender  string          `json:"sender"`
+				Payload json.RawMessage `json:"payload"`
+			}{}
+			if json.Unmarshal(row.Wire, &event) != nil {
+				return
+			}
+			event.Seq, event.TS, event.Thread = row.Seq, row.TS, thread
+			if err = json.NewEncoder(w).Encode(event); err != nil {
+				return
+			}
+			after = row.Seq
+			limit--
+		}
+	}
+	if first && writeHeader() != nil {
+		return
+	}
+	_, _ = io.WriteString(w, "]}")
+}
+
+func (b *bus) publishTerminal(batch persistence.TerminalBatch) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	thread := "session:" + batch.Session
+	if b.closed || b.journal == nil || b.retired[thread] {
+		return false, errors.New("terminal journal unavailable")
+	}
+	fresh, err := b.journal.AppendTerminal(b.seq+1, batch)
+	if err != nil {
+		b.closeLocked()
+		return false, err
+	}
+	if fresh {
+		for _, wire := range batch.Frames {
+			b.seq++
+			b.fanoutLocked(envelope{Seq: b.seq, Thread: thread, Wire: wire})
+		}
+	}
+	return fresh, nil
 }

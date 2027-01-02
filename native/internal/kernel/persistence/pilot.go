@@ -66,6 +66,9 @@ func (d *DB) checkPilot() error {
 }
 func validPilotID(id string) bool { return id != "" && len(id) <= 512 && !strings.ContainsRune(id, 0) }
 func (d *DB) SavePilotSession(id string, state json.RawMessage) error {
+	return d.SavePilotTerminal(id, state, nil)
+}
+func (d *DB) SavePilotTerminal(id string, state json.RawMessage, batch *TerminalBatch) error {
 	if !validPilotID(id) || len(state) == 0 || !json.Valid(state) {
 		return errors.New("invalid pilot state")
 	}
@@ -83,7 +86,18 @@ func (d *DB) SavePilotSession(id string, state json.RawMessage) error {
 			return ErrScope
 		}
 		_, e = d.query("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", pilotPrefix+id, string(state))
-		return e
+		if e != nil || batch == nil {
+			return e
+		}
+		if batch.Session != id || !batch.valid() {
+			return errors.New("invalid turn completion")
+		}
+		raw, err := json.Marshal(batch)
+		if err != nil {
+			return err
+		}
+		_, err = d.query("INSERT INTO kv(k,v) VALUES(?,?)", batch.key(), string(raw))
+		return err
 	})
 }
 func (d *DB) LoadPilotSessions() (map[string]json.RawMessage, error) {
@@ -115,6 +129,9 @@ func (d *DB) DeletePilotSession(id string) error {
 	defer d.mu.Unlock()
 	return d.tx(func() error {
 		if e := d.checkPilot(); e != nil {
+			return e
+		}
+		if e := d.deleteTerminals(id); e != nil {
 			return e
 		}
 		_, e := d.query("DELETE FROM kv WHERE k=?", pilotPrefix+id)

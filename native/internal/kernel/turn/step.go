@@ -137,6 +137,8 @@ func (r *Runner) step(ctx context.Context, req Object, emit func(Object)) stepOu
 				}
 				emit(u)
 			case "usage":
+				// Provider usage is evidence of dispatch even before text arrives.
+				produced = true
 				out.raw = e["usage"]
 				used = used.Add(us(e["usage"]))
 			case "error":

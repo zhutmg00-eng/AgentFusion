@@ -201,6 +201,10 @@ func writeManifest(dst *os.Root, m RecoverySet) error {
 // data-root lock for this call; the two SQLite exclusive locks are an extra
 // guard against another writer, not a substitute for draining file operations.
 func BackupQuiescent(ctx context.Context, source, dest string) (RecoverySet, error) {
+	return snapshotDatabases(ctx, source, dest, OpenExclusive)
+}
+
+func snapshotDatabases(ctx context.Context, source, dest string, acquire func(string) (*DB, error)) (RecoverySet, error) {
 	m := RecoverySet{Format: 2, SessionFiles: map[string]FileDigest{}, Databases: map[string]FileDigest{}}
 	if ctx == nil {
 		return m, errors.New("context required")
@@ -221,7 +225,7 @@ func BackupQuiescent(ctx context.Context, source, dest string) (RecoverySet, err
 		if e != nil {
 			return m, e
 		}
-		d, e := OpenExclusive(p)
+		d, e := acquire(p)
 		if e != nil {
 			return m, e
 		}

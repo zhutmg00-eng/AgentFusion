@@ -164,7 +164,7 @@ func (d *DB) ReadLegacySession(sid, pid string, limit int) (*LegacySessionView, 
 	if ok, e := d.hasTable("appr_settings"); e != nil {
 		return nil, e
 	} else if ok {
-		rs, e := d.query("SELECT mode FROM appr_settings WHERE scope_key IN (?, 'global') AND mode IN ('ask','smart','yolo') ORDER BY CASE WHEN scope_key=? THEN 0 ELSE 1 END LIMIT 1", sid, sid)
+		rs, e := d.query("SELECT mode FROM appr_settings WHERE scope_key IN (?, 'global') AND mode IN ('ask','smart','assist','yolo') ORDER BY CASE WHEN scope_key=? THEN 0 ELSE 1 END LIMIT 1", sid, sid)
 		if e != nil {
 			return nil, e
 		}

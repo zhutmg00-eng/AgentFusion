@@ -13,11 +13,11 @@ import (
 )
 
 type modeCommands struct {
-	plan, goal bool
-	body       string
+	plan, goal, swarm bool
+	body              string
 }
 
-func (c modeCommands) hasMode() bool { return c.plan || c.goal }
+func (c modeCommands) hasMode() bool { return c.plan || c.goal || c.swarm }
 
 func (c modeCommands) prefix() string {
 	var prefix string
@@ -26,6 +26,9 @@ func (c modeCommands) prefix() string {
 	}
 	if c.goal {
 		prefix += "/goal "
+	}
+	if c.swarm {
+		prefix += "/swarm "
 	}
 	return prefix
 }
@@ -44,6 +47,8 @@ func parseCommands(raw string) modeCommands {
 			c.plan = true
 		case "/goal":
 			c.goal = true
+		case "/swarm":
+			c.swarm = true
 		default:
 			return c
 		}
@@ -79,6 +84,9 @@ func commandChoices(raw string) []commandChoice {
 	}
 	if !done.goal && strings.HasPrefix("/goal", partial) {
 		choices = append(choices, commandChoice{"/goal", "按目标推进，逐项验证结果", components.IconCheckC})
+	}
+	if !done.swarm && !done.plan && strings.HasPrefix("/swarm", partial) {
+		choices = append(choices, commandChoice{"/swarm", "多名代理分工协作，看板上实时可见", components.IconPeople})
 	}
 	return choices
 }

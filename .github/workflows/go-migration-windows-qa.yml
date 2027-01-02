@@ -1,5 +1,4 @@
-name: Windows native migration candidate QA
-# Opt-in only. The normal production CI jobs stay unchanged; nothing publishes.
+name: Windows Pure Go + MyGo Release QA
 on:
   workflow_dispatch:
 
@@ -17,26 +16,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
-          cache: npm
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: native/go.mod
           cache-dependency-path: native/go.sum
-      - name: Prepare isolated, non-system-drive test root
+      - name: Prepare isolated, non-system-drive QA root
         run: |
           $d = 'D:\'
-          if (!(Test-Path -LiteralPath $d) -or $env:SystemDrive -eq 'D:') { throw 'An independent non-system D: drive is required; never use a daily data root.' }
-          $root = Join-Path $d ('AF-test-' + [guid]::NewGuid().ToString('N'))
+          if (!(Test-Path -LiteralPath $d) -or $env:SystemDrive -eq 'D:') { throw 'An independent non-system D: drive is required.' }
+          $root = Join-Path $d ('AF-qa-' + [guid]::NewGuid().ToString('N'))
           $tmp = Join-Path $root 'tmp'
           New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
-          @("FUSION_TEST_ROOT=$root", "FUSION_BUILD_ROOT=$root\build", "TEMP=$tmp", "TMP=$tmp", "GOTMPDIR=$tmp") | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
-      - run: npm ci --no-audit --no-fund
-      - run: npm run test:migration
-      - run: go -C native test -p 2 -count=1 ./...
-      - run: go -C native vet ./...
+          @("AF_QA_ROOT=$root", "TEMP=$tmp", "TMP=$tmp", "GOTMPDIR=$tmp") | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - run: go -C native test -tags "m16edge,m16python" -count=1 -p 1 ./...
+      - run: go -C native vet -tags "m16edge,m16python" ./...
       - run: go -C native tool mygo vet ./...
-      - run: npm run build
-      - run: npm run smoke
+      - run: |
+          $portable = Join-Path $env:AF_QA_ROOT 'portable'
+          & ./scripts/build_go_desktop.ps1 -Output $portable
+          & ./scripts/go-installer/audit.ps1 -PortableDir $portable -Out (Join-Path $env:AF_QA_ROOT 'runtime-inventory.json')
+          & ./scripts/go-installer/build.ps1 -PortableDir $portable -OutputDir (Join-Path $env:AF_QA_ROOT 'installer')

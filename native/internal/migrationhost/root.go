@@ -46,7 +46,19 @@ func samePath(a, b string) bool {
 // must be real, and a reused directory must carry the exact pilot marker.
 // A nonempty, unmarked root is rejected before any file in it is opened.
 func PrepareRoot(dir string) (string, error) {
-	if !validLocatedPath(dir) || !strings.HasPrefix(filepath.Base(dir), "go-migration-pilot-") || len(filepath.Base(dir)) <= len("go-migration-pilot-") {
+	return prepareData(dir, false)
+}
+
+// PrepareStandalone refuses the pilot, pre-migration roots and ambiguous paths.
+// A standalone root never adopts a nonempty directory or reads legacy settings.
+func PrepareStandalone(dir string) (string, error) {
+	return prepareData(dir, true)
+}
+func prepareData(dir string, standalone bool) (string, error) {
+	if standalone && (!validLocatedPath(dir) || filepath.Dir(dir) == dir) {
+		return "", errors.New("Go 桌面需要非系统盘上的独立绝对数据目录")
+	}
+	if !standalone && (!validLocatedPath(dir) || !strings.HasPrefix(filepath.Base(dir), "go-migration-pilot-") || len(filepath.Base(dir)) <= len("go-migration-pilot-")) {
 		return "", errors.New("Go 试用需显式指定非系统盘上的绝对 go-migration-pilot-<name> 独立数据根")
 	}
 	parent := filepath.Dir(dir)
@@ -74,6 +86,10 @@ func PrepareRoot(dir string) (string, error) {
 	}
 	marker := filepath.Join(dir, markerName)
 	expected := "AgentFusion synthetic Go pilot v1\n" + dir + "\n"
+	if standalone {
+		marker = filepath.Join(dir, ".agentfusion-go-v1")
+		expected = "AgentFusion Go desktop v1\n" + dir + "\n"
+	}
 	if len(entries) == 0 {
 		f, e := os.OpenFile(marker, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 		if e != nil {
@@ -119,7 +135,11 @@ func PrepareRoot(dir string) (string, error) {
 			}
 		}
 		allowed := false
-		for _, base := range []string{"go-pilot.db", "go-pilot-children.db"} {
+		bases := []string{"go-pilot.db", "go-pilot-children.db"}
+		if standalone {
+			bases = append(bases, "go-events.db")
+		}
+		for _, base := range bases {
 			for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 				if n == base+suffix {
 					allowed = true

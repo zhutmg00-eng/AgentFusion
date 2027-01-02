@@ -21,6 +21,7 @@ type childService struct {
 	db        *persistence.DB
 	manager   *orchestration.Manager
 	workspace string
+	selected  func() string
 }
 
 func markerOK(d *persistence.DB) bool {
@@ -34,7 +35,7 @@ func markerOK(d *persistence.DB) bool {
 	}
 	return entries[0].ID == "format-v1" && entries[0].Kind == "pilot_format" && json.Unmarshal(entries[0].Payload, &meta) == nil && meta.Schema == 1 && meta.Name == childrenMarker
 }
-func openChildren(root, workspace string, g *gateway.Gateway) (*childService, error) {
+func openChildren(root, workspace string, g *gateway.Gateway, server *Server) (*childService, error) {
 	if g == nil || !filepath.IsAbs(root) || !strings.EqualFold(filepath.Clean(workspace), filepath.Join(root, "workspace")) {
 		return nil, errors.New("invalid child pilot root")
 	}
@@ -107,14 +108,14 @@ func openChildren(root, workspace string, g *gateway.Gateway) (*childService, er
 		}
 		return &childJournal{db: db, child: k}, nil
 	}, Stream: func(c context.Context, k orchestration.Child, req M, emit func(M) error) error {
-		if k.Model != "pilot-chat" || req["modelId"] != "pilot-chat" || !k.ReadOnly {
+		if k.Model == "" || k.Model != g.Selected() || req["modelId"] != k.Model || !k.ReadOnly {
 			return errors.New("unapproved child model or write scope")
 		}
-		return g.Stream(c, req, emit)
+		return server.accountedStream(k.ParentSessionID, "child")(c, req, emit)
 	}}
 	lanes := map[string]orchestration.Lane{}
 	for _, n := range []string{"worker", "explore", "researcher", "reviewer"} {
-		lanes[n] = orchestration.Lane{ReadOnly: true, Allowed: []string{"read", "ls"}, MaxSteps: 6, Model: "pilot-chat", System: "仅检查本机合成试验工作区。只读；根据实际工具结果作答；不可委派。"}
+		lanes[n] = orchestration.Lane{ReadOnly: true, Allowed: []string{"read", "ls"}, MaxSteps: 6, System: "仅检查当前工作区。只读；根据实际工具结果作答；不可委派。"}
 	}
 	m, e := orchestration.New(db, lanes, 4, w.Run)
 	if e != nil {
@@ -124,7 +125,7 @@ func openChildren(root, workspace string, g *gateway.Gateway) (*childService, er
 		return nil, e
 	}
 	ok = true
-	return &childService{db: db, manager: m, workspace: workspace}, nil
+	return &childService{db: db, manager: m, workspace: workspace, selected: g.Selected}, nil
 }
 func (c *childService) Close() error {
 	if c == nil || c.db == nil {
@@ -135,13 +136,16 @@ func (c *childService) Close() error {
 func (c *childService) Spec() M {
 	job := M{"type": "object", "properties": M{"agent": M{"type": "string", "enum": []string{"worker", "explore", "researcher", "reviewer"}}, "task": M{"type": "string"}, "handoff": M{"type": "object"}}, "required": []string{"task"}, "additionalProperties": false}
 	items := M{"type": "array", "maxItems": 8, "items": job}
-	return spec("subagent", "委派只读合成子任务；task、并行 tasks 或顺序 chain 仅选其一。", M{"task": M{"type": "string"}, "agent": M{"type": "string"}, "handoff": M{"type": "object"}, "tasks": items, "chain": items})
+	return spec("subagent", "委派只读子任务；task、并行 tasks 或顺序 chain 仅选其一。", M{"task": M{"type": "string"}, "agent": M{"type": "string"}, "handoff": M{"type": "object"}, "tasks": items, "chain": items})
 }
-func (c *childService) Run(ctx context.Context, sid, tid string, readonly bool, call M) M {
+func (c *childService) Run(ctx context.Context, sid, tid, work string, readonly bool, call M) M {
+	return c.runProject(ctx, work, sid, tid, work, readonly, call)
+}
+func (c *childService) runProject(ctx context.Context, project, sid, tid, work string, readonly bool, call M) M {
 	if call["name"] != "subagent" || s(call["id"]) == "" {
 		return toolResult(call, "invalid subagent identity", true)
 	}
-	p := orchestration.Parent{ProjectID: c.workspace, SessionID: sid, TurnID: tid, Root: c.workspace, Model: "pilot-chat", Allowed: []string{"subagent", "read", "ls"}, ReadOnly: readonly, MaxSteps: 32, Step: execution.StepOf(ctx)}
+	p := orchestration.Parent{ProjectID: project, SessionID: sid, TurnID: tid, Root: work, Model: c.selected(), Allowed: []string{"subagent", "read", "ls"}, ReadOnly: readonly, MaxSteps: 32, Step: execution.StepOf(ctx)}
 	out, e := c.manager.Run(ctx, p, s(call["id"]), o(call["args"]))
 	if e != nil {
 		return toolResult(call, e.Error(), true)

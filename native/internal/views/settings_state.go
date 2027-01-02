@@ -35,7 +35,7 @@ type SettingsSectionItem struct {
 // SettingsSections lists all 8 settings areas in the order defined by MYGO_SCREENS §2.
 var SettingsSections = []SettingsSectionItem{
 	{Section: SettingsModel, Label: "模型连接", Active: true, Summary: "服务商、网关地址、只写密钥与模型目录"},
-	{Section: SettingsApproval, Label: "审批", Active: true, Summary: "默认审批模式（智能 / 逐项 / 自动）"},
+	{Section: SettingsApproval, Label: "审批", Active: true, Summary: "帮我批准、独立审批模型与默认审批模式"},
 	{Section: SettingsSubagents, Label: "子代理", Active: true, Summary: "内置与自定义子代理档案：工具范围、只读标记、模型与思考强度"},
 	{Section: SettingsSkills, Label: "技能", Active: true, Summary: "已加载技能、来源路径与技能提案的审核采纳"},
 	{Section: SettingsMemory, Label: "记忆", Active: true, Summary: "持久记忆条目的检索、新增、置顶与删除"},
@@ -163,28 +163,32 @@ type SettingsState struct {
 	AuxError                      string
 
 	// Approval
-	ApprovalMode   string // "smart" | "ask" | "yolo"
-	SavingApproval bool
-	ApprovalNotice string
-	ApprovalError  string
+	ApprovalMode      string // "smart" | "assist" | "ask" | "yolo"
+	ApprovalReviewer  string
+	ReviewUnavailable bool
+	SavingApproval    bool
+	ApprovalNotice    string
+	ApprovalError     string
 
 	// About
-	Version        string
-	Kernel         string
-	KernelVersion  string
-	ModelTransport string
-	DataRoot       string
-	WorkspaceRoot  string
-	Wiring         []ModuleStatus
-	Errors         []string
-	CheckingUpdate bool
-	UpdateChecked  bool
-	UpdateStatus   string // "current" | "available" | "unavailable" | "unsupported"
-	LatestVersion  string
-	ReleaseURL     string
-	CheckedAt      string
-	UpdateStale    bool
-	UpdateError    string
+	Version          string
+	Kernel           string
+	KernelVersion    string
+	ModelTransport   string
+	CatalogTransport string
+	SessionCompute   string
+	DataRoot         string
+	WorkspaceRoot    string
+	Wiring           []ModuleStatus
+	Errors           []string
+	CheckingUpdate   bool
+	UpdateChecked    bool
+	UpdateStatus     string // "current" | "available" | "unavailable" | "unsupported"
+	LatestVersion    string
+	ReleaseURL       string
+	CheckedAt        string
+	UpdateStale      bool
+	UpdateError      string
 
 	// Subagents / Skills / Memory / Extensions / Automation (wired sections)
 	Subagents        []SubagentProfile
@@ -245,6 +249,8 @@ func settingsStateEqual(a, b SettingsState) bool {
 		a.AuxNotice == b.AuxNotice &&
 		a.AuxError == b.AuxError &&
 		a.ApprovalMode == b.ApprovalMode &&
+		a.ApprovalReviewer == b.ApprovalReviewer &&
+		a.ReviewUnavailable == b.ReviewUnavailable &&
 		a.SavingApproval == b.SavingApproval &&
 		a.ApprovalNotice == b.ApprovalNotice &&
 		a.ApprovalError == b.ApprovalError &&
@@ -252,6 +258,8 @@ func settingsStateEqual(a, b SettingsState) bool {
 		a.Kernel == b.Kernel &&
 		a.KernelVersion == b.KernelVersion &&
 		a.ModelTransport == b.ModelTransport &&
+		a.CatalogTransport == b.CatalogTransport &&
+		a.SessionCompute == b.SessionCompute &&
 		a.DataRoot == b.DataRoot &&
 		a.WorkspaceRoot == b.WorkspaceRoot &&
 		slices.Equal(a.Wiring, b.Wiring) &&

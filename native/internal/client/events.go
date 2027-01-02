@@ -142,7 +142,7 @@ func (s *EventStream) Next() (Event, error) {
 				return Event{}, s.ctx.Err()
 			}
 			var cerr *Error
-			if errors.As(err, &cerr) && cerr.Kind == KindStream {
+			if errors.As(err, &cerr) && (cerr.Kind == KindStream || cerr.Kind == KindUnauthorized || cerr.Kind == KindForbidden || cerr.Kind == KindConflict) {
 				return Event{}, err
 			}
 			// Transport failure or a non-2xx response: reconnect after a backoff.
@@ -162,7 +162,7 @@ func (s *EventStream) Next() (Event, error) {
 			return Event{}, s.ctx.Err()
 		}
 		var cerr *Error
-		if errors.As(err, &cerr) && cerr.Kind == KindStream {
+		if errors.As(err, &cerr) && (cerr.Kind == KindStream || cerr.Kind == KindUnauthorized || cerr.Kind == KindForbidden || cerr.Kind == KindConflict) {
 			// A malformed or oversized frame is a protocol violation, not a
 			// connection blip: surface it instead of looping.
 			return Event{}, err

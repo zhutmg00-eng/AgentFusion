@@ -210,10 +210,16 @@ func omitToolImages(msgs Messages) Messages {
 		if m["role"] != "tool" {
 			continue
 		}
+		if v, ok := m[factsKey].(rowViews); ok {
+			if next, changed := applyView(m, v, -1); changed {
+				out[i] = next
+			}
+			continue
+		}
 		bl := array(m["content"])
 		var arr []any
 		for j, v := range bl {
-			if obj(v)["type"] == "image" {
+			if typ := obj(v)["type"]; typ == "image" || typ == scopedImage {
 				if arr == nil {
 					arr = append([]any(nil), bl...)
 				}

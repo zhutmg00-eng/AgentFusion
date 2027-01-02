@@ -101,8 +101,23 @@ func composerToolbar(m *Model, a Actions, first bool, enabled *ui.Memo[bool], su
 			effortSegmented(m, a, label).Tooltip(func() string { return m.Effort.Get().Hint() })
 		})
 		if first {
-			ui.Show(m.NewTaskSubmitting, func() { components.QuietStatus("正在发送…", components.ToneRunning) })
+			ui.Show(func() bool { return m.NewTaskSubmitting.Get() && m.AdmissionAttempt.Get() == "" }, func() { components.QuietStatus("正在发送…", components.ToneRunning) })
 		}
+		attempts := ui.NewMemoFunc(func() []string {
+			id := m.AdmissionAttempt.Get()
+			if id != "" && m.AdmissionTarget.Get() == m.Selected.Get() {
+				return []string{id}
+			}
+			return nil
+		}, slices.Equal[[]string])
+		ui.For(attempts, func(id string) string { return id }, func(id string) {
+			// Bind the button to the attempt that created it. A delayed click cannot stop a later turn.
+			components.Button("取消本次提交", func() {
+				if a.OnCancelAdmission != nil {
+					a.OnCancelAdmission(id)
+				}
+			}).Tooltip("只取消本次提交，不影响其他回合")
+		})
 		if !first {
 			ui.Show(running, func() {
 				components.Button("插话", submit).Tooltip("Enter 插话 · 主代理在当前步骤结束后接收").Disabled(func() bool { return !enabled.Get() })

@@ -1,0 +1,99 @@
+{
+  "skills": [
+    [
+      "user",
+      "gamma",
+      "U first"
+    ],
+    [
+      "shared",
+      "gamma",
+      "shared override not allowed"
+    ],
+    [
+      "repo",
+      "alpha",
+      "R  label"
+    ],
+    [
+      "builtin",
+      "beta",
+      "B"
+    ],
+    [
+      "user",
+      "🚀",
+      "astral first"
+    ],
+    [
+      "repo",
+      "",
+      "BMP after astral"
+    ]
+  ],
+  "expectedIndex": "# 可用技能\n- alpha: R label\n- beta: B\n- gamma: U first\n- 🚀: astral first\n- : BMP after astral",
+  "profiles": [
+    [
+      "user",
+      "worker",
+      "user-worker",
+      "read, write",
+      "off",
+      "base"
+    ],
+    [
+      "A",
+      "worker",
+      "A-worker",
+      "read, edit, subagent",
+      "true",
+      "A-model"
+    ],
+    [
+      "B",
+      "worker",
+      "B-worker",
+      "read, write, ls",
+      "false",
+      "B-model"
+    ]
+  ],
+  "plugins": [
+    [
+      "builtin",
+      "common",
+      "1.0.0",
+      "valid"
+    ],
+    [
+      "global",
+      "common",
+      "1.0.1",
+      "valid"
+    ],
+    [
+      "A",
+      "common",
+      "2.0.0",
+      "valid"
+    ],
+    [
+      "B",
+      "common",
+      "3.0.0",
+      "valid"
+    ],
+    [
+      "A",
+      "broken",
+      "0.0.0",
+      "invalid"
+    ],
+    [
+      "global",
+      ".hidden",
+      "9.0.0",
+      "valid"
+    ]
+  ]
+}

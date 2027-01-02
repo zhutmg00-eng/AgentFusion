@@ -261,7 +261,10 @@ func (v *Server) contextArchiveRead(ctx context.Context, sid string, call M) (M,
 	args := o(call["args"])
 	p := strings.ReplaceAll(s(args["path"]), "\\", "/")
 	if filepath.IsAbs(p) {
-		rel, e := filepath.Rel(v.workspace, filepath.FromSlash(p))
+		v.mu.Lock()
+		work := v.projectRoot(v.records[sid].Project)
+		v.mu.Unlock()
+		rel, e := filepath.Rel(work, filepath.FromSlash(p))
 		if e != nil {
 			return nil, false
 		}

@@ -146,6 +146,16 @@ func (p panelLayout) toolbar(m *Model) {
 			return p.inspectorVisible(m)
 		}
 		components.IconButton("检查器", components.IconPanel, func() {
+			if swarmFor(m).open.Peek() {
+				// 看板占着右栏：点检查器就换回检查器。
+				m.CloseSwarm()
+				p.showInspector.Set(true)
+				p.manualInspector.Set(true)
+				if p.drawer.Peek() {
+					m.SetInspectorOpen(true)
+				}
+				return
+			}
 			if p.drawer.Peek() {
 				m.ToggleInspector()
 			} else {

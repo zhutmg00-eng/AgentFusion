@@ -1,0 +1,204 @@
+{
+  "description": "M07b 第 2 项 + C4：目录模型 ID（1-256 Unicode 码点，禁 ASCII 空白/控制/DEL）与手动模型 ID（1-200 ASCII）共享契约样本。",
+  "cases": [
+    {
+      "name": "empty",
+      "id": "",
+      "catalog": false,
+      "manual": false,
+      "runes": 0
+    },
+    {
+      "name": "ascii-1",
+      "id": "a",
+      "catalog": true,
+      "manual": true,
+      "runes": 1
+    },
+    {
+      "name": "ascii-punct-manual",
+      "id": "A0_b.c:d/e-9",
+      "catalog": true,
+      "manual": true,
+      "runes": 12
+    },
+    {
+      "name": "ascii-200",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "catalog": true,
+      "manual": true,
+      "runes": 200
+    },
+    {
+      "name": "ascii-201",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "catalog": true,
+      "manual": false,
+      "runes": 201
+    },
+    {
+      "name": "ascii-256",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "catalog": true,
+      "manual": false,
+      "runes": 256
+    },
+    {
+      "name": "ascii-257",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "catalog": false,
+      "manual": false,
+      "runes": 257
+    },
+    {
+      "name": "chinese-short",
+      "id": "中文模型-1",
+      "catalog": true,
+      "manual": false,
+      "runes": 6
+    },
+    {
+      "name": "chinese-100-over-256-utf8-bytes",
+      "id": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中",
+      "catalog": true,
+      "manual": false,
+      "runes": 100
+    },
+    {
+      "name": "chinese-256",
+      "id": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中",
+      "catalog": true,
+      "manual": false,
+      "runes": 256
+    },
+    {
+      "name": "chinese-257",
+      "id": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中",
+      "catalog": false,
+      "manual": false,
+      "runes": 257
+    },
+    {
+      "name": "astral-129-c4",
+      "id": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "catalog": true,
+      "manual": false,
+      "runes": 129
+    },
+    {
+      "name": "astral-256",
+      "id": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "catalog": true,
+      "manual": false,
+      "runes": 256
+    },
+    {
+      "name": "astral-257",
+      "id": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "catalog": false,
+      "manual": false,
+      "runes": 257
+    },
+    {
+      "name": "leading-dash",
+      "id": "-model",
+      "catalog": true,
+      "manual": false,
+      "runes": 6
+    },
+    {
+      "name": "leading-underscore",
+      "id": "_model",
+      "catalog": true,
+      "manual": false,
+      "runes": 6
+    },
+    {
+      "name": "leading-dot",
+      "id": ".model",
+      "catalog": true,
+      "manual": false,
+      "runes": 6
+    },
+    {
+      "name": "extra-ascii-symbol",
+      "id": "org@v1+beta",
+      "catalog": true,
+      "manual": false,
+      "runes": 11
+    },
+    {
+      "name": "space-only",
+      "id": " ",
+      "catalog": false,
+      "manual": false,
+      "trimmedByDiscover": true,
+      "runes": 1
+    },
+    {
+      "name": "space-leading",
+      "id": " model",
+      "catalog": false,
+      "manual": false,
+      "trimmedByDiscover": true,
+      "runes": 6
+    },
+    {
+      "name": "space-trailing",
+      "id": "model ",
+      "catalog": false,
+      "manual": false,
+      "trimmedByDiscover": true,
+      "runes": 6
+    },
+    {
+      "name": "space-middle",
+      "id": "model one",
+      "catalog": false,
+      "manual": false,
+      "runes": 9
+    },
+    {
+      "name": "tab",
+      "id": "model\tone",
+      "catalog": false,
+      "manual": false,
+      "runes": 9
+    },
+    {
+      "name": "lf",
+      "id": "model\none",
+      "catalog": false,
+      "manual": false,
+      "runes": 9
+    },
+    {
+      "name": "cr",
+      "id": "model\rone",
+      "catalog": false,
+      "manual": false,
+      "runes": 9
+    },
+    {
+      "name": "nul",
+      "id": "model\u0000one",
+      "catalog": false,
+      "manual": false,
+      "runes": 9
+    },
+    {
+      "name": "unit-sep-0x1f",
+      "id": "model\u001fone",
+      "catalog": false,
+      "manual": false,
+      "runes": 9
+    },
+    {
+      "name": "del-0x7f",
+      "id": "modelone",
+      "catalog": false,
+      "manual": false,
+      "runes": 9
+    }
+  ]
+}

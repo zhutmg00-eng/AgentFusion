@@ -1,0 +1,314 @@
+{
+  "decisions": [
+    {
+      "name": "valid",
+      "input": {
+        "ok": true,
+        "answer": "ALLOW",
+        "model": "judge",
+        "aborted": false
+      },
+      "allowed": true
+    },
+    {
+      "name": "explicit",
+      "input": {
+        "ok": true,
+        "answer": "ALLOW",
+        "model": "judge",
+        "aborted": false,
+        "returnedModel": "judge",
+        "stopReason": "end_turn"
+      },
+      "allowed": true
+    },
+    {
+      "name": "stop",
+      "input": {
+        "ok": true,
+        "answer": "ALLOW",
+        "model": "judge",
+        "aborted": false,
+        "stopReason": "stop"
+      },
+      "allowed": true
+    },
+    {
+      "name": "mismatch",
+      "input": {
+        "ok": true,
+        "answer": "ALLOW",
+        "model": "judge",
+        "aborted": false,
+        "returnedModel": "main"
+      },
+      "allowed": false
+    },
+    {
+      "name": "badReason",
+      "input": {
+        "ok": true,
+        "answer": "ALLOW",
+        "model": "judge",
+        "aborted": false,
+        "stopReason": "length"
+      },
+      "allowed": false
+    },
+    {
+      "name": "empty",
+      "input": {
+        "ok": true,
+        "answer": "",
+        "model": "judge",
+        "aborted": false
+      },
+      "allowed": false
+    },
+    {
+      "name": "mixed",
+      "input": {
+        "ok": true,
+        "answer": "allow",
+        "model": "judge",
+        "aborted": false
+      },
+      "allowed": false
+    },
+    {
+      "name": "extra text",
+      "input": {
+        "ok": true,
+        "answer": "ALLOW\nbecause...",
+        "model": "judge",
+        "aborted": false
+      },
+      "allowed": false
+    },
+    {
+      "name": "stop",
+      "input": {
+        "ok": true,
+        "answer": "ALLOW",
+        "model": "judge",
+        "aborted": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "not ok",
+      "input": {
+        "ok": false,
+        "answer": "ALLOW",
+        "model": "judge",
+        "aborted": false
+      },
+      "allowed": false
+    },
+    {
+      "name": "missing model",
+      "input": {
+        "ok": true,
+        "answer": "ALLOW",
+        "model": "",
+        "aborted": false
+      },
+      "allowed": false
+    },
+    {
+      "name": "bad returned",
+      "input": {
+        "ok": true,
+        "answer": "ALLOW",
+        "model": "judge",
+        "aborted": false,
+        "returnedModel": 55
+      },
+      "allowed": false
+    },
+    {
+      "name": "unknown field",
+      "input": {
+        "ok": true,
+        "answer": "ALLOW",
+        "model": "judge",
+        "aborted": false,
+        "dynamicGrant": true
+      },
+      "allowed": false
+    }
+  ],
+  "ranks": [
+    {
+      "name": "empty",
+      "input": {
+        "values": [],
+        "offset": 0,
+        "limit": 1
+      },
+      "expected": {
+        "total": 0,
+        "indices": [],
+        "stats": {
+          "count": 0
+        }
+      }
+    },
+    {
+      "name": "invalid",
+      "input": {
+        "values": [
+          null,
+          null
+        ],
+        "offset": 0,
+        "limit": 2
+      },
+      "expected": {
+        "total": 2,
+        "indices": [
+          0,
+          1
+        ],
+        "stats": {
+          "count": 0
+        }
+      }
+    },
+    {
+      "name": "stable ties",
+      "input": {
+        "values": [
+          2,
+          null,
+          -4,
+          2,
+          -4,
+          null
+        ],
+        "offset": 1,
+        "limit": 3
+      },
+      "expected": {
+        "total": 6,
+        "indices": [
+          3,
+          2,
+          4
+        ],
+        "stats": {
+          "count": 4,
+          "sum": -4,
+          "mean": -1,
+          "max": 2,
+          "min": -4
+        }
+      }
+    },
+    {
+      "name": "all",
+      "input": {
+        "values": [
+          3.5,
+          -1.5,
+          2,
+          0
+        ],
+        "offset": 0,
+        "limit": 10
+      },
+      "expected": {
+        "total": 4,
+        "indices": [
+          0,
+          2,
+          3,
+          1
+        ],
+        "stats": {
+          "count": 4,
+          "sum": 4,
+          "mean": 1,
+          "max": 3.5,
+          "min": -1.5
+        }
+      }
+    },
+    {
+      "name": "afterEnd",
+      "input": {
+        "values": [
+          43
+        ],
+        "offset": 9007199254740991,
+        "limit": 1
+      },
+      "expected": {
+        "total": 1,
+        "indices": [],
+        "stats": {
+          "count": 1,
+          "sum": 43,
+          "mean": 43,
+          "max": 43,
+          "min": 43
+        }
+      }
+    },
+    {
+      "name": "overflow",
+      "input": {
+        "values": [
+          1.79e+308,
+          1.79e+308
+        ],
+        "offset": 0,
+        "limit": 1
+      },
+      "expected": {
+        "total": 2,
+        "indices": [
+          0
+        ],
+        "stats": {
+          "count": 2,
+          "sum": null,
+          "mean": null,
+          "max": 1.79e+308,
+          "min": 1.79e+308
+        }
+      }
+    },
+    {
+      "name": "tie",
+      "input": {
+        "values": [
+          -1,
+          -2,
+          -1,
+          null,
+          -1
+        ],
+        "offset": 0,
+        "limit": 5
+      },
+      "expected": {
+        "total": 5,
+        "indices": [
+          0,
+          2,
+          4,
+          1,
+          3
+        ],
+        "stats": {
+          "count": 4,
+          "sum": -5,
+          "mean": -1.25,
+          "max": -1,
+          "min": -2
+        }
+      }
+    }
+  ]
+}

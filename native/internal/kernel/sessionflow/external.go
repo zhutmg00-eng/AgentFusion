@@ -3,39 +3,15 @@ package sessionflow
 import (
 	"agentfusion/native/internal/kernel/external"
 	"context"
-	"encoding/json"
-	"errors"
 	"net/http"
 	"runtime"
 	"strings"
 )
 
-// ExternalOptions are injected by the trusted host on an isolated migration
-// profile, never from a model, generic HTTP request, or project file.
-type ExternalOptions struct {
-	InstallDir, Node, DataRoot string
-	AllowBrowserClose          bool
-	Approve                    external.Approve
-	OnStart, OnClose           func(external.Kind, int)
-}
-type externalService struct{ sup *external.Supervisor }
-
-func newExternalService(o *ExternalOptions) (*externalService, error) {
-	if o == nil || !o.AllowBrowserClose {
-		return nil, nil
-	}
-	if o.Approve == nil {
-		return nil, errors.New("browser_close requires a fresh-approval callback")
-	}
-	f, e := external.BridgeFactory(external.BridgeConfig{InstallDir: o.InstallDir, Node: o.Node, DataRoot: o.DataRoot, Targets: []external.Target{{Name: "browser_close", Kind: external.Browser}}, OnStart: o.OnStart, OnClose: o.OnClose})
-	if e != nil {
-		return nil, e
-	}
-	u, e := external.New([]external.Tool{{Name: "browser_close", Kind: external.Browser, AlwaysAsk: true}}, f, o.Approve)
-	if e != nil {
-		return nil, e
-	}
-	return &externalService{u}, nil
+type externalService struct {
+	sup   *external.Supervisor
+	tools map[string]nativeTool
+	names []string
 }
 
 // Turn IDs and session IDs are locally generated and cannot contain NUL.
@@ -43,36 +19,11 @@ func extScope(sid, tid string) string { return sid + "\x1f" + tid }
 func validScope(sid, tid string) bool {
 	return sid != "" && tid != "" && !strings.ContainsAny(sid+tid, "\x00\x1f")
 }
-func (e *externalService) Scope(sid, tid string, ro bool) bool {
-	if e == nil || ro || !validScope(sid, tid) {
-		return false
-	}
-	return e.sup.Configure(extScope(sid, tid), external.Policy{Browser: true, Tools: map[string]bool{"browser_close": true}}) == nil
-}
-func (e *externalService) Spec() M {
-	return spec("browser_close", "关闭本次授权的隔离浏览器会话；每次调用独立批准。", M{})
-}
 func (e *externalService) Run(ctx context.Context, sid, tid string, ro bool, c M) M {
-	if e == nil || ro || !validScope(sid, tid) || s(c["name"]) != "browser_close" || s(c["id"]) == "" {
+	if e == nil || e.tools == nil || ro || !validScope(sid, tid) || s(c["id"]) == "" || !e.sup.Available(extScope(sid, tid), s(c["name"])) {
 		return toolResult(c, "external capability disabled", true)
 	}
-	args, ok := c["args"].(map[string]any)
-	if c["args"] != nil && (!ok || len(args) > 0) {
-		return toolResult(c, "browser_close does not accept arguments", true)
-	}
-	raw, er := e.sup.Invoke(ctx, external.Invocation{ID: s(c["id"]), Session: extScope(sid, tid), Name: "browser_close", Args: json.RawMessage("{}")})
-	if er != nil {
-		return toolResult(c, er.Error(), true)
-	}
-	var result struct {
-		Details struct {
-			Closed bool `json:"closed"`
-		} `json:"details"`
-	}
-	if er = json.Unmarshal(raw, &result); er != nil || !result.Details.Closed {
-		return toolResult(c, "external runtime did not confirm close", true)
-	}
-	return toolResult(c, "浏览器会话已关闭。", false)
+	return e.runNative(ctx, sid, tid, c)
 }
 func (e *externalService) Stop(sid, tid string) error {
 	if e == nil {
@@ -88,13 +39,13 @@ func (e *externalService) Close() error {
 }
 func (v *Server) routeAutomation(req *http.Request, body M) (int, any, error) {
 	// Never wait for helper or pending-approval cancellation while holding v.mu.
-	// SetExternal uses the same order before replacing the binding.
+	// SetNativeTools uses the same order before replacing the binding.
 	v.automationMu.Lock()
 	defer v.automationMu.Unlock()
 	v.mu.Lock()
 	if v.closing {
 		v.mu.Unlock()
-		return 0, nil, bad(503, "试用服务已关闭")
+		return 0, nil, bad(503, "服务已关闭")
 	}
 	ext := v.external
 	stopped := v.automationStopped
@@ -148,13 +99,12 @@ func (v *Server) routeAutomation(req *http.Request, body M) (int, any, error) {
 		return 0, nil, bad(404, "unknown automation route")
 	}
 	v.mu.Unlock()
-	// "Available" refers to a real page/device driver, not a compiled method or
-	// lazily configured close-only fixture. The host never probes a user browser.
+	// "Available" refers to a real page/device driver. The host never probes a user browser.
 	reason := "未配置外部浏览器"
-	if ext != nil {
-		reason = "仅启用隔离会话关闭验收，不提供网页交互"
+	if ext.hasBrowser() {
+		reason = "已绑定按需浏览器驱动，尚未探测"
 	}
-	res := M{"browser": M{"available": false, "driver": "none", "activeSessions": 0, "reason": reason, "emergencyStopped": stopped}, "computer": M{"available": false, "driver": "none", "platform": runtime.GOOS, "reason": "试验未启用桌面控制", "emergencyStopped": stopped}, "emergency_stopped": stopped}
+	res := M{"browser": M{"available": false, "driver": "none", "activeSessions": 0, "reason": reason, "emergencyStopped": stopped}, "computer": M{"available": false, "driver": "none", "platform": runtime.GOOS, "reason": "未启用桌面控制", "emergencyStopped": stopped}, "emergency_stopped": stopped}
 	if req.Method == "POST" {
 		res["ok"] = true
 		res["stopped"] = stopped

@@ -47,6 +47,48 @@ func settingsAboutSection(m *Model, a Actions) {
 				}
 			})
 		})
+		ui.Show(func() bool { return st().CatalogTransport != "" }, func() {
+			aboutRow("模型目录", func() string {
+				switch st().CatalogTransport {
+				case "go":
+					return "Go"
+				case "node":
+					return "Node.js"
+				default:
+					return "—"
+				}
+			})
+		})
+		ui.Show(func() bool { return st().SessionCompute != "" }, func() {
+			aboutRow("会话计算", func() string {
+				switch st().SessionCompute {
+				case "go-native-v1":
+					return "Go（进程内服务与会话存储）"
+				case "go-session-v2":
+					return "Go（第二阶段会话决策）"
+				case "go-stable-v1":
+					return "Go（四项决策）"
+				case "go-pure-v1":
+					return "Go（扩展试用）"
+				case "node":
+					return "Node.js"
+				default:
+					return "未识别"
+				}
+			})
+			ui.Show(func() bool { return st().SessionCompute == "go-stable-v1" }, func() {
+				ui.Text("Go 负责回合决策、工具分批、审批答复判定和子任务分派校验。").Style(components.CaptionText)
+			})
+			ui.Show(func() bool {
+				return st().SessionCompute == "go-session-v2" || st().SessionCompute == "go-pure-v1" || st().SessionCompute == "go-stable-v1"
+			}, func() {
+				ui.Text("会话写入仍由 Node.js 负责。").Style(components.CaptionText)
+				ui.Text("仅回退会话计算：退出后用 --session-compute=node 启动。").Selectable().Style(components.CaptionText)
+			})
+		})
+		ui.Show(func() bool { return st().SessionCompute == "go-session-v2" }, func() {
+			ui.Text("会话决策由 Go 承接；工具授权和数据写入仍由原宿主复核。").Style(components.CaptionText)
+		})
 		aboutRow("数据根目录", func() string { return nonEmptyOrDash(st().DataRoot) })
 		aboutRow("默认工作区", func() string { return nonEmptyOrDash(st().WorkspaceRoot) })
 	})

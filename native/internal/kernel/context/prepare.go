@@ -33,6 +33,11 @@ type Result struct {
 // a summarizer and atomic expected-leaf commit, never commit the projection itself.
 // Even if a soft summary fails, an over-budget result must not be sent to the model.
 func Prepare(in Input) Result {
+	return prepareWithUsage(in, PriorUsage(in.Snapshot, st(in.Model["id"])))
+}
+
+// prepareWithUsage also accepts the previous same-model usage resolved by the owning session reader.
+func prepareWithUsage(in Input, usage Object) Result {
 	b := NewTurnBudget(in.Model)
 	if in.Budget != nil {
 		b = *in.Budget
@@ -42,13 +47,13 @@ func Prepare(in Input) Result {
 	if msgs == nil {
 		msgs = s.Messages
 	}
-	usage := PriorUsage(s, st(in.Model["id"]))
+
 	susp := in.Suspension
 	if in.Force {
 		susp = nil
 	}
-	if s.LastCompaction >= 0 && s.LastCompaction < len(s.Branch) {
-		if id := st(susp["entryId"]); id != "" && id != st(s.Branch[s.LastCompaction]["entryId"]) {
+	if id := st(susp["entryId"]); id != "" {
+		if s.LastCompaction < 0 || s.LastCompaction >= len(s.Branch) || id != st(s.Branch[s.LastCompaction]["entryId"]) {
 			susp = nil
 		}
 	}

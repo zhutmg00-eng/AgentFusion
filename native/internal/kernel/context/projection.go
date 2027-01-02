@@ -58,6 +58,9 @@ func copyObject(o Object) Object {
 	return c
 }
 func limitTool(m Object, cap int) (Object, bool) {
+	if v, ok := m[factsKey].(rowViews); ok {
+		return applyView(m, v, cap)
+	}
 	content := m["content"]
 	bl := array(content)
 	if s, ok := content.(string); ok {

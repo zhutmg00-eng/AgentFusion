@@ -73,3 +73,40 @@ func TestNativeDeltaWireForDesktopConsumer(t *testing.T) {
 		t.Fatal("saved assistant reply mismatch", string(b))
 	}
 }
+
+func TestStandaloneLiveToolEventsDoNotPersist(t *testing.T) {
+	g := mockChat(t)
+	defer g.Close()
+	var mu sync.Mutex
+	var kinds []string
+	v, err := Open(t.Context(), t.TempDir(), g.URL, func(thread, topic, actor string, payload any, persistent bool) error {
+		if !strings.HasSuffix(topic, ".turn_event") {
+			return nil
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		p := o(payload)
+		if persistent || s(p["turn_id"]) == "" {
+			t.Error("turn event entered history or lost its turn")
+		}
+		if p["type"] == "stream" {
+			return nil
+		}
+		if s(p["toolCallId"]) != "p" || p["args"] != nil || p["result"] != nil {
+			t.Error("invalid tool event scope or payload")
+		}
+		kinds = append(kinds, s(p["type"]))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	wire(t, v, "POST", "/api/sessions", M{"session_id": "live", "prompt": "/plan /goal build plan"}, 201)
+	idle(t, v, "live")
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(kinds, ",") != "tool_start,tool_end" {
+		t.Fatal(kinds)
+	}
+}

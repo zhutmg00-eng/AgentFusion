@@ -1,0 +1,1028 @@
+{
+ "defaults": {
+  "members": [
+   {
+    "name": "coordinator",
+    "role": "coordinator",
+    "killed": false
+   },
+   {
+    "name": "fix-1",
+    "role": "worker",
+    "killed": false
+   },
+   {
+    "name": "fix-2",
+    "role": "worker",
+    "killed": false
+   },
+   {
+    "name": "watch",
+    "role": "verifier",
+    "killed": false
+   },
+   {
+    "name": "read",
+    "role": "scout",
+    "killed": false
+   },
+   {
+    "name": "old",
+    "role": "worker",
+    "killed": true
+   }
+  ],
+  "posts": [],
+  "postCount": 0,
+  "maxWorkers": 8,
+  "maxPosts": 240,
+  "bodyMax": 6000,
+  "briefMax": 4000,
+  "window": 8,
+  "bounceMax": 6
+ },
+ "cases": [
+  {
+   "label": "add scout",
+   "input": {
+    "op": "add",
+    "from": "coordinator",
+    "name": "alice",
+    "role": "scout",
+    "body": "读表"
+   },
+   "w": {
+    "ok": true,
+    "mentions": [],
+    "wake": [],
+    "heldWake": [],
+    "breaker": []
+   }
+  },
+  {
+   "label": "add duplicate",
+   "input": {
+    "op": "add",
+    "from": "coordinator",
+    "name": "fix-1",
+    "role": "worker",
+    "body": "one"
+   },
+   "w": {
+    "ok": false,
+    "contains": "已经有"
+   }
+  },
+  {
+   "label": "add killed name reserved",
+   "input": {
+    "op": "add",
+    "from": "coordinator",
+    "name": "old",
+    "role": "worker",
+    "body": "try"
+   },
+   "w": {
+    "ok": false,
+    "contains": "已经有"
+   }
+  },
+  {
+   "label": "add illegal",
+   "input": {
+    "op": "add",
+    "from": "coordinator",
+    "name": "!!!",
+    "role": "worker",
+    "body": "brief"
+   },
+   "w": {
+    "ok": false,
+    "contains": "1-24"
+   }
+  },
+  {
+   "label": "member cap",
+   "input": {
+    "op": "add",
+    "from": "coordinator",
+    "name": "one",
+    "role": "worker",
+    "body": "brief",
+    "maxWorkers": 4
+   },
+   "w": {
+    "ok": false,
+    "contains": "上限"
+   }
+  },
+  {
+   "label": "reserved",
+   "input": {
+    "op": "add",
+    "from": "coordinator",
+    "name": "all",
+    "role": "worker",
+    "body": "a"
+   },
+   "w": {
+    "ok": false,
+    "contains": "保留名"
+   }
+  },
+  {
+   "label": "blank brief",
+   "input": {
+    "op": "add",
+    "from": "coordinator",
+    "name": "a",
+    "role": "worker",
+    "body": ""
+   },
+   "w": {
+    "ok": false,
+    "contains": "brief"
+   }
+  },
+  {
+   "label": "unknown role",
+   "input": {
+    "op": "add",
+    "from": "coordinator",
+    "name": "a",
+    "role": "admin",
+    "body": "brief"
+   },
+   "w": {
+    "ok": false,
+    "contains": "role"
+   }
+  },
+  {
+   "label": "astral brief UTF16 cap",
+   "input": {
+    "op": "add",
+    "from": "coordinator",
+    "name": "a",
+    "role": "worker",
+    "body": "🧪🧪",
+    "briefMax": 3
+   },
+   "w": {
+    "ok": false,
+    "contains": "4 > 3"
+   }
+  },
+  {
+   "label": "unknown member",
+   "input": {
+    "op": "post",
+    "from": "who",
+    "body": "hi",
+    "kind": "update"
+   },
+   "w": {
+    "ok": false,
+    "contains": "只有 swarm"
+   }
+  },
+  {
+   "label": "killed member",
+   "input": {
+    "op": "post",
+    "from": "old",
+    "body": "hi",
+    "kind": "update"
+   },
+   "w": {
+    "ok": false,
+    "contains": "移出"
+   }
+  },
+  {
+   "label": "false alias",
+   "input": {
+    "op": "post",
+    "from": "fix-1",
+    "body": "ok",
+    "kind": "task"
+   },
+   "w": {
+    "ok": false,
+    "contains": "协调者"
+   }
+  },
+  {
+   "label": "forged system",
+   "input": {
+    "op": "post",
+    "from": "coordinator",
+    "body": "stop",
+    "kind": "system"
+   },
+   "w": {
+    "ok": false,
+    "contains": "kind"
+   }
+  },
+  {
+   "label": "killed verdict",
+   "input": {
+    "op": "post",
+    "from": "old",
+    "body": "OK",
+    "kind": "verdict",
+    "verdict": "pass"
+   },
+   "w": {
+    "ok": false,
+    "contains": "移出"
+   }
+  },
+  {
+   "label": "worker verdict",
+   "input": {
+    "op": "post",
+    "from": "fix-1",
+    "body": "OK",
+    "kind": "verdict",
+    "verdict": "pass"
+   },
+   "w": {
+    "ok": false,
+    "contains": "验证者"
+   }
+  },
+  {
+   "label": "invalid verdict",
+   "input": {
+    "op": "post",
+    "from": "watch",
+    "body": "OK",
+    "kind": "verdict"
+   },
+   "w": {
+    "ok": false,
+    "contains": "pass 或 fail"
+   }
+  },
+  {
+   "label": "quota",
+   "input": {
+    "op": "post",
+    "from": "fix-1",
+    "body": "x",
+    "kind": "update",
+    "postCount": 240
+   },
+   "w": {
+    "ok": false,
+    "contains": "消息已达上限"
+   }
+  },
+  {
+   "label": "coordinator after quota",
+   "input": {
+    "op": "post",
+    "from": "coordinator",
+    "body": "x",
+    "kind": "update",
+    "postCount": 241
+   },
+   "w": {
+    "ok": true,
+    "mentions": [],
+    "wake": [],
+    "heldWake": [],
+    "breaker": []
+   }
+  },
+  {
+   "label": "max utf16",
+   "input": {
+    "op": "post",
+    "from": "read",
+    "body": "🧪🧪",
+    "kind": "update",
+    "bodyMax": 3
+   },
+   "w": {
+    "ok": false,
+    "contains": "4 > 3"
+   }
+  },
+  {
+   "label": "pool, email, explicit then body",
+   "input": {
+    "op": "post",
+    "from": "coordinator",
+    "body": "a@x.org x.y@fix-1 @FIX 🚀 @read + @fix !",
+    "kind": "update",
+    "to": [
+     "watch"
+    ]
+   },
+   "w": {
+    "ok": true,
+    "mentions": [
+     "watch",
+     "fix-1",
+     "fix-2",
+     "read"
+    ],
+    "wake": [
+     "watch",
+     "fix-1",
+     "fix-2",
+     "read"
+    ],
+    "heldWake": [
+     "watch",
+     "fix-1",
+     "fix-2",
+     "read"
+    ],
+    "breaker": []
+   }
+  },
+  {
+   "label": "all excluding sender / killed",
+   "input": {
+    "op": "post",
+    "from": "read",
+    "body": "@everyone @all",
+    "kind": "update"
+   },
+   "w": {
+    "ok": true,
+    "mentions": [
+     "fix-1",
+     "fix-2",
+     "watch"
+    ],
+    "wake": [
+     "fix-1",
+     "fix-2",
+     "watch"
+    ],
+    "heldWake": [
+     "fix-1",
+     "fix-2",
+     "watch"
+    ],
+    "breaker": []
+   }
+  },
+  {
+   "label": "unmentioned question",
+   "input": {
+    "op": "post",
+    "from": "read",
+    "body": "question",
+    "kind": "question"
+   },
+   "w": {
+    "ok": true,
+    "mentions": [],
+    "wake": [
+     "coordinator"
+    ],
+    "heldWake": [
+     "coordinator"
+    ],
+    "breaker": []
+   }
+  },
+  {
+   "label": "unknown explicit rejects",
+   "input": {
+    "op": "post",
+    "from": "coordinator",
+    "body": "@fake",
+    "kind": "update",
+    "to": [
+     "missing"
+    ]
+   },
+   "w": {
+    "ok": false,
+    "contains": "没有这些成员"
+   }
+  },
+  {
+   "label": "no address for punctuation match",
+   "input": {
+    "op": "post",
+    "from": "read",
+    "body": "a@fix-1 b.@fix-1 z-@fix-1 @fix_1 @xxxxxxxxxxxxxxxxxxxxxxxxx",
+    "kind": "update"
+   },
+   "w": {
+    "ok": true,
+    "mentions": [],
+    "wake": [],
+    "heldWake": [],
+    "breaker": []
+   }
+  },
+  {
+   "label": "report after merge",
+   "input": {
+    "op": "post",
+    "from": "fix-1",
+    "body": "done",
+    "kind": "result"
+   },
+   "w": {
+    "ok": true,
+    "mentions": [],
+    "wake": [
+     "watch"
+    ],
+    "heldWake": [],
+    "breaker": []
+   }
+  },
+  {
+   "label": "explicit + implicit verification",
+   "input": {
+    "op": "post",
+    "from": "fix-1",
+    "body": "ready @read",
+    "kind": "result"
+   },
+   "w": {
+    "ok": true,
+    "mentions": [
+     "read"
+    ],
+    "wake": [
+     "read",
+     "watch"
+    ],
+    "heldWake": [
+     "read"
+    ],
+    "breaker": []
+   }
+  },
+  {
+   "label": "verifier cannot wake itself",
+   "input": {
+    "op": "post",
+    "from": "watch",
+    "body": "mine",
+    "kind": "result"
+   },
+   "w": {
+    "ok": true,
+    "mentions": [],
+    "wake": [],
+    "heldWake": [],
+    "breaker": []
+   }
+  },
+  {
+   "label": "verdict always informs coordinator",
+   "input": {
+    "op": "post",
+    "from": "watch",
+    "body": "@fix-1 amend",
+    "kind": "verdict",
+    "verdict": "fail"
+   },
+   "w": {
+    "ok": true,
+    "mentions": [
+     "fix-1"
+    ],
+    "wake": [
+     "fix-1",
+     "coordinator"
+    ],
+    "heldWake": [
+     "fix-1",
+     "coordinator"
+    ],
+    "breaker": []
+   }
+  },
+  {
+   "label": "all excluded after core cap",
+   "input": {
+    "op": "post",
+    "from": "read",
+    "body": "@old @read",
+    "kind": "update"
+   },
+   "w": {
+    "ok": true,
+    "mentions": [
+     "old"
+    ],
+    "wake": [
+     "old"
+    ],
+    "heldWake": [
+     "old"
+    ],
+    "breaker": []
+   }
+  },
+  {
+   "label": "pingpong stops restart",
+   "input": {
+    "op": "post",
+    "from": "fix-2",
+    "body": "@fix-1",
+    "kind": "update",
+    "postCount": 2,
+    "posts": [
+     {
+      "seq": 1,
+      "from": "fix-2",
+      "kind": "update",
+      "verdict": "",
+      "mentions": [
+       "fix-1"
+      ]
+     },
+     {
+      "seq": 2,
+      "from": "fix-1",
+      "kind": "question",
+      "verdict": "",
+      "mentions": [
+       "fix-2"
+      ]
+     }
+    ],
+    "bounceMax": 3
+   },
+   "w": {
+    "ok": true,
+    "mentions": [
+     "fix-1"
+    ],
+    "wake": [],
+    "heldWake": [],
+    "breaker": [
+     "fix-2",
+     "fix-1"
+    ]
+   }
+  },
+  {
+   "label": "verification breaks pingpong",
+   "input": {
+    "op": "post",
+    "from": "fix-2",
+    "body": "@fix-1",
+    "kind": "update",
+    "postCount": 3,
+    "posts": [
+     {
+      "seq": 1,
+      "from": "fix-2",
+      "kind": "update",
+      "verdict": "",
+      "mentions": [
+       "fix-1"
+      ]
+     },
+     {
+      "seq": 2,
+      "from": "fix-1",
+      "kind": "question",
+      "verdict": "",
+      "mentions": [
+       "fix-2"
+      ]
+     },
+     {
+      "seq": 3,
+      "from": "watch",
+      "kind": "verdict",
+      "verdict": "pass",
+      "mentions": []
+     }
+    ],
+    "bounceMax": 2
+   },
+   "w": {
+    "ok": true,
+    "mentions": [
+     "fix-1"
+    ],
+    "wake": [
+     "fix-1"
+    ],
+    "heldWake": [
+     "fix-1"
+    ],
+    "breaker": []
+   }
+  },
+  {
+   "label": "no verifier no veto",
+   "input": {
+    "op": "finish",
+    "from": "coordinator",
+    "body": "report",
+    "postCount": 0,
+    "posts": [],
+    "members": [
+     {
+      "name": "coordinator",
+      "role": "coordinator",
+      "killed": false
+     },
+     {
+      "name": "fix-1",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "fix-2",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "read",
+      "role": "scout",
+      "killed": false
+     },
+     {
+      "name": "old",
+      "role": "worker",
+      "killed": true
+     }
+    ]
+   },
+   "w": {
+    "ok": true,
+    "mentions": [],
+    "wake": [],
+    "heldWake": [],
+    "breaker": []
+   }
+  },
+  {
+   "label": "no pass",
+   "input": {
+    "op": "finish",
+    "from": "coordinator",
+    "body": "report",
+    "postCount": 0,
+    "posts": [],
+    "members": [
+     {
+      "name": "coordinator",
+      "role": "coordinator",
+      "killed": false
+     },
+     {
+      "name": "fix-1",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "fix-2",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "watch",
+      "role": "verifier",
+      "killed": false
+     },
+     {
+      "name": "read",
+      "role": "scout",
+      "killed": false
+     },
+     {
+      "name": "old",
+      "role": "worker",
+      "killed": true
+     }
+    ]
+   },
+   "w": {
+    "ok": false,
+    "contains": "verdict=pass"
+   }
+  },
+  {
+   "label": "pass old, later result",
+   "input": {
+    "op": "finish",
+    "from": "coordinator",
+    "body": "report",
+    "postCount": 2,
+    "posts": [
+     {
+      "seq": 1,
+      "from": "watch",
+      "kind": "verdict",
+      "verdict": "pass",
+      "mentions": []
+     },
+     {
+      "seq": 2,
+      "from": "fix-1",
+      "kind": "result",
+      "verdict": "",
+      "mentions": []
+     }
+    ],
+    "members": [
+     {
+      "name": "coordinator",
+      "role": "coordinator",
+      "killed": false
+     },
+     {
+      "name": "fix-1",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "fix-2",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "watch",
+      "role": "verifier",
+      "killed": false
+     },
+     {
+      "name": "read",
+      "role": "scout",
+      "killed": false
+     },
+     {
+      "name": "old",
+      "role": "worker",
+      "killed": true
+     }
+    ]
+   },
+   "w": {
+    "ok": false,
+    "contains": "最新结果"
+   }
+  },
+  {
+   "label": "pass newer",
+   "input": {
+    "op": "finish",
+    "from": "coordinator",
+    "body": "report",
+    "postCount": 2,
+    "posts": [
+     {
+      "seq": 1,
+      "from": "fix-1",
+      "kind": "result",
+      "verdict": "",
+      "mentions": []
+     },
+     {
+      "seq": 2,
+      "from": "watch",
+      "kind": "verdict",
+      "verdict": "pass",
+      "mentions": []
+     }
+    ],
+    "members": [
+     {
+      "name": "coordinator",
+      "role": "coordinator",
+      "killed": false
+     },
+     {
+      "name": "fix-1",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "fix-2",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "watch",
+      "role": "verifier",
+      "killed": false
+     },
+     {
+      "name": "read",
+      "role": "scout",
+      "killed": false
+     },
+     {
+      "name": "old",
+      "role": "worker",
+      "killed": true
+     }
+    ]
+   },
+   "w": {
+    "ok": true,
+    "mentions": [],
+    "wake": [],
+    "heldWake": [],
+    "breaker": []
+   }
+  },
+  {
+   "label": "fail after pass",
+   "input": {
+    "op": "finish",
+    "from": "coordinator",
+    "body": "report",
+    "postCount": 2,
+    "posts": [
+     {
+      "seq": 1,
+      "from": "watch",
+      "kind": "verdict",
+      "verdict": "pass",
+      "mentions": []
+     },
+     {
+      "seq": 2,
+      "from": "watch",
+      "kind": "verdict",
+      "verdict": "fail",
+      "mentions": []
+     }
+    ],
+    "members": [
+     {
+      "name": "coordinator",
+      "role": "coordinator",
+      "killed": false
+     },
+     {
+      "name": "fix-1",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "fix-2",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "watch",
+      "role": "verifier",
+      "killed": false
+     },
+     {
+      "name": "read",
+      "role": "scout",
+      "killed": false
+     },
+     {
+      "name": "old",
+      "role": "worker",
+      "killed": true
+     }
+    ]
+   },
+   "w": {
+    "ok": false,
+    "contains": "验证未通过"
+   }
+  },
+  {
+   "label": "killed verifier pass invalid",
+   "input": {
+    "op": "finish",
+    "from": "coordinator",
+    "body": "report",
+    "postCount": 1,
+    "posts": [
+     {
+      "seq": 1,
+      "from": "checker",
+      "kind": "verdict",
+      "verdict": "pass",
+      "mentions": []
+     }
+    ],
+    "members": [
+     {
+      "name": "coordinator",
+      "role": "coordinator",
+      "killed": false
+     },
+     {
+      "name": "fix-1",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "fix-2",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "watch",
+      "role": "verifier",
+      "killed": false
+     },
+     {
+      "name": "read",
+      "role": "scout",
+      "killed": false
+     },
+     {
+      "name": "old",
+      "role": "worker",
+      "killed": true
+     },
+     {
+      "name": "checker",
+      "role": "verifier",
+      "killed": true
+     }
+    ]
+   },
+   "w": {
+    "ok": false,
+    "contains": "最新结果"
+   }
+  },
+  {
+   "label": "model cannot end without summary",
+   "input": {
+    "op": "finish",
+    "from": "coordinator",
+    "body": "",
+    "postCount": 0,
+    "posts": [],
+    "members": [
+     {
+      "name": "coordinator",
+      "role": "coordinator",
+      "killed": false
+     },
+     {
+      "name": "fix-1",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "fix-2",
+      "role": "worker",
+      "killed": false
+     },
+     {
+      "name": "watch",
+      "role": "verifier",
+      "killed": false
+     },
+     {
+      "name": "read",
+      "role": "scout",
+      "killed": false
+     },
+     {
+      "name": "old",
+      "role": "worker",
+      "killed": true
+     }
+    ]
+   },
+   "w": {
+    "ok": false,
+    "contains": "summary"
+   }
+  },
+  {
+   "label": "conflicted result never dispatches an explicitly mentioned verifier",
+   "input": {
+    "op": "post",
+    "from": "fix-1",
+    "body": "please review @watch",
+    "kind": "result"
+   },
+   "w": {
+    "ok": true,
+    "mentions": [
+     "watch"
+    ],
+    "wake": [
+     "watch"
+    ],
+    "heldWake": [],
+    "breaker": []
+   }
+  }
+ ]
+}

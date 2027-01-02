@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"agentfusion/native/internal/kernel/catalog"
 	"agentfusion/native/internal/kernel/chat"
 	"agentfusion/native/internal/kernel/messages"
 	"agentfusion/native/internal/kernel/responses"
@@ -49,6 +50,7 @@ func Route(api any) Provider {
 
 type generation struct {
 	models        map[string]Obj
+	order         []string
 	selected, key string
 }
 type UsageRecord struct {
@@ -93,7 +95,7 @@ func (g *Gateway) Replace(models []Obj, defaultID, key string) error {
 	for _, m := range models {
 		id, _ := m["id"].(string)
 		base, _ := m["baseUrl"].(string)
-		if id == "" || len(id) > 256 || !safeBase(base, key) || n.models[id] != nil || key != "" && strings.Contains(id, key) {
+		if !catalog.ValidID(id) || !safeBase(base, key) || n.models[id] != nil || key != "" && strings.Contains(id, key) {
 			return errors.New("invalid or duplicate provider catalog entry")
 		}
 		if key != "" {
@@ -113,6 +115,7 @@ func (g *Gateway) Replace(models []Obj, defaultID, key string) error {
 			return errors.New("invalid model metadata")
 		}
 		n.models[id] = v
+		n.order = append(n.order, id)
 		if n.selected == "" {
 			n.selected = id
 		}
@@ -124,6 +127,30 @@ func (g *Gateway) Replace(models []Obj, defaultID, key string) error {
 	g.active = n
 	g.mu.Unlock()
 	return nil
+}
+
+// Selected returns the active default model ID, or "" when empty.
+func (g *Gateway) Selected() string {
+	g.mu.RLock()
+	gen := g.active
+	g.mu.RUnlock()
+	if gen == nil {
+		return ""
+	}
+	return gen.selected
+}
+
+// ModelIDs returns a copy of the active model IDs in catalog order.
+func (g *Gateway) ModelIDs() []string {
+	g.mu.RLock()
+	gen := g.active
+	g.mu.RUnlock()
+	if gen == nil || len(gen.order) == 0 {
+		return nil
+	}
+	out := make([]string, len(gen.order))
+	copy(out, gen.order)
+	return out
 }
 func (g *Gateway) Stream(ctx context.Context, request Obj, emit func(Obj) error) error {
 	if request == nil || emit == nil {

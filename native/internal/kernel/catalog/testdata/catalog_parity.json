@@ -1,0 +1,2770 @@
+{
+ "_about": "M07a 模型目录离线对照共享样本。Node（tests/migration_catalog.test.mjs）与 Go（catalog_parity_test.go）读取同一份文件。want 为两端都必须满足的预期；contract-* 样本是已定位、尚未定案的差异，两端各自锁定当前行为，任何一端变化都会让测试失败。预期值不得用 Go 输出批量覆盖。requests 中的 <KEY> 代表样本密钥。",
+ "cases": [
+  {
+   "name": "fields-local-rich",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "gpt-5-mini",
+        "display_name": "GPT 5 Mini",
+        "owned_by": "openai",
+        "context_length": 400000,
+        "max_output_tokens": "64000",
+        "input": [
+         "text",
+         "image/jpeg",
+         "audio",
+         "image"
+        ]
+       },
+       {
+        "id": "vendor/claude-sonnet-4",
+        "limit": {
+         "context": 300000,
+         "output": 20000
+        }
+       },
+       {
+        "id": "qwen3-coder",
+        "capabilities": {
+         "reasoning": {
+          "supported": false
+         },
+         "tools": {
+          "supported": false
+         }
+        }
+       },
+       {
+        "model": "kimi-k2",
+        "top_provider": {
+         "max_completion_tokens": 8192
+        },
+        "modalities": {
+         "input": [
+          "text"
+         ]
+        }
+       },
+       {
+        "name": "glm-4.5",
+        "inputTokenLimit": 64000,
+        "outputTokenLimit": 4096,
+        "input_modalities": [
+         "image"
+        ]
+       },
+       {
+        "id": "text-embed-large",
+        "type": "embedding"
+       },
+       {
+        "id": "chat-off",
+        "capabilities": {
+         "completion_chat": false
+        }
+       },
+       {
+        "id": "local-embed-3"
+       },
+       {
+        "id": "hy3"
+       },
+       {
+        "id": "magpie/auto-router",
+        "owned_by": "magpie"
+       },
+       {
+        "id": "llama-4-scout",
+        "display_name": "llama-4-scout"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "gpt-5-mini",
+      "name": "GPT 5 Mini",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 400000,
+      "maxTokens": 64000,
+      "context_length": 400000,
+      "max_output_tokens": 64000,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "openai",
+      "family_label": "OpenAI",
+      "display_name": "GPT 5 Mini",
+      "owned_by": "openai",
+      "index": 0,
+      "source": "catalog"
+     },
+     {
+      "id": "vendor/claude-sonnet-4",
+      "name": "Claude Sonnet 4",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 300000,
+      "maxTokens": 20000,
+      "context_length": 300000,
+      "max_output_tokens": 20000,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "claude",
+      "family_label": "Anthropic Claude",
+      "display_name": "Claude Sonnet 4",
+      "owned_by": "vendor",
+      "index": 1,
+      "source": "catalog"
+     },
+     {
+      "id": "qwen3-coder",
+      "name": "Qwen 3 Coder",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": false,
+      "contextWindow": 131072,
+      "maxTokens": 16384,
+      "context_length": 131072,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "qwen",
+      "family_label": "Qwen 通义",
+      "display_name": "Qwen 3 Coder",
+      "owned_by": "qwen",
+      "index": 2,
+      "source": "catalog"
+     },
+     {
+      "id": "kimi-k2",
+      "name": "Kimi k2",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 256000,
+      "maxTokens": 8192,
+      "context_length": 256000,
+      "max_output_tokens": 8192,
+      "input": [
+       "text"
+      ],
+      "family": "kimi",
+      "family_label": "Kimi / Moonshot",
+      "display_name": "Kimi k2",
+      "owned_by": "kimi",
+      "index": 3,
+      "source": "catalog"
+     },
+     {
+      "id": "glm-4.5",
+      "name": "GLM 4.5",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 64000,
+      "maxTokens": 4096,
+      "context_length": 64000,
+      "max_output_tokens": 4096,
+      "input": [
+       "image"
+      ],
+      "family": "glm",
+      "family_label": "Zhipu GLM",
+      "display_name": "GLM 4.5",
+      "owned_by": "glm",
+      "index": 4,
+      "source": "catalog"
+     },
+     {
+      "id": "local-embed-3",
+      "name": "local embed 3",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "local embed 3",
+      "owned_by": "other",
+      "index": 5,
+      "source": "catalog"
+     },
+     {
+      "id": "hy3",
+      "name": "Hunyuan 3",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 192000,
+      "maxTokens": 32768,
+      "context_length": 192000,
+      "max_output_tokens": 32768,
+      "input": [
+       "text"
+      ],
+      "family": "hunyuan",
+      "family_label": "Hunyuan 混元",
+      "display_name": "Hunyuan 3",
+      "owned_by": "hunyuan",
+      "index": 6,
+      "source": "catalog"
+     },
+     {
+      "id": "magpie/auto-router",
+      "name": "auto router",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "auto router",
+      "owned_by": "magpie",
+      "index": 7,
+      "source": "catalog"
+     },
+     {
+      "id": "llama-4-scout",
+      "name": "Llama 4 scout",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "llama",
+      "family_label": "Meta Llama",
+      "display_name": "Llama 4 scout",
+      "owned_by": "llama",
+      "index": 8,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "order-dedupe-invalid-ids",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       "b-model",
+       {
+        "id": "a-model"
+       },
+       "b-model",
+       {
+        "id": " a-model "
+       },
+       {
+        "id": ""
+       },
+       {
+        "id": "has space"
+       },
+       {
+        "id": "tab\tid"
+       },
+       {
+        "id": "ctlid"
+       },
+       null,
+       7,
+       [
+        "x"
+       ],
+       {
+        "id": "c-model"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "b-model",
+      "name": "b model",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "b model",
+      "owned_by": "other",
+      "index": 0,
+      "source": "catalog"
+     },
+     {
+      "id": "a-model",
+      "name": "a model",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "a model",
+      "owned_by": "other",
+      "index": 1,
+      "source": "catalog"
+     },
+     {
+      "id": "c-model",
+      "name": "c model",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "c model",
+      "owned_by": "other",
+      "index": 2,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "id-length-ascii",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     ]
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "owned_by": "other",
+      "index": 0,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "items-envelope",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "items": [
+       {
+        "id": "mistral-large"
+       },
+       {
+        "id": "pixtral-12b"
+       },
+       {
+        "id": "magistral-medium"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "mistral-large",
+      "name": "Mistral large",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "mistral",
+      "family_label": "Mistral",
+      "display_name": "Mistral large",
+      "owned_by": "mistral",
+      "index": 0,
+      "source": "catalog"
+     },
+     {
+      "id": "pixtral-12b",
+      "name": "pixtral 12b",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "mistral",
+      "family_label": "Mistral",
+      "display_name": "pixtral 12b",
+      "owned_by": "mistral",
+      "index": 1,
+      "source": "catalog"
+     },
+     {
+      "id": "magistral-medium",
+      "name": "magistral medium",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "magistral medium",
+      "owned_by": "other",
+      "index": 2,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "deepseek-compat",
+   "provider": "deepseek",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "deepseek-v4-pro"
+       },
+       {
+        "id": "deepseek-chat"
+       },
+       {
+        "id": "deepseek-vl2"
+       },
+       {
+        "id": "deepseek-embedding"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "https://api.deepseek.com/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": [
+     {
+      "id": "deepseek-v4-pro",
+      "name": "DeepSeek v4 Pro",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 32768,
+      "context_length": 128000,
+      "max_output_tokens": 32768,
+      "input": [
+       "text"
+      ],
+      "family": "deepseek",
+      "family_label": "DeepSeek",
+      "display_name": "DeepSeek v4 Pro",
+      "owned_by": "deepseek",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": true,
+       "thinkingFormat": "deepseek"
+      },
+      "thinkingLevelMap": {
+       "minimal": "low",
+       "low": "low",
+       "medium": "high",
+       "high": "high",
+       "xhigh": "high",
+       "max": "max"
+      }
+     },
+     {
+      "id": "deepseek-chat",
+      "name": "DeepSeek Chat",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 32768,
+      "context_length": 128000,
+      "max_output_tokens": 32768,
+      "input": [
+       "text"
+      ],
+      "family": "deepseek",
+      "family_label": "DeepSeek",
+      "display_name": "DeepSeek Chat",
+      "owned_by": "deepseek",
+      "index": 1,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": false
+      }
+     },
+     {
+      "id": "deepseek-vl2",
+      "name": "DeepSeek vl2",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 32768,
+      "context_length": 128000,
+      "max_output_tokens": 32768,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "deepseek",
+      "family_label": "DeepSeek",
+      "display_name": "DeepSeek vl2",
+      "owned_by": "deepseek",
+      "index": 2,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "groq-compat",
+   "provider": "groq",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "llama-3.3-70b-versatile"
+       },
+       {
+        "id": "whisper-large-v3"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "https://api.groq.com/openai/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": [
+     {
+      "id": "llama-3.3-70b-versatile",
+      "name": "Llama 3.3 70b versatile",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://api.groq.com/openai/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "llama",
+      "family_label": "Meta Llama",
+      "display_name": "Llama 3.3 70b versatile",
+      "owned_by": "llama",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_completion_tokens",
+       "supportsReasoningEffort": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "openrouter-compat",
+   "provider": "openrouter",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "anthropic/claude-opus-4",
+        "context_length": 200000,
+        "top_provider": {
+         "max_completion_tokens": 32000
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "https://openrouter.ai/api/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": [
+     {
+      "id": "anthropic/claude-opus-4",
+      "name": "Claude Opus 4",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 200000,
+      "maxTokens": 32000,
+      "context_length": 200000,
+      "max_output_tokens": 32000,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "claude",
+      "family_label": "Anthropic Claude",
+      "display_name": "Claude Opus 4",
+      "owned_by": "anthropic",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "openai-no-compat",
+   "provider": "openai",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "gpt-4o"
+       },
+       {
+        "id": "o3"
+       },
+       {
+        "id": "dall-e-3"
+       },
+       {
+        "id": "gpt-realtime"
+       },
+       {
+        "id": "tts-1"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "https://api.openai.com/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": [
+     {
+      "id": "gpt-4o",
+      "name": "GPT 4o",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "openai",
+      "family_label": "OpenAI",
+      "display_name": "GPT 4o",
+      "owned_by": "openai",
+      "index": 0,
+      "source": "catalog"
+     },
+     {
+      "id": "o3",
+      "name": "o3",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://api.openai.com/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "o3",
+      "owned_by": "other",
+      "index": 1,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "secret-in-fields",
+   "provider": "custom",
+   "base": "https://gw.example.test/v1",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "x-fixture-secret"
+       },
+       {
+        "id": "safe-model",
+        "display_name": "name fixture-secret",
+        "owned_by": "fixture-secret-corp"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "https://gw.example.test/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": [
+     {
+      "id": "safe-model",
+      "name": "safe model",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://gw.example.test/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "safe model",
+      "owned_by": "other",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "zcode-with-key-stays-chat",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       "zcode/sonnet-4"
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": [
+     {
+      "id": "zcode/sonnet-4",
+      "name": "Sonnet 4",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 200000,
+      "maxTokens": 16384,
+      "context_length": 200000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "claude",
+      "family_label": "Anthropic Claude",
+      "display_name": "Sonnet 4",
+      "owned_by": "zcode",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "empty-catalog",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": []
+     }
+    }
+   ],
+   "want": {
+    "error": "empty",
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "all-filtered-remote",
+   "provider": "custom",
+   "base": "https://gw.example.test/v1",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "text-embedding-3"
+       },
+       {
+        "id": "rerank-v2"
+       },
+       {
+        "id": "gpt-image-1"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": "empty",
+    "requests": [
+     {
+      "url": "https://gw.example.test/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "unknown-envelope",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "result": [
+       {
+        "id": "x"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": "empty",
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "key-required",
+   "provider": "custom",
+   "base": "https://gw.example.test/v1",
+   "key": "",
+   "responses": [],
+   "want": {
+    "error": "key_required",
+    "requests": [],
+    "models": null
+   }
+  },
+  {
+   "name": "invalid-base-http-remote",
+   "provider": "custom",
+   "base": "http://gw.example.test/v1",
+   "key": "fixture-secret",
+   "responses": [],
+   "want": {
+    "error": "invalid_config",
+    "requests": [],
+    "models": null
+   }
+  },
+  {
+   "name": "invalid-base-provider-mismatch",
+   "provider": "deepseek",
+   "base": "https://gw.example.test/v1",
+   "key": "fixture-secret",
+   "responses": [],
+   "want": {
+    "error": "invalid_config",
+    "requests": [],
+    "models": null
+   }
+  },
+  {
+   "name": "invalid-key-format",
+   "provider": "custom",
+   "base": "https://gw.example.test/v1",
+   "key": "bad key",
+   "responses": [],
+   "want": {
+    "error": "invalid_config",
+    "requests": [],
+    "models": null
+   }
+  },
+  {
+   "name": "http-401",
+   "provider": "custom",
+   "base": "https://gw.example.test/v1",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 401,
+     "json": {
+      "error": "nope"
+     }
+    }
+   ],
+   "want": {
+    "error": "http_401",
+    "requests": [
+     {
+      "url": "https://gw.example.test/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "http-429",
+   "provider": "custom",
+   "base": "https://gw.example.test/v1",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 429,
+     "json": {
+      "error": "slow"
+     }
+    }
+   ],
+   "want": {
+    "error": "http_429",
+    "requests": [
+     {
+      "url": "https://gw.example.test/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "http-503",
+   "provider": "openai",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 503,
+     "text": "upstream"
+    }
+   ],
+   "want": {
+    "error": "http_503",
+    "requests": [
+     {
+      "url": "https://api.openai.com/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "gemini-401-native-fallback",
+   "provider": "gemini",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 401
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-2.5-flash",
+        "displayName": "Gemini 2.5 Flash",
+        "inputTokenLimit": 1048576,
+        "outputTokenLimit": 65536,
+        "supportedGenerationMethods": [
+         "generateContent",
+         "countTokens"
+        ]
+       },
+       {
+        "name": "models/text-embedding-004",
+        "supportedGenerationMethods": [
+         "embedContent"
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/openai/models",
+      "auth": "bearer"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models",
+      "auth": "goog"
+     }
+    ],
+    "models": [
+     {
+      "id": "gemini-2.5-flash",
+      "name": "Gemini 2.5 Flash",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 1048576,
+      "maxTokens": 65536,
+      "context_length": 1048576,
+      "max_output_tokens": 65536,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "gemini",
+      "family_label": "Google Gemini",
+      "display_name": "Gemini 2.5 Flash",
+      "owned_by": "gemini",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "gemini-native-page-fails",
+   "provider": "gemini",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": []
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-3-pro",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "p2"
+     }
+    },
+    {
+     "status": 500
+    }
+   ],
+   "want": {
+    "error": "http_500",
+    "requests": [
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/openai/models",
+      "auth": "bearer"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=p2",
+      "auth": "goog"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "gemini-500-no-fallback",
+   "provider": "gemini",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 500
+    }
+   ],
+   "want": {
+    "error": "http_500",
+    "requests": [
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/openai/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "gemini-token-contains-key",
+   "provider": "gemini",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": []
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [],
+      "nextPageToken": "t-fixture-secret"
+     }
+    }
+   ],
+   "want": {
+    "error": "pagination",
+    "requests": [
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/openai/models",
+      "auth": "bearer"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models",
+      "auth": "goog"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "gemini-page-limit",
+   "provider": "gemini",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": []
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p0",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t0"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p1",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t1"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p2",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t2"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p3",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t3"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p4",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t4"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p5",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t5"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p6",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t6"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p7",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t7"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p8",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t8"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p9",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t9"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p10",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t10"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p11",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t11"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p12",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t12"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p13",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t13"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p14",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t14"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p15",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t15"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p16",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t16"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p17",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t17"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p18",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t18"
+     }
+    },
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "name": "models/gemini-p19",
+        "supportedGenerationMethods": [
+         "generateContent"
+        ]
+       }
+      ],
+      "nextPageToken": "t19"
+     }
+    }
+   ],
+   "want": {
+    "error": "pagination",
+    "requests": [
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/openai/models",
+      "auth": "bearer"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t0",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t1",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t2",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t3",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t4",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t5",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t6",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t7",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t8",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t9",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t10",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t11",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t12",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t13",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t14",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t15",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t16",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t17",
+      "auth": "goog"
+     },
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageToken=t18",
+      "auth": "goog"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "redirect-rejected",
+   "provider": "custom",
+   "base": "https://gw.example.test/v1",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "redirect": "https://evil.example.test/models"
+    }
+   ],
+   "want": {
+    "error": "request_failed",
+    "requests": [
+     {
+      "url": "https://gw.example.test/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "network-error",
+   "provider": "custom",
+   "base": "https://gw.example.test/v1",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "throw": true
+    }
+   ],
+   "want": {
+    "error": "request_failed",
+    "requests": [
+     {
+      "url": "https://gw.example.test/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "invalid-json",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "text": "<html>"
+    }
+   ],
+   "decision": "C1 已定案（2027-01-02）：错误文案不入契约，非 JSON 响应与请求失败同属 request_failed",
+   "want": {
+    "error": "request_failed",
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "timeout",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "timeoutMs": 50,
+   "responses": [
+    {
+     "hang": true
+    }
+   ],
+   "want": {
+    "error": "timeout",
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": null
+   }
+  },
+  {
+   "name": "grok3-vision",
+   "provider": "xai",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "grok-3"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "https://api.x.ai/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": [
+     {
+      "id": "grok-3",
+      "name": "Grok 3",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://api.x.ai/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 131072,
+      "maxTokens": 16384,
+      "context_length": 131072,
+      "max_output_tokens": 16384,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "grok",
+      "family_label": "xAI Grok",
+      "display_name": "Grok 3",
+      "owned_by": "grok",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "uppercase-prefix",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "Auto/router-x"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "Auto/router-x",
+      "name": "router x",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "router x",
+      "owned_by": "Auto",
+      "index": 0,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "nonbool-capability-fallthrough",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "plain-model",
+        "reasoning": "yes",
+        "capabilities": {
+         "reasoning": {
+          "supported": true
+         },
+         "tools": {
+          "supported": false
+         }
+        },
+        "tool_call": "no"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "plain-model",
+      "name": "plain model",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": true,
+      "tool_call": false,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "plain model",
+      "owned_by": "other",
+      "index": 0,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "nonnumeric-limit",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "plain-model",
+        "context_length": "abc",
+        "contextWindow": 9000,
+        "max_output_tokens": true
+       }
+      ]
+     }
+    }
+   ],
+   "decision": "C2 已定案：上限取第一个有限正数，跳过布尔值、负数和不可解析文本",
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "plain-model",
+      "name": "plain model",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 9000,
+      "maxTokens": 16384,
+      "context_length": 9000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "plain model",
+      "owned_by": "other",
+      "index": 0,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "numeric-id",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": 123
+       },
+       {
+        "id": 0,
+        "model": "fallback-model"
+       }
+      ]
+     }
+    }
+   ],
+   "decision": "C3 已定案：只接受非空字符串 ID，按 id、model、name 取第一个字符串",
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "fallback-model",
+      "name": "fallback model",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "fallback model",
+      "owned_by": "other",
+      "index": 0,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "astral-id-length",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": [
+      "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+     ]
+    }
+   ],
+   "decision": "C4 已定案（M07b）：目录模型 ID 上限统一按 256 个 Unicode 码点计数，129 个增补平面 emoji 视为有效",
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "owned_by": "other",
+      "index": 0,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "falsy-display-name",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "plain-model",
+        "display_name": 0,
+        "displayName": "Shown Name"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "plain-model",
+      "name": "Shown Name",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "Shown Name",
+      "owned_by": "other",
+      "index": 0,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "endpoint-suffix-trimmed",
+   "provider": "deepseek",
+   "base": "https://api.deepseek.com/v1/chat/completions/",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "deepseek-v4-flash"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "https://api.deepseek.com/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": [
+     {
+      "id": "deepseek-v4-flash",
+      "name": "DeepSeek v4 Flash",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 32768,
+      "context_length": 128000,
+      "max_output_tokens": 32768,
+      "input": [
+       "text"
+      ],
+      "family": "deepseek",
+      "family_label": "DeepSeek",
+      "display_name": "DeepSeek v4 Flash",
+      "owned_by": "deepseek",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": true,
+       "thinkingFormat": "deepseek"
+      },
+      "thinkingLevelMap": {
+       "minimal": "low",
+       "low": "low",
+       "medium": "high",
+       "high": "high",
+       "xhigh": "high",
+       "max": "max"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "endpoint-gemini-v1beta",
+   "provider": "gemini",
+   "base": "https://generativelanguage.googleapis.com/v1beta",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "gemini-2.5-pro"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "https://generativelanguage.googleapis.com/v1beta/openai/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": [
+     {
+      "id": "gemini-2.5-pro",
+      "name": "Gemini 2.5 Pro",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 1000000,
+      "maxTokens": 65536,
+      "context_length": 1000000,
+      "max_output_tokens": 65536,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "gemini",
+      "family_label": "Google Gemini",
+      "display_name": "Gemini 2.5 Pro",
+      "owned_by": "gemini",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "endpoint-opencode-root",
+   "provider": "opencode",
+   "base": "https://opencode.ai/inference",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "models": [
+       {
+        "id": "big",
+        "api": {
+         "chat-completions": {
+          "base_url": "https://opencode.ai/inference/openai/v1"
+         }
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "https://opencode.ai/inference/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": [
+     {
+      "id": "big",
+      "name": "big",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://opencode.ai/inference/openai/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "big",
+      "owned_by": "other",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "endpoint-autodetect-kimi-ai",
+   "provider": "",
+   "base": "https://api.moonshot.ai/v1",
+   "key": "fixture-secret",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "kimi-k2-thinking"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "https://api.moonshot.ai/v1/models",
+      "auth": "bearer"
+     }
+    ],
+    "models": [
+     {
+      "id": "kimi-k2-thinking",
+      "name": "Kimi k2 Thinking",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "https://api.moonshot.ai/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 256000,
+      "maxTokens": 16384,
+      "context_length": 256000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text",
+       "image"
+      ],
+      "family": "kimi",
+      "family_label": "Kimi / Moonshot",
+      "display_name": "Kimi k2 Thinking",
+      "owned_by": "kimi",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "endpoint-ollama-default",
+   "provider": "ollama",
+   "base": "",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "qwen3:8b"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:11434/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "qwen3:8b",
+      "name": "Qwen 3:8b",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:11434/v1",
+      "reasoning": true,
+      "tool_call": true,
+      "contextWindow": 131072,
+      "maxTokens": 16384,
+      "context_length": 131072,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "qwen",
+      "family_label": "Qwen 通义",
+      "display_name": "Qwen 3:8b",
+      "owned_by": "qwen",
+      "index": 0,
+      "source": "catalog",
+      "compat": {
+       "supportsStore": false,
+       "supportsDeveloperRole": false,
+       "maxTokensField": "max_tokens",
+       "supportsReasoningEffort": false
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "endpoint-localhost-name",
+   "provider": "custom",
+   "base": "http://localhost:8080",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "m-1"
+       }
+      ]
+     }
+    }
+   ],
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://localhost:8080/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "m-1",
+      "name": "m 1",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://localhost:8080",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 16384,
+      "context_length": 128000,
+      "max_output_tokens": 16384,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "m 1",
+      "owned_by": "other",
+      "index": 0,
+      "source": "catalog"
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid-base-userinfo",
+   "provider": "custom",
+   "base": "https://user@gw.example.test",
+   "key": "",
+   "responses": [],
+   "want": {
+    "error": "invalid_config",
+    "requests": [],
+    "models": null
+   }
+  },
+  {
+   "name": "invalid-base-query",
+   "provider": "custom",
+   "base": "https://gw.example.test/v1?key=a",
+   "key": "fixture-secret",
+   "responses": [],
+   "want": {
+    "error": "invalid_config",
+    "requests": [],
+    "models": null
+   }
+  },
+  {
+   "name": "invalid-base-encoded-path",
+   "provider": "custom",
+   "base": "https://gw.example.test/%2Fa",
+   "key": "fixture-secret",
+   "responses": [],
+   "want": {
+    "error": "invalid_config",
+    "requests": [],
+    "models": null
+   }
+  },
+  {
+   "name": "invalid-base-opencode-path",
+   "provider": "opencode-go",
+   "base": "https://opencode.ai/inference/openai/v1",
+   "key": "fixture-secret",
+   "responses": [],
+   "want": {
+    "error": "invalid_config",
+    "requests": [],
+    "models": null
+   }
+  },
+  {
+   "name": "invalid-base-ollama-remote",
+   "provider": "ollama",
+   "base": "https://gw.example.test/v1",
+   "key": "",
+   "responses": [],
+   "want": {
+    "error": "invalid_config",
+    "requests": [],
+    "models": null
+   }
+  },
+  {
+   "name": "invalid-base-key-in-path",
+   "provider": "custom",
+   "base": "https://gw.example.test/fixture-secret",
+   "key": "fixture-secret",
+   "responses": [],
+   "want": {
+    "error": "invalid_config",
+    "requests": [],
+    "models": null
+   }
+  },
+  {
+   "name": "invalid-provider",
+   "provider": "not-a-provider",
+   "base": "",
+   "key": "fixture-secret",
+   "responses": [],
+   "want": {
+    "error": "invalid_config",
+    "requests": [],
+    "models": null
+   }
+  },
+  {
+   "name": "negative-and-infinite-limit",
+   "provider": "custom",
+   "base": "http://127.0.0.1:3425/v1",
+   "key": "",
+   "responses": [
+    {
+     "status": 200,
+     "json": {
+      "data": [
+       {
+        "id": "plain-model",
+        "context_length": -5,
+        "contextWindow": "1e999",
+        "inputTokenLimit": "0x10",
+        "limit": {
+         "context": " 7000"
+        },
+        "max_output_tokens": "-1",
+        "maxTokens": "2048.5"
+       }
+      ]
+     }
+    }
+   ],
+   "decision": "C2：负数、溢出为无穷的文本、十六进制和带空格文本都不算有效上限",
+   "want": {
+    "error": null,
+    "requests": [
+     {
+      "url": "http://127.0.0.1:3425/v1/models",
+      "auth": "none"
+     }
+    ],
+    "models": [
+     {
+      "id": "plain-model",
+      "name": "plain model",
+      "provider": "magpie",
+      "api": "openai-completions",
+      "baseUrl": "http://127.0.0.1:3425/v1",
+      "reasoning": false,
+      "tool_call": true,
+      "contextWindow": 128000,
+      "maxTokens": 2048.5,
+      "context_length": 128000,
+      "max_output_tokens": 2048.5,
+      "input": [
+       "text"
+      ],
+      "family": "other",
+      "family_label": "网关模型",
+      "display_name": "plain model",
+      "owned_by": "other",
+      "index": 0,
+      "source": "catalog"
+     }
+    ]
+   }
+  }
+ ]
+}

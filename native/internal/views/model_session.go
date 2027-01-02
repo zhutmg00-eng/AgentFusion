@@ -59,6 +59,8 @@ type SessionDetail struct {
 	// AF03 / AF04: 本轮项目改动分组与 Goal 验收清单。
 	TurnChanges   []TurnChangeGroup
 	GoalChecklist *GoalChecklistView
+	// Swarm 是本会话最新一次 /swarm 的看板（docs/SWARM.md）；没有时为 nil。
+	Swarm *SwarmView
 	// Truncated 为真表示断线后部分实时内容缺失：不要拼出伪造的完整回答。
 	Truncated bool
 }

@@ -60,6 +60,7 @@ type Config struct {
 	// Authorize is called on every mutation before execution, including again
 	// after a human decision. No authorizer means no write/foreground capability.
 	Authorize               func(context.Context, Request) bool
+	RequireFileApproval     bool
 	Approve                 func(context.Context, Request) (Decision, error)
 	Foreground              map[string]Foreground
 	BeforeWrite, AfterWrite func(context.Context, Request) error
@@ -305,7 +306,7 @@ func (x *Executor) Execute(ctx context.Context, call M) (ret M) {
 		}
 		return nil
 	}
-	if !builtin(r.Name) {
+	if !builtin(r.Name) || x.cfg.RequireFileApproval {
 		// A human decision can take minutes: never hold the gate while waiting,
 		// or every other call of the session (reads included) stalls behind it.
 		x.gate.Lock()

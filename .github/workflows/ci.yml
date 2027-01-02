@@ -11,46 +11,43 @@ permissions:
   contents: read
 
 jobs:
-  migration:
-    name: Go Kernel and Node contract checks
+  kernel-linux:
+    name: Go Kernel and cross-platform checks (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: native/go.mod
           cache-dependency-path: native/go.sum
-      - run: npm ci --no-audit --no-fund
-      - run: npm run test:migration
-        env:
-          FUSION_TEST_ROOT: /tmp/fusion-migration
+      - name: Run cross-platform Go tests and vet
+        run: |
+          go -C native test -count=1 ./internal/kernel/... ./internal/client ./internal/prefs ./internal/state ./internal/migrationhost ./internal/migrationaccept ./cmd/af-rehearse ./cmd/af-setup
+          go -C native vet ./internal/kernel/... ./internal/client ./internal/prefs ./internal/state ./internal/migrationhost ./internal/migrationaccept ./cmd/af-rehearse ./cmd/af-setup
 
-  test:
-    name: Offline tests (Node ${{ matrix.node }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [22, 24]
+  desktop-windows:
+    name: Pure Go + MyGo Windows desktop checks
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-      - name: Run offline unit tests
-        env:
-          FUSION_TEST_ROOT: /tmp/fusion-tests
-        run: npm test
+          go-version-file: native/go.mod
+          cache-dependency-path: native/go.sum
+      - name: Prepare isolated test temp directory
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP ('af-ci-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          @("TEMP=$root", "TMP=$root", "GOTMPDIR=$root") | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - run: go -C native test -count=1 -p 1 ./...
+      - run: go -C native vet ./...
+      - run: go -C native tool mygo vet ./...

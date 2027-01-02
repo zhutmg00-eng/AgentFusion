@@ -108,6 +108,9 @@ func (db *DB) DeletePilotOwned(ctx context.Context, snapshotRoot, project, id st
 				return e
 			}
 		}
+		if e = db.deleteTerminals(id); e != nil {
+			return e
+		}
 		if _, e = db.query("DELETE FROM kv WHERE k=?", pilotPrefix+id); e != nil {
 			return e
 		}

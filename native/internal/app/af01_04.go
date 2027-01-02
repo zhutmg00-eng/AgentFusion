@@ -445,7 +445,9 @@ func (c *Controller) actionSubmitFull(req views.MessageSubmit) {
 		defer c.submitting.Store(false)
 		ctx, cancel := c.reqCtx()
 		defer cancel()
-		res, err := api.SendMessageFull(ctx, sel, opts)
+		res, err := withAdmission(c, ctx, api, sel, "send:"+sel, func(ctx context.Context) (*client.SendMessageResult, error) {
+			return api.SendMessageFull(ctx, sel, opts)
+		})
 		if err != nil {
 			if vc, ok := client.ParseVisionConflict(err); ok {
 				choice := &views.VisionChoiceState{
@@ -486,6 +488,9 @@ func (c *Controller) actionSubmitFull(req views.MessageSubmit) {
 			}
 			if updated.GoalChecklist == nil && prev.GoalChecklist != nil {
 				updated.GoalChecklist = prev.GoalChecklist
+			}
+			if updated.Swarm == nil {
+				updated.Swarm = prev.Swarm
 			}
 			c.sessions[sel] = updated
 			c.mu.Unlock()

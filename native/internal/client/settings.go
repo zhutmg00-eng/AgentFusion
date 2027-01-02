@@ -306,9 +306,11 @@ func (c *Client) VerifyModel(ctx context.Context, model string) (*VerifyModelRes
 
 // ApprovalModeResult mirrors GET / PUT /api/approval/mode.
 type ApprovalModeResult struct {
-	OK    bool   `json:"ok"`
-	Mode  string `json:"mode"`
-	Error string `json:"error"`
+	ReviewUnavailable bool   `json:"review_unavailable,omitempty"`
+	ReviewModel       string `json:"review_model,omitempty"`
+	OK                bool   `json:"ok"`
+	Mode              string `json:"mode"`
+	Error             string `json:"error"`
 }
 
 // ApprovalMode performs GET /api/approval/mode.
@@ -325,13 +327,20 @@ func (c *Client) ApprovalMode(ctx context.Context) (*ApprovalModeResult, error) 
 	return &out, nil
 }
 
-// SetApprovalMode performs PUT /api/approval/mode with smart / ask / yolo.
-func (c *Client) SetApprovalMode(ctx context.Context, mode string) (*ApprovalModeResult, error) {
+// SetApprovalMode saves the mode and, for assist, an explicit reviewer.
+func (c *Client) SetApprovalMode(ctx context.Context, mode string, reviewer ...string) (*ApprovalModeResult, error) {
 	mode = strings.TrimSpace(mode)
 	if mode == "" {
 		return nil, &Error{Kind: KindInvalidRequest, Op: "PUT /api/approval/mode", Err: errors.New("审批模式不能为空")}
 	}
-	body, err := c.Do(ctx, "PUT", "/api/approval/mode", map[string]any{"mode": mode, "by": "user"})
+	payload := map[string]any{"mode": mode, "by": "user"}
+	if mode == "assist" {
+		if len(reviewer) != 1 || strings.TrimSpace(reviewer[0]) == "" {
+			return nil, &Error{Kind: KindInvalidRequest, Op: "PUT /api/approval/mode", Err: errors.New("请选择审批模型")}
+		}
+		payload["review_model"] = strings.TrimSpace(reviewer[0])
+	}
+	body, err := c.Do(ctx, "PUT", "/api/approval/mode", payload)
 	if err != nil {
 		return nil, err
 	}

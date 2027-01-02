@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"regexp"
 	"strings"
 )
 
@@ -14,8 +13,6 @@ type Selection struct { // nil = include discovered catalog. An empty non-nil li
 	DefaultID string
 	ManualID  string // separately requested manual entry; never implicitly resurrect an old provider's ID
 }
-
-var manualID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$`)
 
 // Preview never changes the active generation, even on success.
 func Preview(ctx context.Context, c catalog.Config, client *http.Client) ([]Obj, error) {
@@ -43,7 +40,7 @@ func (r *Runtime) ApplySelection(ctx context.Context, cfg catalog.Config, select
 	}
 	allowed := map[string]bool{}
 	for _, id := range selection.RetainIDs {
-		if !manualID.MatchString(id) {
+		if !catalog.ValidID(id) {
 			return errors.New("invalid retained model id")
 		}
 		allowed[id] = true
@@ -63,7 +60,7 @@ func (r *Runtime) ApplySelection(ctx context.Context, cfg catalog.Config, select
 		}
 	}
 	if id := selection.ManualID; id != "" && !included[id] {
-		if !manualID.MatchString(id) || c.Key != "" && strings.Contains(id, c.Key) {
+		if !catalog.ValidManualID(id) || c.Key != "" && strings.Contains(id, c.Key) {
 			return errors.New("invalid manual model")
 		}
 		m, e := catalog.Manual(c, id)

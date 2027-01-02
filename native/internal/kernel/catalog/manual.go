@@ -3,11 +3,8 @@ package catalog
 import (
 	"errors"
 	"net/url"
-	"regexp"
 	"strings"
 )
-
-var manual = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,199}$`)
 
 func Manual(config Config, id string) (Obj, error) {
 	cfg, e := Normalize(config)
@@ -15,7 +12,7 @@ func Manual(config Config, id string) (Obj, error) {
 		return nil, e
 	}
 	u, _ := url.Parse(cfg.Base)
-	if !manual.MatchString(id) || cfg.Key != "" && strings.Contains(id, cfg.Key) || cfg.Key == "" && !loop(u) {
+	if !ValidManualID(id) || cfg.Key != "" && strings.Contains(id, cfg.Key) || cfg.Key == "" && !loop(u) {
 		return nil, errors.New("invalid manual registration")
 	}
 	if strings.HasPrefix(cfg.Provider, "opencode") {

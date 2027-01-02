@@ -69,7 +69,7 @@ func (v *Server) AttachLegacyCopy(scopes map[string]string) error {
 	}
 	ls := &legacyCatalog{db: db}
 	for sid, pid := range scopes {
-		if !validID.MatchString(sid) || !validID.MatchString(pid) || sid == "" || pid == "pilot-project" || v.records[sid].ID != "" {
+		if !validID.MatchString(sid) || !validID.MatchString(pid) || sid == "" || v.projectRoot(pid) != "" || v.records[sid].ID != "" {
 			db.Close()
 			return errors.New("ambiguous legacy scope")
 		}
@@ -89,22 +89,24 @@ func (v *Server) AttachLegacyCopy(scopes map[string]string) error {
 func (v *Server) snapshotRoot() string { return filepath.Join(v.root, "harness", "artifacts") }
 func (v *Server) scopesOf(sid string) ([]assetScope, error) {
 	ls := []assetScope{}
-	rows, e := v.db.ListPilotArtifacts("pilot-project")
-	if e != nil {
-		return nil, e
-	}
-	seen := map[string]bool{}
-	for _, m := range rows {
-		id := s(m["session_id"])
-		if id == "" || seen[id] || (sid != "" && sid != id) {
-			continue
+	for _, proj := range v.projectList() {
+		rows, e := v.db.ListPilotArtifacts(proj.ID)
+		if e != nil {
+			return nil, e
 		}
-		seen[id] = true
-		title := ""
-		if r, ok := v.records[id]; ok {
-			title = r.Title
+		seen := map[string]bool{}
+		for _, m := range rows {
+			id := s(m["session_id"])
+			if id == "" || seen[id] || (sid != "" && sid != id) {
+				continue
+			}
+			seen[id] = true
+			title := ""
+			if r, ok := v.records[id]; ok {
+				title = r.Title
+			}
+			ls = append(ls, assetScope{id, proj.ID, title, v.projectName(proj.ID), v.snapshotRoot(), v.db, false})
 		}
-		ls = append(ls, assetScope{id, "pilot-project", title, "迁移试用项目", v.snapshotRoot(), v.db, false})
 	}
 	if v.legacy != nil {
 		for _, a := range v.legacy.scopes {
@@ -249,7 +251,7 @@ func (v *Server) commitFile(ctx context.Context, r *record, f *file, tid, callID
 		return errors.New("不支持或不合格的文本交付：请勿把草稿、占位或二进制伪装为成果")
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(f.Content)))
-	d := persistence.Delivery{ArtifactID: f.Artifact, ProjectID: r.Project, ProjectRoot: v.workspace, ProjectName: "迁移试用项目", SessionTitle: r.Title, SessionPreset: r.Preset, SessionID: r.ID, FileID: f.ID, Path: f.Name, Title: f.Name, Type: artifactType(f.Name), Source: "agent", At: f.Updated, TurnID: tid, EventKind: "deliver", EventKey: r.ID + ":" + tid + ":" + callID, ExpectedVersion: int64(f.Version)}
+	d := persistence.Delivery{ArtifactID: f.Artifact, ProjectID: r.Project, ProjectRoot: v.projectRoot(r.Project), ProjectName: v.projectName(r.Project), SessionTitle: r.Title, SessionPreset: r.Preset, SessionID: r.ID, FileID: f.ID, Path: f.Name, Title: f.Name, Type: artifactType(f.Name), Source: "agent", At: f.Updated, TurnID: tid, EventKind: "deliver", EventKey: r.ID + ":" + tid + ":" + callID, ExpectedVersion: int64(f.Version)}
 	out, e := v.db.CommitPilotDelivery(ctx, v.snapshotRoot(), d, []byte(f.Content), func(x persistence.DeliveryResult) (json.RawMessage, error) {
 		if x.Version < 1 {
 			return nil, errors.New("invalid committed version")
@@ -366,8 +368,17 @@ func (v *Server) serveArtifacts(w http.ResponseWriter, r *http.Request, p []stri
 				fail(w, bad(404, "file not found"))
 				return
 			}
+			if im, ok := findImage(rec, p[4]); ok {
+				data, valid := imageBytes(rec, im)
+				if !valid {
+					fail(w, bad(409, "图片内容不匹配"))
+					return
+				}
+				bytesOut(w, im.Name, data, len(p) == 5)
+				return
+			}
 			if f, yes := findInput(rec, p[4]); yes {
-				bytesOut(w, path.Base(f.Path), []byte(f.Content), len(p) == 5)
+				bytesOut(w, path.Base(f.Path), f.bytes(), len(p) == 5)
 				return
 			}
 			for _, f := range rec.Files {
@@ -391,7 +402,7 @@ func (v *Server) serveArtifacts(w http.ResponseWriter, r *http.Request, p []stri
 		return
 	}
 	if pid != "" {
-		found := pid == "pilot-project"
+		found := v.projectRoot(pid) != ""
 		if v.legacy != nil {
 			for _, a := range v.legacy.scopes {
 				if a.pid == pid {
@@ -430,7 +441,7 @@ func (v *Server) serveArtifacts(w http.ResponseWriter, r *http.Request, p []stri
 		needle := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 		typ := r.URL.Query().Get("type")
 		arr := []M{}
-		name := "迁移试用项目"
+		name := v.projectName(pid)
 		for _, a := range assets {
 			name = a.a.project
 			if a.head["status"] != "active" || typ != "" && a.head["type"] != typ || !strings.Contains(strings.ToLower(s(a.head["title"])+"\n"+s(a.head["path"])), needle) {

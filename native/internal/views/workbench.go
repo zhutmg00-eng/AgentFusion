@@ -67,6 +67,11 @@ func mainLayer(m *Model, a Actions, panels panelLayout) {
 	{
 		ui.ZStack().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch), s.Justify(s.Start)).Children(func() {
 			centerOrPage(m, a, panels.compact)
+			components.Drawer(func() bool { return hasSession.Get() && panels.drawer.Get() && m.SwarmOpen() }, components.DrawerOptions{
+				Width: SwarmPaneWidth, Label: "Swarm 看板抽屉",
+			}, func() {
+				swarmPane(m, a, s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent))
+			})
 			// 窄屏检查器抽屉：贴在中栏右侧，不占中栏的布局宽度；自右滑入、淡入（减少动效时原地淡入）。
 			// 标题栏开关始终可达，抽屉内也提供关闭入口。
 			components.Drawer(func() bool { return hasSession.Get() && panels.drawer.Get() && m.InspectorOpen.Get() }, components.DrawerOptions{
@@ -81,9 +86,15 @@ func mainLayer(m *Model, a Actions, panels panelLayout) {
 			})
 		})
 
-		ui.Show(func() bool { return hasSession.Get() && !panels.drawer.Get() && panels.inspectorVisible(m) }, func() {
+		// Swarm 看板打开时占用右栏（比检查器宽）；窄屏时以抽屉出现。
+		ui.Show(func() bool { return hasSession.Get() && !panels.drawer.Get() && m.SwarmOpen() }, func() {
 			verticalRule()
-			inspector(m, a, s.Width(components.InspectorWidth), s.Height(s.Fill))
+			swarmPane(m, a, s.Width(SwarmPaneWidth), s.Height(s.Fill))
+		}, func() {
+			ui.Show(func() bool { return hasSession.Get() && !panels.drawer.Get() && panels.inspectorVisible(m) }, func() {
+				verticalRule()
+				inspector(m, a, s.Width(components.InspectorWidth), s.Height(s.Fill))
+			})
 		})
 	}
 }
@@ -135,6 +146,7 @@ func center(m *Model, a Actions, compact *ui.Signal[bool]) {
 					})
 					sessionFeedbackBanners(m, a)
 					chatTimeline(m, a)
+					swarmStrip(m, a)       // Swarm 概览：成员、状态与「打开看板」（docs/SWARM.md）
 					sessionRecapCard(m, a) // 会话回顾：最近消息与输入框之间（审批与失败提示在下方审批条之前优先）
 					askBar(m, a)           // 等用户回答（06-interactive-paradigms.md §1）：模型在等，置于审批条上方
 					approvalBar(m, a)

@@ -109,6 +109,8 @@ func (c *Controller) loadSettingsSnapshot(ctx context.Context, api API, syncForm
 			st.ApprovalError = friendlyError(apErr)
 		} else if apResp != nil && apResp.Mode != "" {
 			st.ApprovalMode = apResp.Mode
+			st.ApprovalReviewer = apResp.ReviewModel
+			st.ReviewUnavailable = apResp.ReviewUnavailable
 		}
 		if hResp != nil {
 			applyHealthAbout(st, hResp)
@@ -379,8 +381,9 @@ func (c *Controller) actionSelectModel(modelID string) {
 	}()
 }
 
-// actionSetApprovalMode updates PUT /api/approval/mode (smart / ask / yolo).
+// actionSetApprovalMode updates PUT /api/approval/mode.
 func (c *Controller) actionSetApprovalMode(mode string) {
+	reviewer := c.model.SettingsReviewer.Peek()
 	mode = strings.TrimSpace(mode)
 	if mode == "" {
 		return
@@ -403,7 +406,7 @@ func (c *Controller) actionSetApprovalMode(mode string) {
 	go func() {
 		ctx, cancel := c.reqCtx()
 		defer cancel()
-		res, err := api.SetApprovalMode(ctx, mode)
+		res, err := api.SetApprovalMode(ctx, mode, reviewer)
 		if err != nil {
 			c.updateSettingsState(func(st *views.SettingsState) {
 				st.SavingApproval = false
@@ -426,7 +429,12 @@ func (c *Controller) actionSetApprovalMode(mode string) {
 			st.SavingApproval = false
 			st.ApprovalError = ""
 			st.ApprovalMode = res.Mode
+			st.ApprovalReviewer = res.ReviewModel
+			st.ReviewUnavailable = res.ReviewUnavailable
 			st.ApprovalNotice = "审批模式已生效：" + res.Mode + "。"
+			if res.Mode == "assist" {
+				st.ApprovalNotice = "已启用帮我批准，审批模型为 " + res.ReviewModel + "。"
+			}
 		}, false)
 	}()
 }
@@ -672,6 +680,8 @@ func applyHealthAbout(st *views.SettingsState, h *client.Health) {
 		st.Version = h.Version
 	}
 	st.ModelTransport = h.Gateway.ModelTransport
+	st.CatalogTransport = h.Gateway.CatalogTransport
+	st.SessionCompute = h.Gateway.SessionCompute
 	if h.Kernel != "" {
 		st.Kernel = h.Kernel
 	}

@@ -281,6 +281,11 @@ func (c *Client) NewRequest(ctx context.Context, method, path string, payload an
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
+	if path == "/api/sessions" || strings.HasSuffix(path, "/messages") {
+		if id, _ := ctx.Value(admissionKey{}).(string); method == "POST" && id != "" {
+			req.Header.Set("X-AF-Admission", id)
+		}
+	}
 	// DESKTOP_PROTOCOL.md §4: the desktop gate rejects any Origin header, so the
 	// loopback client never sends one, and it authenticates every request.
 	if c.Token != "" {

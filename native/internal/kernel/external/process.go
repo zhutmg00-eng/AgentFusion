@@ -47,8 +47,7 @@ type wireResult struct {
 
 const maxReply = 4 << 20
 
-// NewProcess launches a trusted bootstrap that must read stdin before spawning
-// any descendants. Never populate Program, Args, Dir, Env from model input.
+// NewProcess starts a trusted program under process tree containment. Never populate Program, Args, Dir, Env from model input.
 // The child inherits no caller secrets, proxy settings, NODE_OPTIONS or PATH.
 func NewProcess(ctx context.Context, spec ProcessSpec) (Worker, error) {
 	if ctx == nil || !filepath.IsAbs(spec.Program) || !filepath.IsAbs(spec.Dir) {
@@ -91,7 +90,7 @@ func NewProcess(ctx context.Context, spec ProcessSpec) (Worker, error) {
 		return nil, e
 	}
 	cmd.Stdout = w
-	cmd.Stderr = io.Discard
+	cmd.Stderr = nil // os.DevNull; no io.Copy goroutine held open by descendants
 	if e = cmd.Start(); e != nil {
 		in.Close()
 		r.Close()
@@ -132,14 +131,31 @@ func readLimited(r *bufio.Reader) ([]byte, error) {
 	}
 }
 func (p *lineWorker) Call(ctx context.Context, in Invocation) (json.RawMessage, error) {
+	encoded, e := json.Marshal(packet{1, in})
+	if e != nil {
+		return nil, ErrProtocol
+	}
+	return p.exchange(ctx, func() (json.RawMessage, error) {
+		if _, e := p.in.Write(append(encoded, '\n')); e != nil {
+			return nil, ErrUnavailable
+		}
+		b, e := readLimited(p.reader)
+		var r wireResult
+		if e != nil || json.Unmarshal(b, &r) != nil || r.V != 1 || r.ID != in.ID || !json.Valid(r.Result) && r.OK {
+			return nil, ErrProtocol
+		}
+		if !r.OK {
+			return nil, errors.New("external tool failed")
+		}
+		return r.Result, nil
+	})
+}
+
+func (p *lineWorker) exchange(ctx context.Context, send func() (json.RawMessage, error)) (json.RawMessage, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e := ctx.Err(); e != nil {
 		return nil, e
-	}
-	encoded, e := json.Marshal(packet{1, in})
-	if e != nil {
-		return nil, ErrProtocol
 	}
 	type answer struct {
 		v json.RawMessage
@@ -147,26 +163,8 @@ func (p *lineWorker) Call(ctx context.Context, in Invocation) (json.RawMessage, 
 	}
 	ch := make(chan answer, 1)
 	go func() {
-		_, e := p.in.Write(append(encoded, '\n'))
-		if e != nil {
-			ch <- answer{nil, ErrUnavailable}
-			return
-		}
-		b, e := readLimited(p.reader)
-		var r wireResult
-		if e != nil || json.Unmarshal(b, &r) != nil || r.V != 1 || r.ID != in.ID {
-			ch <- answer{nil, ErrProtocol}
-			return
-		}
-		if !r.OK {
-			ch <- answer{nil, errors.New("external tool failed")}
-			return
-		}
-		if !json.Valid(r.Result) {
-			ch <- answer{nil, ErrProtocol}
-			return
-		}
-		ch <- answer{r.Result, nil}
+		v, e := send()
+		ch <- answer{v, e}
 	}()
 	select {
 	case a := <-ch:
@@ -178,13 +176,10 @@ func (p *lineWorker) Call(ctx context.Context, in Invocation) (json.RawMessage, 
 }
 func (p *lineWorker) Close() error {
 	p.once.Do(func() {
-		_ = p.in.Close()
-		select {
-		case <-p.exited:
-		case <-time.After(350 * time.Millisecond):
-		}
-		// Always close containment, even after clean parent exit, to reap orphans.
+		// Stop the entire tree before closing pipes. A blocked Windows
+		// WriteFile must not hold the emergency stop hostage.
 		ce := p.contain()
+		_ = p.in.Close()
 		_ = p.out.Close()
 		select {
 		case <-p.exited:

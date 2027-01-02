@@ -33,11 +33,18 @@ type Health struct {
 
 // GatewayHealth is the nested gateway block of /api/health.
 type GatewayHealth struct {
-	ModelTransport string `json:"model_transport"`
-	OK             bool   `json:"ok"`
-	URL            string `json:"url"`
-	Models         int    `json:"models"`
-	Error          string `json:"error"`
+	AdmissionProtocol  int                       `json:"admission_protocol"`
+	SessionCompute     string                    `json:"session_compute"`
+	SessionOps         []string                  `json:"session_compute_ops"`
+	ComputeLanes       map[string]map[string]int `json:"session_compute_lanes"`
+	ComputeCalls       map[string]int            `json:"session_compute_calls"`
+	FailedComputeCalls map[string]int            `json:"session_compute_failed"`
+	ModelTransport     string                    `json:"model_transport"`
+	CatalogTransport   string                    `json:"catalog_transport"`
+	OK                 bool                      `json:"ok"`
+	URL                string                    `json:"url"`
+	Models             int                       `json:"models"`
+	Error              string                    `json:"error"`
 }
 
 // Health performs GET /api/health. A 200 only proves the HTTP service is up:
@@ -157,6 +164,7 @@ type Session struct {
 	TurnChanges       []TurnChangeRecord `json:"turn_changes,omitempty"`
 	GoalProgress      *GoalProgress      `json:"goal_progress,omitempty"`
 	GoalChecklist     *GoalChecklist     `json:"goal_checklist,omitempty"`
+	Swarm             *Swarm             `json:"swarm,omitempty"`
 	Usage             json.RawMessage    `json:"usage"`
 	Settings          json.RawMessage    `json:"settings"`
 	Subagents         json.RawMessage    `json:"subagents"`

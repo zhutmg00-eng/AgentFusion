@@ -211,6 +211,8 @@ func blockTokens(content any) int {
 		switch b["type"] {
 		case "text":
 			n += EstimateTokens(jsString(b["text"]))
+		case scopedImage:
+			n += int(number(b["cost"]))
 		case "image":
 			n += imageTokens(b)
 		}
@@ -218,6 +220,9 @@ func blockTokens(content any) int {
 	return n
 }
 func EstimateMessageTokens(m Object) int {
+	if v, ok := m[factsKey].(rowViews); ok {
+		return v.costs[v.index]
+	}
 	c := m["content"]
 	switch m["role"] {
 	case "user", "system":
@@ -249,6 +254,11 @@ func EstimateRequestTokens(system string, msgs Messages, tools []any) int {
 	n := EstimateTokens(system)
 	for _, m := range msgs {
 		n += EstimateMessageTokens(m)
+	}
+	if len(tools) == 1 {
+		if v, ok := tools[0].(ownedHeader); ok {
+			return n + int(v)
+		}
 	}
 	if len(tools) > 0 {
 		n += jsonTokens(tools) + len(tools)*8

@@ -278,7 +278,9 @@ func approvalPage(m *Model, ap Approval, a Actions) {
 				}
 				ui.Spacer()
 				components.SubtleButton("拒绝", decide(DecideDeny))
-				if !ap.OnceOnly {
+				if ap.Tool == "browser_read_pages" && !ap.OnceOnly {
+					components.SubtleButton("本会话允许", decide(DecideApproveSession))
+				} else if !ap.OnceOnly {
 					components.SubtleButton("本会话允许", decide(DecideApproveSession))
 					components.SubtleButton("永久允许…", func() {
 						copied := ap

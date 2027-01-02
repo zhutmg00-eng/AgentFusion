@@ -37,8 +37,11 @@ type Actions struct {
 	OnOpenDiff func(turnID, entryID string)
 	// OnRevalidateGoal 把某条 Goal 验收标准标记为过期需重新验证（AF04）。
 	OnRevalidateGoal func(criterionID string)
+	// OnRestoreSwarm 还原最近一次分稿模式 swarm 改动过的项目文件（docs/SWARM.md）。
+	OnRestoreSwarm func()
 	// OnStop 停止当前回合（需要从快照取得 turn_id，由入口决定）。
-	OnStop func()
+	OnStop            func()
+	OnCancelAdmission func(attempt string)
 	// OnAccept 验收当前会话。
 	OnAccept func()
 	// OnDeleteSession 确认删除某个会话（DELETE /api/sessions/:id）。

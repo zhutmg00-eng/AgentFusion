@@ -88,7 +88,7 @@ func TestArtifactsGalleryBackfill(t *testing.T) {
 	defer srv.Close()
 
 	c := New(Options{
-		DataRoot: makeNonCTempDir(t, "go-gallery"),
+		DataRoot: t.TempDir(),
 		Launch: func(ctx context.Context) (*Service, error) {
 			return &Service{BaseURL: srv.URL, Token: token, Done: make(chan struct{})}, nil
 		},

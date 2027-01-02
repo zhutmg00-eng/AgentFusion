@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"sync"
@@ -57,6 +56,13 @@ type Runner struct {
 	Stream  StreamFunc
 	Execute BatchFunc
 	Prepare PrepareFunc
+	// Surface is a trusted per-step callback. It can reflect a just-invoked
+	// skill or tightened session permissions, but does not grant execution.
+	Surface func(context.Context, Scope) (StepSurface, error)
+	// Hooks observe step boundaries; BeforeModel may advance the owner's
+	// journal. They are advisory, never approve tools, and are not replayed.
+	BeforeModel func(context.Context, BeforeModelStep) error
+	AfterStep   func(context.Context, AfterModelStep) error
 	// Optional early validation of the new user message, before persisting it.
 	ValidateInput                                                     func(Object) error
 	ModelID, SessionID, Cwd, System, ThinkingLevel, FinalReportPrompt string
@@ -82,7 +88,7 @@ func (r *Runner) clock() time.Time {
 func (r *Runner) Abort(reason string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.abort == nil {
+	if r.abort == nil || r.steerClosed {
 		return false
 	}
 	if reason == "" {
@@ -240,48 +246,4 @@ func announced(s string) bool {
 		last = clauses[len(clauses)-1]
 	}
 	return announce.MatchString(strings.TrimSpace(last))
-}
-func prepareBatch(msg Object, turnID string, step int) ([]any, []Object, error) {
-	content, calls := []any{}, []Object{}
-	ids := map[string]bool{}
-	for _, x := range blocks(msg["content"]) {
-		b := obj(x)
-		if b["type"] != "tool_call" {
-			content = append(content, x)
-			continue
-		}
-		if msg["stopReason"] == "length" {
-			return nil, nil, errors.New("工具调用被截断")
-		}
-		if len(calls) >= 32 {
-			return nil, nil, errors.New("单步工具调用超过 32 个")
-		}
-		id := strings.TrimSpace(str(b["id"]))
-		if id == "" {
-			id = fmt.Sprintf("call_%s_%d_%d", turnID, step, len(calls))
-		}
-		if ids[id] {
-			return nil, nil, errors.New("工具调用 ID 重复")
-		}
-		ids[id] = true
-		name := strings.TrimSpace(str(b["name"]))
-		if name == "" {
-			return nil, nil, errors.New("缺少工具名")
-		}
-		a := obj(b["args"])
-		if _, exists := b["args"]; !exists {
-			a = Object{}
-		}
-		if a == nil || str(b["argumentsError"]) != "" {
-			return nil, nil, fmt.Errorf("第 %d 个工具 %s 的参数必须是完整的 JSON 对象", len(calls)+1, capText(name, 80))
-		}
-		call := copyObj(b)
-		call["id"], call["name"], call["args"] = id, name, a
-		calls = append(calls, Object{"id": id, "name": name, "args": a})
-		content = append(content, call)
-	}
-	if len(calls) == 0 && msg["stopReason"] == "tool_calls" {
-		return nil, nil, errors.New("模型没有返回完整的工具调用")
-	}
-	return content, calls, nil
 }

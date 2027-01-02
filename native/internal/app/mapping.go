@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -481,6 +482,23 @@ func summarizeApprovalInput(raw json.RawMessage) (target, detail string) {
 			break
 		}
 	}
+	if urls, ok := body["urls"].([]any); ok {
+		var hosts []string
+		seen := make(map[string]bool)
+		for _, value := range urls {
+			if rawURL, ok := value.(string); ok {
+				if parsed, err := url.Parse(rawURL); err == nil && !seen[parsed.Hostname()] {
+					hosts = append(hosts, parsed.Hostname())
+					seen[parsed.Hostname()] = true
+				}
+			}
+		}
+		target = fmt.Sprintf("%d 个网页 · %s", len(urls), strings.Join(hosts, "、"))
+		detail, err := json.MarshalIndent(body, "", "  ")
+		if err == nil {
+			return target, string(detail)
+		}
+	}
 	compact, err := json.Marshal(body)
 	if err != nil {
 		return target, ""
@@ -584,6 +602,12 @@ func detailSignature(d *views.SessionDetail) string {
 		fmt.Fprintf(&sb, "gc:%s|%t|%s|%d|%d|", gc.ContractStatus, gc.PlanDraftOnly, gc.Label, gc.Stale, len(gc.Items))
 		for _, it := range gc.Items {
 			fmt.Fprintf(&sb, "gi:%s|%s|%t|%s|%d;", it.ID, it.Status, it.Stale, it.Reason, len(it.Evidence))
+		}
+	}
+	if sw := d.Swarm; sw != nil {
+		fmt.Fprintf(&sb, "sw:%s|%s|%d|%d|", sw.ID, sw.Status, sw.PostCount, len(sw.Posts))
+		for _, m := range sw.Members {
+			fmt.Fprintf(&sb, "sm:%s|%s|%s|%d;", m.Name, m.State, m.Activity, m.Turns)
 		}
 	}
 	for _, q := range d.Asks {

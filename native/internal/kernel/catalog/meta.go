@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -25,7 +26,7 @@ var families = []struct {
 	{"doubao", "Doubao 豆包", 128000, 16384, rx("(?:^|/|-)(?:doubao|seed)"), rx("vision|vl|1\\.5-pro|1\\.6"), rx("thinking|1\\.6|seed")},
 	{"llama", "Meta Llama", 128000, 16384, rx("(?:^|/|-)llama"), rx("vision|llama-4"), rx("reasoning")},
 	{"mistral", "Mistral", 128000, 16384, rx("(?:^|/|-)(?:mistral|mixtral|codestral|pixtral|devstral)"), rx("pixtral"), rx("magistral")},
-	{"grok", "xAI Grok", 131072, 16384, rx("(?:^|/|-)grok"), rx("vision|grok-2|grok-4"), rx("grok-3|grok-4|mini|thinking")},
+	{"grok", "xAI Grok", 131072, 16384, rx("(?:^|/|-)grok"), rx("vision|grok-2|grok-3|grok-4"), rx("grok-3|grok-4|mini|thinking")},
 }
 var fallbackVision = rx(`vision|vl\b|multimodal`)
 var fallbackReason = rx("reason|r1|thinking|o1|o3|o4")
@@ -47,6 +48,43 @@ func pretty(id string) string {
 	n = part.ReplaceAllStringFunc(n, func(k string) string { return strings.ToUpper(k[:1]) + strings.ToLower(k[1:]) })
 	return strings.Join(strings.Fields(n), " ")
 }
+
+// firstBool mirrors the Node catalog: each source counts only when it is a
+// real boolean, so a malformed earlier field falls through to the next one.
+func firstBool(xs ...any) (bool, bool) {
+	for _, x := range xs {
+		if b, ok := x.(bool); ok {
+			return b, true
+		}
+	}
+	return false, false
+}
+
+// truthy mirrors JavaScript's a || b || c: false, 0 and "" are skipped, while
+// any other value ends the search even when it is not a string.
+func truthy(xs ...any) any {
+	for _, x := range xs {
+		switch v := x.(type) {
+		case nil:
+		case bool:
+			if v {
+				return x
+			}
+		case float64:
+			if v != 0 && v == v {
+				return x
+			}
+		case string:
+			if v != "" {
+				return x
+			}
+		default:
+			return x
+		}
+	}
+	return nil
+}
+
 func num(v any) float64 {
 	switch n := v.(type) {
 	case float64:
@@ -57,9 +95,13 @@ func num(v any) float64 {
 	}
 	return 0
 }
+
+// picknum returns the first finite positive number among vals (C2 in
+// docs/go-migration/M07a.md); booleans, negatives and unparsable text are
+// skipped, and the family default applies when none qualifies.
 func picknum(def int, vals ...any) float64 {
 	for _, v := range vals {
-		if n := num(v); n != 0 {
+		if n := num(v); n > 0 && !math.IsInf(n, 0) && !math.IsNaN(n) {
 			return n
 		}
 	}
@@ -73,7 +115,7 @@ func metadata(id string, m Obj, key string) Obj {
 		}
 		return x
 	}
-	dn := strings.TrimSpace(safe(first(m["display_name"], m["displayName"], m["name"])))
+	dn := strings.TrimSpace(safe(truthy(m["display_name"], m["displayName"], m["name"])))
 	owner := safe(m["owned_by"])
 	hay := id + " " + dn + " " + owner
 	family, label := "other", "网关模型"
@@ -81,8 +123,10 @@ func metadata(id string, m Obj, key string) Obj {
 	if !hasSlash {
 		prefix = ""
 	}
-	if prefix != "" && prefix != "auto" && prefix != "default" && prefix != "magpie" && prefix != "local" {
-		family = strings.ToLower(prefix)
+	switch lp := strings.ToLower(prefix); lp {
+	case "", "auto", "default", "magpie", "local":
+	default:
+		family = lp
 	}
 	if owner != "" && strings.ToLower(owner) != "magpie" && strings.ToLower(owner) != "auto" {
 		label = owner
@@ -99,11 +143,11 @@ func metadata(id string, m Obj, key string) Obj {
 		}
 	}
 	cap := asmap(m["capabilities"])
-	if x, ok := first(m["reasoning"], asmap(cap["reasoning"])["supported"]).(bool); ok {
+	if x, ok := firstBool(m["reasoning"], asmap(cap["reasoning"])["supported"]); ok {
 		reason = x
 	}
 	tool := true
-	if x, ok := first(m["tool_call"], asmap(cap["tools"])["supported"]).(bool); ok {
+	if x, ok := firstBool(m["tool_call"], asmap(cap["tools"])["supported"]); ok {
 		tool = x
 	}
 	inputs := []string{}
