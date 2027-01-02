@@ -182,6 +182,7 @@ func (v *Server) contextPolicy(sid, tid string, model M) (func(M) error, turn.Pr
 			if e != nil {
 				return errors.New("summary budget reservation failed")
 			}
+			v.emitActivity(sid, tid, "compacting", nil)
 			return v.gw.Stream(c, raw, emit)
 		}
 		summarize := cv.NewGatewaySummarizer(grantedStream, summaryModel, b, cv.PageLimits{MaxTranscriptChars: opts.TranscriptChars})

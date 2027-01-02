@@ -69,8 +69,10 @@ func FoldRow(open *ui.Signal[bool], label string, summary func() string, onExpan
 type StepProps struct {
 	// Label 是可访问名，也是显示的标题（例如「运行 python check_release.py」）。
 	Label string
-	// Target 是标题后的弱色摘要（参数、目标、思考首句）。
+	// Target 是标题后的弱色摘要（参数、目标、思考摘要）。
 	Target string
+	// TargetFn 是实时动态摘要（如流式思考的最新一行）；非 nil 时走细粒度信号更新，不重建整行。
+	TargetFn func() string
 	// Italic 让 Target 用斜体（思考摘要）。
 	Italic bool
 	Icon   IconName
@@ -79,8 +81,10 @@ type StepProps struct {
 	Status string
 	// Time 是步骤耗时（行尾灰色等宽）。
 	Time string
-	Head bool
-	Tail bool
+	// TimeFn 是实时动态耗时/字数（非 nil 时走信号更新，不重建整行）。
+	TimeFn func() string
+	Head   bool
+	Tail   bool
 	// Reveal 为真时整行淡入（刚展开的折叠阶段）。
 	Reveal bool
 	// OnExpand 在详情展开时调用：跟随最新输出的列表据此暂停跟随，
@@ -111,16 +115,31 @@ var (
 // （detail 只在展开时创建）。
 func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 	row := RailRow(RailOpts{Gap: 2}, func() {
+		watchExpand(open, p.OnExpand)
 		parts := ui.CollapsibleBase(open)
+		hasTarget := p.Target != "" || p.TargetFn != nil
+		hasTime := p.Time != "" || p.TimeFn != nil
 		// 只有标题的行（「已思考 3 秒」）不撑满整行：箭头紧跟在文字后面，与合并行一致。
 		trig := stepTrigger
-		if p.Target == "" && p.Status == "" && p.Time == "" {
+		if !hasTarget && p.Status == "" && !hasTime {
 			trig = stepTriggerBare
 		}
 		parts.Trigger.Label(p.Label).Style(trig).Children(func() {
 			Icon(p.Icon, IconSm+2, MetaColor)
-			ui.Text(p.Label).Tooltip(p.Label).Unselectable().Style(stepLabel, s.Shrink(1), s.SingleLine(true), s.MinWidth(0))
-			if p.Target != "" {
+			lblShrink := float32(1)
+			if !hasTarget {
+				lblShrink = 0
+			}
+			ui.Text(p.Label).Tooltip(p.Label).Unselectable().Style(stepLabel, s.Shrink(lblShrink), s.SingleLine(true), s.MinWidth(0))
+			if p.TargetFn != nil {
+				t := ui.Text(p.TargetFn).Tooltip(p.TargetFn).Unselectable()
+				if p.Italic {
+					t.Style(stepLabel, s.TextColor(MetaColor), s.Italic(true))
+				} else {
+					t.Style(styleMono, s.TextColor(MetaColor))
+				}
+				t.Style(s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0))
+			} else if p.Target != "" {
 				t := ui.Text(p.Target).Tooltip(p.Target).Unselectable()
 				if p.Italic {
 					t.Style(stepLabel, s.TextColor(MetaColor), s.Italic(true))
@@ -128,14 +147,16 @@ func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 					t.Style(styleMono, s.TextColor(MetaColor))
 				}
 				t.Style(s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0))
-			} else if p.Status != "" || p.Time != "" {
+			} else if p.Status != "" || hasTime {
 				ui.Spacer()
 			}
 			if p.Status != "" {
 				QuietDot(p.Tone, DotSize)
 				ui.Text(p.Status).Unselectable().Style(MetaText, s.Shrink(0))
 			}
-			if p.Time != "" {
+			if p.TimeFn != nil {
+				ui.Text(p.TimeFn).Unselectable().Style(MetaText, NumericText, s.NoWrap(true))
+			} else if p.Time != "" {
 				ui.Text(p.Time).Unselectable().Style(MetaText, NumericText, s.NoWrap(true))
 			}
 			Chevron(open)
@@ -143,9 +164,6 @@ func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 		parts.Panel(func(panel ui.Element) {
 			panel.Style(stepPanel)
 			detail()
-			if p.OnExpand != nil {
-				p.OnExpand()
-			}
 		})
 	})
 	if p.Reveal {
@@ -156,6 +174,11 @@ func StepRow(open *ui.Signal[bool], p StepProps, detail func()) ui.Element {
 
 // StepDetailText 是步骤详情里的一段可选取文字（代码等宽、弱色）。
 func StepDetailText(text string) ui.Element {
+	return ui.Text(text).Selectable().Style(MonoText, s.MinWidth(0))
+}
+
+// StepDetailTextLive 是流式步骤详情（如思考过程展开后），绑定信号平滑追加而不重建父行。
+func StepDetailTextLive(text func() string) ui.Element {
 	return ui.Text(text).Selectable().Style(MonoText, s.MinWidth(0))
 }
 

@@ -227,6 +227,7 @@ func (r *Runner) Run(ctx context.Context, turnID string, input any, emit func(Ob
 				allowed[n] = true
 			}
 		}
+		emit(Object{"type": "step_start", "step": scope.Step, "maxSteps": maxSteps})
 		out := r.step(c, req, emit)
 		clear(pending)
 		if out.err != nil {

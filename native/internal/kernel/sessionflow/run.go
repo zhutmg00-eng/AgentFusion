@@ -259,18 +259,73 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		defer ex.Close()
 		defer stopExt()
 		v.notify(sid, "state_changed", M{"turn_id": tid, "state": "queued"}, true)
+		curStep := 0
+		maxStep := mainMaxSteps
+		phase := ""
+		thinkChars := 0
+		textChars := 0
+		var lastAct time.Time
+		emitAct := func(nextPhase string, fields M, force bool) {
+			if v.publish == nil {
+				return
+			}
+			nowT := time.Now()
+			if !force && nextPhase == phase && nowT.Sub(lastAct) < 350*time.Millisecond {
+				return
+			}
+			phase = nextPhase
+			lastAct = nowT
+			payload := M{"turn_id": tid, "phase": nextPhase}
+			if curStep > 0 {
+				payload["step"] = curStep
+				payload["max_steps"] = maxStep
+			}
+			for k, val := range fields {
+				payload[k] = val
+			}
+			_ = v.publish("session:"+sid, "session."+sid+".activity", "harness", payload, false)
+		}
 		result, e := runner.Run(ctx, tid, modelInput, func(ev M) {
 			switch ev["type"] {
 			case "start":
 				v.notify(sid, "turn_started", M{"turn_id": tid}, true)
+				emitAct("model_wait", nil, true)
+			case "step_start":
+				if n, ok := ev["step"].(int); ok && n > 0 {
+					curStep = n
+				}
+				if n, ok := ev["maxSteps"].(int); ok && n > 0 {
+					maxStep = n
+				}
+				thinkChars = 0
+				textChars = 0
+				emitAct("model_wait", nil, true)
 			case "text_delta", "thinking_delta":
 				kind := "text"
+				delta := s(ev["delta"])
 				if ev["type"] == "thinking_delta" {
 					kind = "thinking"
+					thinkChars += utf8.RuneCountInString(delta)
+					emitAct("thinking", M{"chars": thinkChars}, phase != "thinking")
+				} else {
+					textChars += utf8.RuneCountInString(delta)
+					emitAct("replying", M{"chars": textChars}, phase != "replying")
 				}
 				if v.publish != nil {
-					_ = v.publish("session:"+sid, "session."+sid+".turn_event", "harness", M{"type": "stream", "kind": kind, "turn_id": tid, "delta": ev["delta"]}, false)
+					_ = v.publish("session:"+sid, "session."+sid+".turn_event", "harness", M{"type": "stream", "kind": kind, "turn_id": tid, "delta": delta}, false)
 				}
+			case "text_segment":
+				if v.desktop != nil && v.publish != nil {
+					if txt := strings.TrimSpace(s(ev["text"])); txt != "" {
+						_ = v.publish("session:"+sid, "session."+sid+".turn_event", "harness", M{"type": "text_segment", "turn_id": tid, "text": txt}, false)
+					}
+				}
+			case "tool_call_progress":
+				fields := M{"tool": s(ev["tool"])}
+				if n, ok := ev["bytes"].(int); ok {
+					fields["bytes"] = n
+				}
+				emitAct("tool_generating", fields, true)
 			case "tool_start", "tool_end", "retry":
 				if v.publish != nil {
 					// Turn progress is ephemeral. Correlate start and end without
@@ -284,7 +339,33 @@ func (v *Server) launch(r record, text string, thinking string) error {
 					if failed, ok := ev["error"].(bool); ok {
 						progress["error"] = failed
 					}
+					target := ""
+					if ev["type"] == "tool_start" {
+						target = safeToolTarget(s(ev["tool"]), o(ev["args"]))
+						if v.desktop != nil && target != "" {
+							progress["target"] = target
+						}
+					}
 					_ = v.publish("session:"+sid, "session."+sid+".turn_event", "harness", progress, false)
+					switch ev["type"] {
+					case "tool_start":
+						fields := M{"tool": s(ev["tool"])}
+						if target != "" {
+							fields["target"] = target
+						}
+						emitAct("tool_running", fields, true)
+					case "tool_end":
+						emitAct("model_wait", nil, true)
+					case "retry":
+						fields := M{}
+						if v, ok := ev["attempt"]; ok {
+							fields["attempt"] = v
+						}
+						if v, ok := ev["maxAttempts"]; ok {
+							fields["max_attempts"] = v
+						}
+						emitAct("retrying", fields, true)
+					}
 				}
 			}
 		})
@@ -704,3 +785,87 @@ var askTimeout = 10 * time.Minute
 
 // beforeAskSettle is a test hook run after the wait ends, before the lock.
 var beforeAskSettle func(status string)
+
+// emitActivity publishes a purely ephemeral progress hint for the desktop UI
+// (never persisted to go-events.db and never carrying raw arguments/secrets).
+func (v *Server) emitActivity(sid, tid, phase string, fields M) {
+	if v == nil || v.publish == nil || sid == "" || phase == "" {
+		return
+	}
+	payload := M{"turn_id": tid, "phase": phase}
+	for k, val := range fields {
+		payload[k] = val
+	}
+	_ = v.publish("session:"+sid, "session."+sid+".activity", "harness", payload, false)
+}
+
+// safeToolTarget extracts a short, non-secret display target (such as a file
+// path or guide name) for live UI progress rows. It never returns raw file
+// contents, search patterns, or shell command text.
+func safeToolTarget(tool string, args M) string {
+	if len(args) == 0 {
+		return ""
+	}
+	clip := func(in string) string {
+		in = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(in, "\r", " "), "\n", " "))
+		if in == "" {
+			return ""
+		}
+		r := []rune(in)
+		if len(r) > 64 {
+			return string(r[:63]) + "…"
+		}
+		return in
+	}
+	shortPath := func(p string) string {
+		p = strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
+		if p == "" || p == "." {
+			return ""
+		}
+		parts := strings.Split(strings.Trim(p, "/"), "/")
+		if len(parts) > 2 {
+			p = parts[len(parts)-2] + "/" + parts[len(parts)-1]
+		}
+		return clip(p)
+	}
+	switch tool {
+	case "read", "write", "edit", "ls", "grep", "find":
+		return shortPath(s(args["path"]))
+	case "read_document":
+		base := shortPath(s(args["path"]))
+		if entry := shortPath(s(args["entry"])); entry != "" {
+			if base != "" {
+				base += " · " + entry
+			} else {
+				base = entry
+			}
+		}
+		if strings.EqualFold(strings.TrimSpace(s(args["mode"])), "render") {
+			if base != "" {
+				base += "（视觉渲染）"
+			} else {
+				base = "视觉渲染"
+			}
+		}
+		return clip(base)
+	case "read_skill":
+		name := clip(s(args["name"]))
+		if f := shortPath(s(args["file"])); f != "" && name != "" {
+			return clip(name + "/" + f)
+		}
+		return name
+	case "task_file_save":
+		if name := clip(s(args["name"])); name != "" {
+			return name
+		}
+		return shortPath(s(args["source_path"]))
+	case "subagent":
+		if a := clip(s(args["agent"])); a != "" {
+			return a
+		}
+		return clip(s(args["mode"]))
+	case "powershell", "bash":
+		return shortPath(s(args["cwd"]))
+	}
+	return ""
+}

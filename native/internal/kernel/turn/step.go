@@ -107,6 +107,9 @@ func (r *Runner) step(ctx context.Context, req Object, emit func(Object)) stepOu
 		var produced, terminal bool
 		var failure Object
 		var used usage.Usage
+		toolNames := map[string]string{}
+		toolBytes := map[string]int{}
+		var lastToolProgress time.Time
 		err := r.Stream(ac, req, func(e Object) error {
 			if ac.Err() != nil {
 				return context.Cause(ac)
@@ -127,11 +130,26 @@ func (r *Runner) step(ctx context.Context, req Object, emit func(Object)) stepOu
 				}
 			case "tool_call_delta":
 				produced = true
+				id := str(e["id"])
+				if frag := str(e["delta"]); frag != "" {
+					toolBytes[id] += len(frag)
+					now := r.clock()
+					if now.Sub(lastToolProgress) >= 350*time.Millisecond {
+						lastToolProgress = now
+						emit(Object{"type": "tool_call_progress", "tool": toolNames[id], "toolCallId": id, "bytes": toolBytes[id]})
+					}
+				}
 			case "tool_call_start", "tool_call_end":
 				produced = true
+				id := str(e["id"])
+				name := str(e["name"])
 				u := Object{"type": "tool_update", "tool": e["name"], "toolCallId": e["id"]}
 				if e["type"] == "tool_call_start" {
+					toolNames[id] = name
+					toolBytes[id] = 0
+					lastToolProgress = r.clock()
 					u["partial"] = Object{"name": e["name"]}
+					emit(Object{"type": "tool_call_progress", "tool": name, "toolCallId": id, "bytes": 0})
 				} else {
 					u["args"] = e["args"]
 				}

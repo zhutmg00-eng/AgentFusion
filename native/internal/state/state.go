@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // SessionSummary is the session list row.
@@ -71,12 +72,14 @@ type StreamKey struct {
 
 // LiveTurn is the in-flight content of one stream key.
 type LiveTurn struct {
-	Key        StreamKey
-	Text       string // open text buffer (deltas since the last seal)
-	Thinking   string // open thinking buffer
-	Sealed     []string
-	Timeline   []TimelineItem
-	Generation uint64
+	Key               StreamKey
+	Text              string // open text buffer (deltas since the last seal)
+	Thinking          string // open thinking buffer for the current step
+	ThinkingStartedAt int64  // UnixMilli when the open thinking buffer began
+	ThinkingSeq       int    // increments each time a thinking segment seals
+	Sealed            []string
+	Timeline          []TimelineItem
+	Generation        uint64
 }
 
 // Approval is one pending approval.
@@ -477,6 +480,7 @@ type TurnEventPayload struct {
 	Tool        string          `json:"tool"`
 	ToolCallID  string          `json:"toolCallId"`
 	ToolCallID2 string          `json:"tool_call_id"`
+	Target      string          `json:"target"`
 	Args        json.RawMessage `json:"args"`
 	Error       any             `json:"error"`
 	MS          int             `json:"ms"`
@@ -541,10 +545,32 @@ func (s Snapshot) MergeTurn(sessionID string, p TurnEventPayload) ([]LiveTurn, i
 			live.Sealed = append([]string(nil), live.Sealed...)
 		}
 	}
+	sealThinking := func() {
+		txt := strings.TrimSpace(live.Thinking)
+		if txt != "" {
+			var ms int
+			if live.ThinkingStartedAt > 0 {
+				if d := time.Now().UnixMilli() - live.ThinkingStartedAt; d > 0 {
+					ms = int(d)
+				}
+			}
+			live.Timeline = append(live.Timeline, TimelineItem{
+				Type: "thinking", Text: txt, MS: ms, Done: true,
+			})
+		}
+		if live.Thinking != "" {
+			live.Thinking = ""
+			live.ThinkingStartedAt = 0
+			live.ThinkingSeq++
+		}
+	}
 	switch p.Type {
 	case "stream":
 		switch p.Kind {
 		case "thinking":
+			if live.Thinking == "" {
+				live.ThinkingStartedAt = time.Now().UnixMilli()
+			}
 			live.Thinking += p.Delta
 		default:
 			live.Text += p.Delta
@@ -569,11 +595,20 @@ func (s Snapshot) MergeTurn(sessionID string, p TurnEventPayload) ([]LiveTurn, i
 			live.Sealed = append(live.Sealed, text)
 		}
 		live.Text = ""
-		live.Thinking = ""
+		if live.Thinking != "" {
+			live.Thinking = ""
+			live.ThinkingStartedAt = 0
+			live.ThinkingSeq++
+		}
 	case "tool_start":
+		sealThinking()
+		preview := previewJSON(p.Args)
+		if preview == "" && strings.TrimSpace(p.Target) != "" {
+			preview = strings.TrimSpace(p.Target)
+		}
 		live.Timeline = append(live.Timeline, TimelineItem{
 			Type: "tool", ToolCallID: toolCallID, Name: p.Tool,
-			ArgsPreview: previewJSON(p.Args), Done: false,
+			ArgsPreview: preview, Done: false,
 		})
 	case "tool_end":
 		for i := len(live.Timeline) - 1; i >= 0; i-- {
@@ -602,6 +637,7 @@ func (s Snapshot) MergeTurn(sessionID string, p TurnEventPayload) ([]LiveTurn, i
 				return s.Live, -1
 			}
 		}
+		sealThinking()
 		live.Timeline = append(live.Timeline, TimelineItem{
 			Type: "subagent", ToolCallID: toolCallID, RunID: p.RunID,
 			Name: p.Agent, Text: p.Task, Mode: p.Mode, Done: false,

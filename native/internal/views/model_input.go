@@ -80,6 +80,24 @@ type Live struct {
 	Done    bool
 }
 
+// LiveActivity 描述当前运行回合的实时阶段、字节/字数进度与耗时，供实时流程条使用。
+type LiveActivity struct {
+	SessionID   string
+	TurnID      string
+	Phase       string
+	Step        int
+	MaxSteps    int
+	Tool        string
+	Target      string
+	Bytes       int
+	Chars       int
+	Attempt     int
+	MaxAttempts int
+	PhaseSec    int
+	TurnSec     int
+	IdleSec     int
+}
+
 // NewTaskKey 是新任务草稿在 Draft 里的键（新任务没有会话 ID）。
 const NewTaskKey = "\x00new-task"
 

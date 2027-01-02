@@ -50,7 +50,19 @@ func chatRowsEqual(a, b []chatRow) bool {
 	for i := range a {
 		x, y := a[i], b[i]
 		if x.Key != y.Key || x.Kind != y.Kind || x.Turn != y.Turn || x.Steps != y.Steps ||
-			x.Digest != y.Digest || x.FoldKey != y.FoldKey || x.Label != y.Label || !x.Row.Equal(y.Row) || !x.Block.Equal(y.Block) {
+			x.Digest != y.Digest || x.FoldKey != y.FoldKey || x.Label != y.Label {
+			return false
+		}
+		// 流式思考块通过 Model.LiveThinking 细粒度信号更新正文与摘要，不重建列表行，
+		// 否则每次吐字都会销毁重建 StepRow，导致思考链闪烁/点不开。
+		if x.Kind == chatStep && x.Block.Kind == KindThinking && x.Block.Status == StatusStreaming &&
+			y.Block.Kind == KindThinking && y.Block.Status == StatusStreaming && x.Block.ID == y.Block.ID {
+			if x.Block.Title != y.Block.Title || x.Block.Target != y.Block.Target || x.Block.Elapsed != y.Block.Elapsed {
+				return false
+			}
+			continue
+		}
+		if !x.Row.Equal(y.Row) || !x.Block.Equal(y.Block) {
 			return false
 		}
 	}
@@ -406,7 +418,7 @@ func chatRowView(m *Model, a Actions, r chatRow, folds *foldSet, hold func()) {
 	case chatWorker:
 		workerPanel(m, r.FoldKey, folds.get("worker/"+r.FoldKey), folds, hold)
 	case chatStep:
-		chatStepRow(r, hold)
+		chatStepRow(m, r, folds, hold)
 	case chatText:
 		chatTextRow(m, r)
 	case chatDivider:
@@ -421,8 +433,8 @@ func chatRowView(m *Model, a Actions, r chatRow, folds *foldSet, hold func()) {
 }
 
 // chatStepRow 是一行步骤（当前动作或未完成步骤）：复用 timeline.go 的动词图标与
-// 步骤行组件，单击展开输入摘要与结果（证据）。
-func chatStepRow(r chatRow, hold func()) {
+// 步骤行组件，单击展开输入摘要与结果（证据）。展开状态保存在 folds 中，不随流式更新重置。
+func chatStepRow(m *Model, r chatRow, folds *foldSet, hold func()) {
 	b := r.Block
 	verb := StepVerb(b)
 	p := components.StepProps{
@@ -432,17 +444,30 @@ func chatStepRow(r chatRow, hold func()) {
 	if b.Status != StatusDone {
 		p.Status = b.Status.Label()
 	}
+	liveThinking := b.Kind == KindThinking && b.Status == StatusStreaming && m != nil && m.LiveThinking != nil
+	thinkingText := func() string {
+		if liveThinking {
+			if lt := m.LiveThinking.Get(); lt.BlockID == b.ID && lt.Text != "" {
+				return lt.Text
+			}
+		}
+		return b.Body
+	}
 	switch b.Kind {
 	case KindThinking:
-		// 完成：「已思考 12 秒」一行，展开看全文；进行中：「正在思考」+ 首句摘要。
+		// 完成：「已思考 12 秒」一行，展开看全文；进行中：「正在思考」+ 最新一行摘要（信号驱动，不重建行）。
 		// 耗时未知时不编数字，退回「思考过程」。
 		switch {
 		case b.Status == StatusDone && b.Elapsed > 0:
 			p.Label, p.Time = "已思考 "+TurnDurationLabel(b.Elapsed), ""
 		case b.Status == StatusDone:
 			p.Label = "思考过程"
+		case liveThinking:
+			p.Label, p.Italic = "正在思考", true
+			p.TargetFn = func() string { return lastMeaningfulLine(thinkingText(), 60) }
+			p.TimeFn = func() string { return thinkingLiveMeta(thinkingText()) }
 		default:
-			p.Label, p.Target, p.Italic = "正在思考", firstLine(b.Body, 48), true
+			p.Label, p.Target, p.Italic = "正在思考", lastMeaningfulLine(b.Body, 60), true
 		}
 	case KindApproval:
 		p.Label = "审批记录 · " + b.Title
@@ -455,21 +480,55 @@ func chatStepRow(r chatRow, hold func()) {
 		}
 	default:
 		p.Label = b.Title
-		if b.Target != "" {
-			p.Label = b.Title + " " + b.Target
-		}
+		p.Target = b.Target
 	}
-	open := ui.NewSignal(false)
+	open := folds.get("step/" + b.ID)
 	components.StepRow(open, p, func() {
 		switch {
 		case b.Kind == KindApproval && b.Decision != "":
 			components.StepDetailText("裁决：" + b.Decision)
+		case liveThinking:
+			components.StepDetailTextLive(func() string {
+				if txt := thinkingText(); txt != "" {
+					return txt
+				}
+				return "暂无详情。"
+			})
 		case b.Body == "":
 			components.Muted("暂无详情。")
 		default:
 			components.StepDetailText(b.Body)
 		}
 	})
+}
+
+// lastMeaningfulLine 取思考链中最新一条非空行（而非永远卡在第一步的首行）。
+func lastMeaningfulLine(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		r := []rune(line)
+		if len(r) > max {
+			return string(r[:max]) + "…"
+		}
+		return line
+	}
+	return firstLine(s, max)
+}
+
+func thinkingLiveMeta(text string) string {
+	n := len([]rune(strings.TrimSpace(text)))
+	if n <= 0 {
+		return ""
+	}
+	return itoa(n) + " 字"
 }
 
 // chatTextRow 是助手正文：直接排版（普通问答没有「主代理结论」卡头）；

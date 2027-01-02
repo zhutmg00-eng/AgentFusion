@@ -358,9 +358,12 @@ func openBlockID(turn state.LiveTurn) string {
 	return liveKey(turn) + "open" + strconv.Itoa(len(turn.Sealed))
 }
 
-// thinkingBlockID 是 live 回合思考块的确定性 ID（liveBlocks 里的 key+"thinking"）。
+// thinkingBlockID 是 live 回合当前思考块的确定性 ID（同一步内稳定，跨步后独立键）。
 func thinkingBlockID(turn state.LiveTurn) string {
-	return liveKey(turn) + "thinking"
+	if turn.ThinkingSeq <= 0 {
+		return liveKey(turn) + "thinking"
+	}
+	return liveKey(turn) + "thinking:" + strconv.Itoa(turn.ThinkingSeq)
 }
 
 // liveBlocks 按时间线顺序输出已封口的正文和工具，再附上当前思考和流式正文。
@@ -378,6 +381,14 @@ func liveBlocks(turn state.LiveTurn, streaming bool) (blocks []views.Block, stre
 				Status: views.StatusDone, Body: item.Text,
 			})
 			sealed++
+			continue
+		}
+		if item.Type == "thinking" {
+			blocks = append(blocks, views.Block{
+				ID: fmt.Sprintf("%sthink%d", key, i), Kind: views.KindThinking,
+				Status: views.StatusDone, Body: item.Text,
+				Elapsed: time.Duration(item.MS) * time.Millisecond,
+			})
 			continue
 		}
 		b := views.Block{
@@ -425,7 +436,7 @@ func liveBlocks(turn state.LiveTurn, streaming bool) (blocks []views.Block, stre
 	}
 	if strings.TrimSpace(turn.Thinking) != "" {
 		blocks = append(blocks, views.Block{
-			ID: key + "thinking", Kind: views.KindThinking,
+			ID: thinkingBlockID(turn), Kind: views.KindThinking,
 			Status: views.StatusStreaming, Body: turn.Thinking,
 			Elapsed: 0,
 		})

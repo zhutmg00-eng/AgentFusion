@@ -161,6 +161,7 @@ func (v *Server) approve(ctx context.Context, q approvalAsk) (bool, error) {
 				return true, nil
 			}
 			if mode == "assist" && !unavailable {
+				v.emitActivity(q.sid, q.tid, "approval_review", M{"tool": q.name})
 				if ok, why := v.review(ctx, reviewer, q); ok {
 					v.autoApproved(q, "model", reviewer)
 					return true, nil

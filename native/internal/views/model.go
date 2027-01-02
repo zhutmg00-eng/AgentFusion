@@ -50,8 +50,11 @@ type Model struct {
 	// InspectorOpen 是窄屏下检查器抽屉的开关。
 	Inspector     *ui.Signal[int]
 	InspectorOpen *ui.Signal[bool]
-	// Live 是最后一条流式正文。
-	Live *ui.Signal[Live]
+	// Live 是最后一条流式正文；LiveThinking 是当前流式思考块（独立信号，避免每吐字重建列表行）；
+	// LiveActivity 是当前运行回合的实时阶段与耗时。
+	Live         *ui.Signal[Live]
+	LiveThinking *ui.Signal[Live]
+	LiveActivity *ui.Signal[LiveActivity]
 	// Artifacts 是产物页的模型（首页分组 / 项目分页 / 筛选）；导航入口见 artifacts.go。
 	Artifacts *ArtifactsModel
 	// ArtifactPreview / ArtifactPreviewOpen 是产物预览对话框的模型（支持版本切换与来源会话跳转，BUG-04）。
@@ -170,6 +173,8 @@ func newModelWithEffort(e Effort) *Model {
 		Inspector:                   ui.NewSignal(int(InspectorFiles)),
 		InspectorOpen:               ui.NewSignal(false),
 		Live:                        ui.NewSignal(Live{}),
+		LiveThinking:                ui.NewSignal(Live{}),
+		LiveActivity:                ui.NewSignal(LiveActivity{}),
 		Presets:                     ui.NewSignalFunc[[]PresetOption](defaultPresetOptions(), slices.Equal[[]PresetOption]),
 		// BUG-12：新对话默认不隐式携带旧 preset（空串走服务端自然对话 promptless 路径）。
 		NewTaskPreset:     ui.NewSignal(""),
@@ -254,6 +259,39 @@ func (m *Model) SetDetail(d *SessionDetail) {
 	m.details[d.ID] = d
 	if m.Selected.Peek() == d.ID {
 		m.Detail.Set(d)
+		m.syncLiveThinking(d)
+	}
+}
+
+// SetLiveThinking 更新流式思考块的实时文本信号（只在主线程调用）。
+func (m *Model) SetLiveThinking(blockID, text string) {
+	cur := m.LiveThinking.Peek()
+	if cur.BlockID == blockID && cur.Text == text && !cur.Done {
+		return
+	}
+	m.LiveThinking.Set(Live{BlockID: blockID, Text: text})
+}
+
+// SetLiveActivity 更新当前运行回合的实时阶段与耗时信号（只在主线程调用）。
+func (m *Model) SetLiveActivity(a LiveActivity) {
+	if m.LiveActivity.Peek() == a {
+		return
+	}
+	m.LiveActivity.Set(a)
+}
+
+func (m *Model) syncLiveThinking(d *SessionDetail) {
+	if d != nil {
+		for i := len(d.Blocks) - 1; i >= 0; i-- {
+			b := d.Blocks[i]
+			if b.Kind == KindThinking && b.Status == StatusStreaming {
+				m.SetLiveThinking(b.ID, b.Body)
+				return
+			}
+		}
+	}
+	if cur := m.LiveThinking.Peek(); cur.BlockID != "" || cur.Text != "" || !cur.Done {
+		m.LiveThinking.Set(Live{Done: true})
 	}
 }
 
@@ -295,8 +333,13 @@ func (m *Model) SelectSession(id string) bool {
 	m.RecapLoading.Set(false)
 	if d, ok := m.details[id]; ok {
 		m.Detail.Set(d)
+		m.syncLiveThinking(d)
 	} else {
 		m.Detail.Set(nil)
+		m.syncLiveThinking(nil)
+	}
+	if cur := m.LiveActivity.Peek(); cur.SessionID != id {
+		m.LiveActivity.Set(LiveActivity{})
 	}
 	return true
 }
@@ -311,6 +354,8 @@ func (m *Model) ForgetSession(id string) {
 	if m.Selected.Peek() == id {
 		m.Selected.Set("")
 		m.Detail.Set(nil)
+		m.syncLiveThinking(nil)
+		m.LiveActivity.Set(LiveActivity{})
 		m.Draft.Set(m.Drafts.Get(NewTaskKey))
 		m.Markdown.Set(m.markdownDrafts.Get(NewTaskKey))
 		m.DraftImages.Set(slices.Clone(m.draftImages[NewTaskKey]))

@@ -150,6 +150,7 @@ func center(m *Model, a Actions, compact *ui.Signal[bool]) {
 					sessionRecapCard(m, a) // 会话回顾：最近消息与输入框之间（审批与失败提示在下方审批条之前优先）
 					askBar(m, a)           // 等用户回答（06-interactive-paradigms.md §1）：模型在等，置于审批条上方
 					approvalBar(m, a)
+					liveActivityStrip(m) // 运行中实时流程条：当前步骤、阶段、字节进度与跳秒耗时
 					composer(m, a)
 				})
 			}, func() {

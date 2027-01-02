@@ -244,15 +244,17 @@ type Controller struct {
 	connStop  context.CancelFunc
 	selected  string
 
-	snap            state.Snapshot
-	pending         map[string]*streamUpdate // per open block; protected by mu, sealed by a structural publish
-	dedupe          *state.Dedupe
-	gen             state.Generation
-	recapGen        state.Generation
-	artifactsGen    state.Generation
-	artPreviewGen   state.Generation
-	recapCancel     context.CancelFunc
-	artifactsCancel context.CancelFunc
+	snap              state.Snapshot
+	pending           map[string]*streamUpdate // per open block; protected by mu, sealed by a structural publish
+	activities        map[string]*sessionActivity
+	activityClockStop context.CancelFunc
+	dedupe            *state.Dedupe
+	gen               state.Generation
+	recapGen          state.Generation
+	artifactsGen      state.Generation
+	artPreviewGen     state.Generation
+	recapCancel       context.CancelFunc
+	artifactsCancel   context.CancelFunc
 	// 产物首页全量懒加载（mu 保护）：artHome 是当前代次已到达的首页分组（nil = 还没到），
 	// artNeedAll 表示视图已请求全量，artAllStarted 防止同一代次重复逐项目读取。
 	artHome            []views.ArtifactGroup
@@ -319,6 +321,7 @@ func New(opts Options) *Controller {
 		contexts:      map[string]*client.SessionContextReport{},
 		approvalsRaw:  map[string]client.Approval{},
 		approvalState: map[string]string{},
+		activities:    map[string]*sessionActivity{},
 		dedupe:        state.NewDedupe(0),
 		retry:         make(chan struct{}, 1),
 	}
@@ -503,6 +506,9 @@ func (c *Controller) Close() {
 	c.runCtx, c.runCancel = nil, nil
 	connStop := c.connStop
 	c.connStop = nil
+	actStop := c.activityClockStop
+	c.activityClockStop = nil
+	c.activities = nil
 	c.cancelRecapLocked()
 	c.cancelArtifactsLocked()
 	c.cancelArtPreviewLocked()
@@ -519,6 +525,9 @@ func (c *Controller) Close() {
 	}
 	if connStop != nil {
 		connStop()
+	}
+	if actStop != nil {
+		actStop()
 	}
 	if cancel != nil {
 		cancel()
@@ -820,6 +829,24 @@ func (c *Controller) handleEvent(ev client.Event) {
 		c.conn = views.ConnOnline
 		c.freshInstall = freshInstall{}
 	}
+	var clearActSID string
+	var clearActVal views.LiveActivity
+	if sid, ok := activitySessionID(se.Topic); ok && !durable {
+		act, show := c.applyActivityLocked(sid, se.Payload)
+		c.mu.Unlock()
+		if show {
+			c.postToMain(func() {
+				if c.model.Selected.Peek() == sid {
+					c.model.SetLiveActivity(act)
+				}
+			})
+		}
+		if recovered {
+			c.publish()
+			c.markDirty()
+		}
+		return
+	}
 	if sid, ok := liveSessionID(se.Topic); ok && !durable {
 		before := c.snap.Live
 		var p state.TurnEventPayload
@@ -827,6 +854,7 @@ func (c *Controller) handleEvent(ev client.Event) {
 			c.mu.Unlock()
 			return
 		}
+		c.touchActivityLocked(sid)
 		live, idx := c.snap.MergeTurn(sid, p)
 		changed := sid == c.selected && !c.snap.TurnEnded(sid, p.TurnID) && c.progressLocked(sid, p)
 		if idx >= 0 {
@@ -854,8 +882,37 @@ func (c *Controller) handleEvent(ev client.Event) {
 		}
 	} else {
 		c.snap = c.snap.Apply(se, c.dedupe)
+		if rest, ok := strings.CutPrefix(se.Topic, "session."); ok {
+			if dot := strings.LastIndexByte(rest, '.'); dot > 0 {
+				sid, kind := rest[:dot], rest[dot+1:]
+				switch kind {
+				case "turn_completed", "deleted":
+					if act, clear := c.clearActivityLocked(sid); clear {
+						clearActSID, clearActVal = sid, act
+					}
+				case "state_changed":
+					var st struct {
+						State string `json:"state"`
+					}
+					if json.Unmarshal(se.Payload, &st) == nil && st.State != "" && st.State != "queued" && st.State != "running" {
+						if act, clear := c.clearActivityLocked(sid); clear {
+							clearActSID, clearActVal = sid, act
+						}
+					}
+				}
+			}
+		}
 	}
 	c.mu.Unlock()
+
+	if clearActSID != "" {
+		sid, act := clearActSID, clearActVal
+		c.postToMain(func() {
+			if c.model.Selected.Peek() == sid {
+				c.model.SetLiveActivity(act)
+			}
+		})
+	}
 
 	c.publish()
 	if se.Topic == "harness.artifacts.updated" {
@@ -1545,6 +1602,11 @@ func (c *Controller) applyView(ws viewState) {
 		c.detailSig = sig
 		if ws.detail != nil {
 			m.SetDetail(ws.detail)
+		}
+	}
+	if ws.detail == nil || !ws.detail.Running() {
+		if cur := m.LiveActivity.Peek(); cur.Phase != "" && (ws.detail == nil || cur.SessionID == ws.detail.ID) {
+			m.SetLiveActivity(views.LiveActivity{})
 		}
 	}
 	// 3) 增量：只把还没推过的部分追加到流式正文块。
@@ -2494,11 +2556,13 @@ func (c *Controller) actionSelectSession(id string) {
 		recapCtx, recapCancel = context.WithTimeout(base, c.opts.RequestTimeout)
 		c.recapCancel = recapCancel
 	}
+	act := c.currentActivityLocked(id)
 	c.mu.Unlock()
 
 	c.postToMain(func() {
 		c.model.Recap.Set(nil)
 		c.model.RecapLoading.Set(api != nil && id != "")
+		c.model.SetLiveActivity(act)
 	})
 	if api == nil || id == "" {
 		return
