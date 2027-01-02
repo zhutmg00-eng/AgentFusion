@@ -29,6 +29,9 @@ try {
         }
     }
     $licenses += Get-Content -Encoding UTF8 -Raw -Path 'native/internal/components/fonts/OFL-*.txt'
+    $licenses += Get-Content -Encoding UTF8 -Raw -LiteralPath 'native/internal/kernel/docread/cidmaps/README.md'
+    $licenses += Get-Content -Encoding UTF8 -Raw -LiteralPath 'native/internal/kernel/officeskills/skills/NOTICE.md'
+    $licenses += Get-Content -Encoding UTF8 -Raw -LiteralPath 'native/internal/kernel/officeskills/skills/pdf/LICENSE.txt'
     $licenses += Get-Content -Encoding UTF8 -Raw -LiteralPath (Join-Path (go env GOROOT) 'LICENSE')
     Set-Content -Encoding UTF8 -LiteralPath (Join-Path $Output 'LICENSE-THIRD-PARTY.txt') -Value $licenses
     Get-FileHash -LiteralPath (Join-Path $Output 'AgentFusion.exe')

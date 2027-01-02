@@ -55,10 +55,16 @@ func runContainedShell(ctx context.Context, dir, command string, timeout time.Du
 		return "", -1, false, err
 	}
 	// The command is parsed only after UTF-8 and plain-text output are set,
-	// so even a parse error (e.g. a bash heredoc) comes back readable.
+	// so even a parse error (e.g. a bash heredoc) comes back readable. We also
+	// validate syntax before appending the status capture and propagate both
+	// native $LASTEXITCODE and cmdlet $? failures, because dot-sourcing a
+	// scriptblock otherwise resets the process exit code to 0.
 	wrapped := "[Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; " +
 		"$ProgressPreference = 'SilentlyContinue'; if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }; " +
-		"$__afc = $env:AF_SHELL_COMMAND; Remove-Item Env:AF_SHELL_COMMAND -ErrorAction SilentlyContinue; . ([scriptblock]::Create($__afc))"
+		"$global:LASTEXITCODE = 0; $__afc = $env:AF_SHELL_COMMAND; Remove-Item Env:AF_SHELL_COMMAND -ErrorAction SilentlyContinue; " +
+		"$null = [scriptblock]::Create($__afc); $__af_ok = $true; " +
+		". ([scriptblock]::Create($__afc + [Environment]::NewLine + '$__af_ok = $?')); " +
+		"if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; if (-not $__af_ok) { exit 1 }"
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
