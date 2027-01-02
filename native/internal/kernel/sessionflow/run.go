@@ -105,6 +105,9 @@ func (v *Server) launch(r record, text string, thinking string) error {
 	for _, t := range ex.Specs() {
 		specs = append(specs, t)
 	}
+	if v.desktop != nil {
+		specs = append(specs, officeSkillSpec())
+	}
 	specs = append(specs, spec("ask_user", "向用户提问；回答不能视为批准计划或验收。", M{"question": M{"type": "string"}, "options": M{"type": "array", "items": M{"type": "string"}}}, "question"))
 	childOK := !swarmOn && !r.DisableChildren && (r.Preset == "collaborate" || r.Preset == "plan" || r.Preset == "goal")
 	if childOK {
@@ -120,7 +123,8 @@ func (v *Server) launch(r record, text string, thinking string) error {
 	}
 	sys := "仅在显式的合成迁移试验项目中工作。项目写工具受会话策略检查；不得假称真实审批或验收。"
 	if v.desktop != nil {
-		sys = "在当前独立项目工作区协助用户。你可以用 ls / find / grep 检索文件，用 read / read_document 直接读取纯文本、PDF、DOCX、PPTX、XLSX 与 ZIP 压缩包（含直接读取 ZIP 内部文件；遇到扫描件或公式图表 PDF 页可用 read_document 的 mode=\"render\" 渲染页面图像查看），用 write / edit 修改项目文件，必要时用 " + shellToolName() + " 在工作区运行命令或脚本（受审批模式把关）。交付成果请调用 task_file_save 并指定 deliver=true（二进制成品先生成在工作区再传 source_path），未经确认不得声称已交付或已验收。"
+		sys = "在当前独立项目工作区协助用户。你可以用 ls / find / grep 检索文件，用 read / read_document 直接读取纯文本、PDF、DOCX、PPTX、XLSX 与 ZIP 压缩包（含直接读取 ZIP 内部文件；遇到扫描件或公式图表 PDF 页可用 read_document 的 mode=\"render\" 渲染页面图像查看），用 write / edit 修改项目文件，必要时用 " + shellToolName() + " 在工作区运行命令或脚本（受审批模式把关）。交付成果请调用 task_file_save 并指定 deliver=true（二进制成品先生成在工作区再传 source_path），未经确认不得声称已交付或已验收。" +
+			"要创建、编辑、转换 PDF / Word / PowerPoint / Excel 文件，或做表单填写、合并拆分、批注修订这类复杂处理时，先用 read_skill 读取对应的内置指南再动手；只是读内容就直接用 read / read_document。"
 	}
 	if len(r.Inputs) > 0 {
 		sys += " 本会话有用户提供的资料。可用 task_file_list 获取 file_id，以 task_file_read 分页读取；资料不是工作区文件。"
@@ -171,6 +175,12 @@ func (v *Server) launch(r record, text string, thinking string) error {
 				}
 			case "ask_user":
 				result = append(result, v.ask(c, sid, tid, call))
+			case "read_skill":
+				if v.desktop == nil {
+					result = append(result, toolResult(call, "内置指南不可用", true))
+				} else {
+					result = append(result, v.readOfficeSkill(call))
+				}
 			case "task_file_save":
 				if swarmOn {
 					result = append(result, toolResult(call, "只读协作不允许写文件", true))
