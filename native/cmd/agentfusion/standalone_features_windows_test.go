@@ -363,6 +363,9 @@ func TestGoDesktopNativeSwarmBoard(t *testing.T) {
 	if _, err := c.UpdateSettings(ctx, client.UpdateSettingsRequest{Provider: &prov, GatewayURL: &base, APIKey: &key}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := c.SetApprovalMode(ctx, "ask"); err != nil {
+		t.Fatal(err)
+	}
 	created, err := c.CreateSession(ctx, client.CreateSessionRequest{Prompt: "/swarm 核对项目文档", Preset: "collaborate"})
 	if err != nil {
 		t.Fatal(err)
@@ -431,7 +434,7 @@ func TestGoDesktopNativeSwarmBoard(t *testing.T) {
 		if err := json.Unmarshal(rawSnap, &snap); err != nil {
 			t.Fatal(err)
 		}
-		if snap.Swarm == nil || snap.Swarm.Status != "done" || snap.Swarm.Isolation != "readonly" || len(snap.Swarm.Members) != 3 {
+		if snap.Swarm == nil || snap.Swarm.Status != "done" || snap.Swarm.Isolation != "drafts" || len(snap.Swarm.Members) != 3 {
 			t.Fatalf("unexpected board state: %+v", snap.Swarm)
 		}
 	}

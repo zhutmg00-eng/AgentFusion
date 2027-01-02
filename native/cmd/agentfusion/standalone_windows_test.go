@@ -129,6 +129,9 @@ func TestGoDesktopLifecycle(t *testing.T) {
 	if e != nil || cfg.Model != "local-model" || cfg.CredentialPersistence != "os" || posts.Load() != 0 {
 		t.Fatal("connection", e)
 	}
+	if _, e := c.SetApprovalMode(ctx, "ask"); e != nil {
+		t.Fatal("set ask approval mode", e)
+	}
 	req := client.CreateSessionRequest{RequestID: strings.Repeat("a", 32), Prompt: "save", Model: cfg.Model}
 	token, e := c.ReserveAdmission(ctx, "create:"+req.RequestID)
 	if e != nil {

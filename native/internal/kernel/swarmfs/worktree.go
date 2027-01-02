@@ -49,7 +49,7 @@ type gitResult struct {
 func git(dir string, hooks string, env []string, input string, args ...string) gitResult {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
-	pre := []string{}
+	pre := []string{"-c", "core.autocrlf=false", "-c", "core.safecrlf=false"}
 	if hooks != "" {
 		pre = append(pre, "-c", "core.hooksPath="+hooks)
 	}
@@ -275,12 +275,23 @@ func (w *Worktree) addWorktree(dir, commit string) error {
 	return nil
 }
 
-func (w *Worktree) addSpec() []string {
-	spec := []string{"--", "."}
+func (w *Worktree) cleanExclude() []string {
+	args := make([]string, 0, len(w.Deps)*2+2)
 	for _, rel := range w.Deps {
-		spec = append(spec, ":(exclude)"+filepath.ToSlash(rel))
+		args = append(args, "-e", "/"+filepath.ToSlash(rel))
 	}
-	return spec
+	return append(args, "--", ".")
+}
+
+func (w *Worktree) depPaths() []string {
+	if len(w.Deps) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(w.Deps))
+	for _, rel := range w.Deps {
+		out = append(out, filepath.ToSlash(rel))
+	}
+	return out
 }
 
 // IntegrationCwd is where verifiers review (keeps the session subdirectory).
@@ -314,7 +325,7 @@ type Merge struct {
 
 func (w *Worktree) resetIntegration() {
 	w.g(w.Integration, "reset", "-q", "--hard", "HEAD")
-	w.g(w.Integration, append([]string{"clean", "-q", "-fd"}, w.addSpec()...)...)
+	w.g(w.Integration, append([]string{"clean", "-q", "-fd"}, w.cleanExclude()...)...)
 }
 
 // Integrate merges a member's changes since its last merge into the integration copy.
@@ -325,8 +336,11 @@ func (w *Worktree) Integrate(name string) Merge {
 		return Merge{Error: "没有这名成员的工作副本"}
 	}
 	w.resetIntegration() // 验证者不改文件；合入的前提是集成副本干净
-	if _, e := must(w.g(m.Dir, append([]string{"add", "-A"}, w.addSpec()...)...), "暂存成员改动"); e != nil {
+	if _, e := must(w.g(m.Dir, "add", "-A", "--", "."), "暂存成员改动"); e != nil {
 		return Merge{Error: e.Error()}
+	}
+	if deps := w.depPaths(); len(deps) > 0 {
+		w.g(m.Dir, append([]string{"reset", "-q", m.Base, "--"}, deps...)...)
 	}
 	st := numstat(w.g(m.Dir, "diff", "--cached", "--numstat", m.Base).out)
 	if len(st.Files) == 0 {
