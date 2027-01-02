@@ -183,7 +183,7 @@ func openServer(ctx context.Context, root, endpoint, protocol string, desktop *d
 	// No Client.Timeout: it would cut a long stream mid-body. Headers are bounded
 	// by the transport, body inactivity by the adapters, total time by the turn ctx.
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.ResponseHeaderTimeout = 45 * time.Second
+	tr.ResponseHeaderTimeout = 90 * time.Second
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var gw *gateway.Gateway
 	if desktop != nil {

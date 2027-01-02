@@ -260,7 +260,7 @@ func (c *childService) runMember(ctx context.Context, project, sid, tid, root, l
 	if call["name"] != "subagent" || s(call["id"]) == "" {
 		return toolResult(call, "invalid subagent identity", true)
 	}
-	p := orchestration.Parent{ProjectID: project, SessionID: sid, TurnID: tid, Root: root, Model: c.selected(), Allowed: []string{"subagent", "read", "read_document", "ls", "grep", "find"}, ReadOnly: true, MaxSteps: 32, Step: execution.StepOf(ctx)}
+	p := orchestration.Parent{ProjectID: project, SessionID: sid, TurnID: tid, Root: root, Model: c.selected(), Allowed: []string{"subagent", "read", "read_document", "ls", "grep", "find"}, ReadOnly: true, MaxSteps: 256, Step: execution.StepOf(ctx)}
 	if fx != nil {
 		ctx = withEffects(ctx, fx)
 		p.Allowed = []string{"subagent", "read", "read_document", "ls", "grep", "find", "write", "edit"}

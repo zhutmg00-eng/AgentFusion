@@ -115,11 +115,11 @@ func openChildren(root, workspace string, g *gateway.Gateway, server *Server) (*
 	}, RenderPDF: server.renderPDFPages}
 	lanes := map[string]orchestration.Lane{}
 	for _, n := range []string{"worker", "explore", "researcher", "reviewer"} {
-		lanes[n] = orchestration.Lane{ReadOnly: true, Allowed: []string{"read", "read_document", "ls", "grep", "find"}, MaxSteps: 8, System: "仅检查当前工作区（支持 read/read_document 读取纯文本、PDF、DOCX、PPTX、XLSX、ZIP 及 grep/find 检索）。只读；根据实际工具结果作答；不可委派。"}
+		lanes[n] = orchestration.Lane{ReadOnly: true, Allowed: []string{"read", "read_document", "ls", "grep", "find"}, MaxSteps: 16, System: "仅检查当前工作区（支持 read/read_document 读取纯文本、PDF、DOCX、PPTX、XLSX、ZIP 及 grep/find 检索）。只读；根据实际工具结果作答；不可委派。"}
 	}
 	// Writable members exist only inside a swarm board: without the effects in
 	// the context every write is refused and the model call itself is rejected.
-	lanes[writerLane] = orchestration.Lane{Allowed: []string{"read", "read_document", "ls", "grep", "find", "write", "edit"}, MaxSteps: 16, System: "你是 swarm 协作中的一名执行者（支持 read/read_document 读取纯文本、PDF、DOCX、PPTX、XLSX、ZIP 及 grep/find 检索）。只在分配给你的范围内改文件；根据实际工具结果作答；不可委派。完成后汇报改了哪些文件、结果依据和未完成事项。"}
+	lanes[writerLane] = orchestration.Lane{Allowed: []string{"read", "read_document", "ls", "grep", "find", "write", "edit"}, MaxSteps: 32, System: "你是 swarm 协作中的一名执行者（支持 read/read_document 读取纯文本、PDF、DOCX、PPTX、XLSX、ZIP 及 grep/find 检索）。只在分配给你的范围内改文件；根据实际工具结果作答；不可委派。完成后汇报改了哪些文件、结果依据和未完成事项。"}
 	bindWriters(&w)
 	m, e := orchestration.New(db, lanes, 4, w.Run)
 	if e != nil {
@@ -149,7 +149,7 @@ func (c *childService) runProject(ctx context.Context, project, sid, tid, work s
 	if call["name"] != "subagent" || s(call["id"]) == "" {
 		return toolResult(call, "invalid subagent identity", true)
 	}
-	p := orchestration.Parent{ProjectID: project, SessionID: sid, TurnID: tid, Root: work, Model: c.selected(), Allowed: []string{"subagent", "read", "read_document", "ls", "grep", "find"}, ReadOnly: readonly, MaxSteps: 32, Step: execution.StepOf(ctx)}
+	p := orchestration.Parent{ProjectID: project, SessionID: sid, TurnID: tid, Root: work, Model: c.selected(), Allowed: []string{"subagent", "read", "read_document", "ls", "grep", "find"}, ReadOnly: readonly, MaxSteps: 256, Step: execution.StepOf(ctx)}
 	out, e := c.manager.Run(ctx, p, s(call["id"]), o(call["args"]))
 	if e != nil {
 		return toolResult(call, e.Error(), true)

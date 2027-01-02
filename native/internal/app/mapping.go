@@ -464,7 +464,23 @@ func viewApproval(a state.Approval, raw *client.Approval) views.Approval {
 	target, detail := summarizeApprovalInput(raw.Input)
 	out.Target = target
 	out.Detail = detail
+	if reviewNote := approvalReviewNote(raw.Input); reviewNote != "" && (out.Reason == "" || out.Reason == "仅允许本次已登记的操作") {
+		out.Reason = "AI 审批员转人工：" + reviewNote
+	}
 	return out
+}
+
+func approvalReviewNote(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var body struct {
+		ReviewNote string `json:"review_note"`
+	}
+	if json.Unmarshal(raw, &body) != nil {
+		return ""
+	}
+	return strings.TrimSpace(body.ReviewNote)
 }
 
 // summarizeApprovalInput 从审批参数里取出目标与一段可展开的全文摘要。
@@ -476,7 +492,7 @@ func summarizeApprovalInput(raw json.RawMessage) (target, detail string) {
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return "", ""
 	}
-	for _, key := range []string{"path", "file_path", "target", "url", "command", "cmd", "ref", "expression"} {
+	for _, key := range []string{"path", "file_path", "target", "url", "command", "cmd", "member", "brief", "ref", "expression"} {
 		if v, ok := body[key].(string); ok && strings.TrimSpace(v) != "" {
 			target = strings.TrimSpace(v)
 			break

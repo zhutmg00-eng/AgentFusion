@@ -331,12 +331,15 @@ func (j journal) End(ctx context.Context, tid string, result turn.Result) error 
 		return ctx.Err()
 	}
 	r.Turns[tid] = result.Status
-	newMessage(&r, "assistant", result.Text)
+	msg := newMessage(&r, "assistant", result.Text)
 	r.State = "idle"
 	r.Error = ""
 	if result.Status != "completed" && result.Status != "aborted" {
 		r.State = "attention"
 		r.Error = result.Error
+		if r.Error == "max_steps" {
+			r.Error = "已达到单回合最大步数上限（64 步），请直接发送「继续」接着执行。"
+		}
 	} else if result.Status == "completed" && v.verified(r, r.Pending, planning(r)) && (planning(r) || r.DeliveryTurn == tid && (r.Plan || r.Goal || r.ReviewRequested)) {
 		r.State = "ready"
 	}
@@ -349,7 +352,25 @@ func (j journal) End(ctx context.Context, tid string, result turn.Result) error 
 		} else {
 			r.Board.settle("failed", "本回合没有经独立验证者确认收尾")
 			r.State = "attention"
-			r.Error = "协作未完成验收"
+			if r.Error != "" {
+				r.Error = "协作未完成验收（" + r.Error + "）"
+			} else {
+				r.Error = "协作未完成验收"
+			}
+		}
+	}
+	if meta := o(msg["meta"]); meta != nil {
+		if result.MS > 0 {
+			meta["ms"] = result.MS
+		}
+		if result.Model != "" {
+			meta["model"] = result.Model
+		}
+		if result.Aborted {
+			meta["aborted"] = true
+		}
+		if r.Error != "" {
+			meta["error"] = r.Error
 		}
 	}
 	v.closeFS(r.Board, false)

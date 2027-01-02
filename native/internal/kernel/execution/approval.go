@@ -150,8 +150,23 @@ func (b *ApprovalBroker) AskExternal(ctx context.Context, sid, tid, call, name s
 	var raw json.RawMessage
 	if preview != nil {
 		data, e := json.Marshal(preview)
-		if e != nil || len(data) > 8192 {
+		if e != nil {
 			return false, errors.New("invalid approval preview")
+		}
+		if len(data) > 8192 {
+			compact := M{"truncated": true}
+			for _, k := range []string{"path", "command", "member", "role", "url", "review_note"} {
+				if v, ok := preview[k].(string); ok && v != "" {
+					if len(v) > 512 {
+						v = strings.ToValidUTF8(v[:512], "") + "…"
+					}
+					compact[k] = v
+				}
+			}
+			data, e = json.Marshal(compact)
+			if e != nil || len(data) > 8192 {
+				return false, errors.New("invalid approval preview")
+			}
 		}
 		raw = data
 	}

@@ -338,6 +338,7 @@ type fetchedSession struct {
 	PendingReview                   *client.ReviewBinding
 	Title                           string
 	State                           string
+	Error                           string
 	Busy                            bool
 	PresetLabel                     string
 	Model                           string // "" = 服务端没有模型
@@ -386,6 +387,9 @@ func slimSession(s *client.Session) fetchedSession {
 	}
 	if s.ActiveTurnID != nil {
 		out.ActiveTurnID = *s.ActiveTurnID
+	}
+	if s.Error != nil {
+		out.Error = strings.TrimSpace(*s.Error)
 	}
 	return out
 }
@@ -1450,6 +1454,26 @@ func (c *Controller) viewDetailLocked(id string) (*views.SessionDetail, string, 
 		// 否则保持中性的可继续输入（01-natural-dialog.md §03）。
 		if detail.State == views.StateIdle && lastTurnAborted(c.snap.Messages) {
 			detail.State = views.StateStopped
+		}
+		if detail.State == views.StateNeedsAttention && hasFetched && fetched.Error != "" {
+			hasErrBlock := false
+			for i := len(detail.Blocks) - 1; i >= 0; i-- {
+				if detail.Blocks[i].User {
+					break
+				}
+				if detail.Blocks[i].Kind == views.KindText && detail.Blocks[i].Status == views.StatusFailed {
+					hasErrBlock = true
+					break
+				}
+			}
+			if !hasErrBlock {
+				detail.Blocks = append(detail.Blocks, views.Block{
+					ID:     "session-err:" + id,
+					Kind:   views.KindText,
+					Status: views.StatusFailed,
+					Body:   "（本回合未完成：" + fetched.Error + "）",
+				})
+			}
 		}
 	}
 

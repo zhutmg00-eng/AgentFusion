@@ -176,6 +176,9 @@ func (v *Server) approve(ctx context.Context, q approvalAsk) (bool, error) {
 }
 
 func ruleAllows(mode, name string, inside bool) bool {
+	if (mode == "smart" || mode == "assist") && (name == "swarm_add_worker" || name == "swarm_finish") {
+		return true
+	}
 	d, e := execution.DecideApprovalMode(M{"mode": mode, "tool": name, "inside": inside && pathBound(name)})
 	return e == nil && d["decision"] == "allow"
 }
@@ -244,10 +247,17 @@ func (v *Server) review(ctx context.Context, model string, q approvalAsk) (bool,
 	defer cancel()
 	res, e := v.gw.GenerateOnce(c, gateway.Obj{
 		"modelId": model, "purpose": "approval_review", "tools": []any{},
+		"thinkingLevel": "off", "maxOutputTokens": 128,
 		"messages": []M{{"role": "system", "content": reviewerSystem}, {"role": "user", "content": b.String()}},
 	})
 	if e != nil || !res.OK {
-		return false, ""
+		if ctx.Err() != nil {
+			return false, ""
+		}
+		if res.Message != "" {
+			return false, "自动审批模型调用失败（" + res.Message + "），已转人工确认"
+		}
+		return false, "自动审批模型响应超时或失败，已转人工确认"
 	}
 	answer := strings.TrimSpace(res.Text)
 	first := strings.TrimSpace(strings.SplitN(answer, "\n", 2)[0])

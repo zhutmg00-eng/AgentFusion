@@ -74,12 +74,18 @@ func TestAutoApprovalModes(t *testing.T) {
 		return approvalAsk{sid: "s1", tid: "t1", call: call, name: name, preview: M{"url": "https://example.com"}, inside: inside, actor: "主代理", task: "整理周报"}
 	}
 
-	// Default is assist: edits inside the workspace pass by rule, no model call.
+	// Default is assist: edits inside the workspace and swarm orchestration pass by rule, no model call.
 	if mode, reviewer, _ := v.approvalSetting(); mode != "assist" || reviewer != "pilot-chat" {
 		t.Fatalf("default: %s %s", mode, reviewer)
 	}
 	if ok, e := v.approve(ctx, q("write", true, "c1")); !ok || e != nil || calls.Load() != 0 {
 		t.Fatalf("workspace write should pass by rule: %v %v calls=%d", ok, e, calls.Load())
+	}
+	if ok, e := v.approve(ctx, q("swarm_add_worker", false, "c1b")); !ok || e != nil || calls.Load() != 0 {
+		t.Fatalf("swarm_add_worker should pass by rule in assist: %v %v calls=%d", ok, e, calls.Load())
+	}
+	if ok, e := v.approve(ctx, q("swarm_finish", false, "c1c")); !ok || e != nil || calls.Load() != 0 {
+		t.Fatalf("swarm_finish should pass by rule in assist: %v %v calls=%d", ok, e, calls.Load())
 	}
 	// Other actions go to the reviewer; ALLOW passes without a human.
 	if ok, e := v.approve(ctx, q("browser_open", false, "c2")); !ok || e != nil || calls.Load() != 1 {

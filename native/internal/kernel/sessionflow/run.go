@@ -142,7 +142,7 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		sys += "\n\n" + idx
 	}
 	prepare = projectMemory(prepare, mem)
-	runner := &turn.Runner{Store: journal{srv: v, sid: sid, tid: tid}, Stream: v.accountedStream(sid, "main"), ModelID: r.Model, SessionID: sid, Cwd: work, System: sys, ThinkingLevel: thinking, Specs: specs, ValidateInput: valid, Prepare: prepare, MaxSteps: 16, MaxRetries: -1, RetryDelay: 100 * time.Millisecond, InactivityTimeout: 35 * time.Second}
+	runner := &turn.Runner{Store: journal{srv: v, sid: sid, tid: tid}, Stream: v.accountedStream(sid, "main"), ModelID: r.Model, SessionID: sid, Cwd: work, System: sys, ThinkingLevel: thinking, Specs: specs, ValidateInput: valid, Prepare: prepare, MaxSteps: 64, MaxRetries: -1, RetryDelay: 100 * time.Millisecond, InactivityTimeout: 120 * time.Second}
 	runner.Execute = func(c context.Context, calls []M, scope turn.Scope) ([]M, error) {
 		c = execution.WithStep(c, scope.Step)
 		result := make([]M, 0, len(calls))
