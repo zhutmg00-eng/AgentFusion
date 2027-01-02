@@ -130,3 +130,54 @@ func TestPlausibleText(t *testing.T) {
 		t.Fatal("plausibleText misjudged")
 	}
 }
+
+// XeTeX + FandolHei (the user's lecture PDFs): Identity-H, no ToUnicode, a
+// bare CFF program, and CIDSystemInfo Adobe-GB1 — codes are GB1 CIDs.
+func TestPDFType0AdobeGB1WithoutToUnicode(t *testing.T) {
+	var probe pdfFont
+	if !probe.useCollectionMap("GB1") {
+		t.Fatal("GB1 table missing")
+	}
+	cidOf := map[string]uint32{}
+	for k, v := range probe.cmap {
+		if (v == "统" || v == "计" || v == "学") && (cidOf[v] == 0 || k < cidOf[v]) {
+			cidOf[v] = k
+		}
+	}
+	hex := ""
+	for _, ch := range []string{"统", "计", "学"} {
+		hex += fmt.Sprintf("%04x", cidOf[ch]&0xffff)
+	}
+	pdf := pdfWithType0("BT /F1 18 Tf 72 720 Td <"+hex+"> Tj ET", nil)
+	pdf = bytes.Replace(pdf, []byte("/Registry (Adobe) /Ordering (Identity) /Supplement 0"), []byte("/Registry (Adobe) /Ordering (GB1) /Supplement 5"), 1)
+	pdf = fixXref(pdf)
+	res, err := Extract(context.Background(), "ch2.pdf", pdf, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Text, "统计学") || strings.Contains(res.Text, "Unicode 映射") {
+		t.Fatalf("GB1 CIDs not mapped:\n%s", res.Text)
+	}
+}
+
+// fixXref rebuilds the xref after an in-place edit that changed lengths.
+func fixXref(pdf []byte) []byte {
+	body := pdf[:bytes.LastIndex(pdf, []byte("xref\n"))]
+	var offs []int
+	for n := 1; ; n++ {
+		i := bytes.Index(body, []byte(fmt.Sprintf("\n%d 0 obj\n", n)))
+		if i < 0 {
+			break
+		}
+		offs = append(offs, i+1)
+	}
+	var b bytes.Buffer
+	b.Write(body)
+	x := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(offs)+1)
+	for _, o := range offs {
+		fmt.Fprintf(&b, "%010d 00000 n \n", o)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offs)+1, x)
+	return b.Bytes()
+}

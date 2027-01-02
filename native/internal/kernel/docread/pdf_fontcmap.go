@@ -1,7 +1,12 @@
 package docread
 
 import (
+	"bytes"
+	"compress/gzip"
+	"embed"
 	"encoding/binary"
+	"io"
+	"sync"
 	"unicode"
 )
 
@@ -9,8 +14,10 @@ import (
 //
 // XeTeX/xdvipdfmx and some Office exports write Identity-H fonts without a
 // ToUnicode CMap. The character codes are then CIDs (usually glyph ids), and
-// the only Unicode information left is the embedded font program's own 'cmap'
-// table. We invert that table (glyph id → code point). When it is missing we
+// the Unicode information left is either the Adobe character collection the
+// font declares (CIDSystemInfo Adobe-GB1 etc. — then codes are collection
+// CIDs and Adobe's UCS2 table maps them) or the embedded font program's own
+// 'cmap' table. We invert that table (glyph id → code point). When it is missing we
 // refuse to guess: decoding raw glyph ids as UTF-16 produced Thai/Hangul/
 // Tibetan mojibake that looked "printable" and misled the model.
 
@@ -204,4 +211,74 @@ func plausibleText(s string) bool {
 		}
 	}
 	return total > 0 && good*10 >= total*9
+}
+
+//go:embed cidmaps/*.gz
+var cidMaps embed.FS
+
+var (
+	cidMapMu    sync.Mutex
+	cidMapCache = map[string]*pdfFont{}
+)
+
+// adobeCollection returns the Adobe character collection (GB1, CNS1, Japan1,
+// Korea1) a descendant CID font declares, or "".
+func (d *pdfDoc) adobeCollection(fd pdfDict) string {
+	arr, _ := d.resolve(fd["DescendantFonts"]).([]any)
+	if len(arr) == 0 {
+		return ""
+	}
+	cid := d.dictOf(arr[0])
+	if cid == nil {
+		return ""
+	}
+	info := d.dictOf(cid["CIDSystemInfo"])
+	if info == nil {
+		return ""
+	}
+	str := func(v any) string {
+		switch x := d.resolve(v).(type) {
+		case []byte:
+			return string(x)
+		case string:
+			return x
+		case pdfName:
+			return string(x)
+		}
+		return ""
+	}
+	if str(info["Registry"]) != "Adobe" {
+		return ""
+	}
+	switch o := str(info["Ordering"]); o {
+	case "GB1", "CNS1", "Japan1", "Korea1":
+		return o
+	}
+	return ""
+}
+
+// useCollectionMap maps Identity-H/V codes (= CIDs) of an Adobe collection to
+// Unicode with Adobe's published <collection>-UCS2 table.
+func (f *pdfFont) useCollectionMap(ordering string) bool {
+	cidMapMu.Lock()
+	defer cidMapMu.Unlock()
+	t, ok := cidMapCache[ordering]
+	if !ok {
+		raw, e := cidMaps.ReadFile("cidmaps/Adobe-" + ordering + "-UCS2.gz")
+		if e == nil {
+			if zr, e := gzip.NewReader(bytes.NewReader(raw)); e == nil {
+				if text, e := io.ReadAll(io.LimitReader(zr, 4<<20)); e == nil {
+					t = &pdfFont{cmap: map[uint32]string{}}
+					t.parseToUnicode(text)
+				}
+			}
+		}
+		cidMapCache[ordering] = t
+	}
+	if t == nil || !t.hasCMap {
+		return false
+	}
+	// The table is shared and read-only after parsing.
+	f.cmap, f.codeLens, f.hasCMap = t.cmap, []int{2}, true
+	return true
 }

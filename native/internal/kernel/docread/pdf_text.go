@@ -791,7 +791,10 @@ func (d *pdfDoc) loadFont(res pdfDict, name string) *pdfFont {
 			}
 		}
 		if f.isType0 && !f.hasCMap && !f.gbkEnc && !f.utf16Enc {
-			d.loadEmbeddedCMap(f, fd)
+			identity := strings.HasPrefix(f.encoding, "Identity-")
+			if o := d.adobeCollection(fd); !(identity && o != "" && f.useCollectionMap(o)) {
+				d.loadEmbeddedCMap(f, fd)
+			}
 		}
 	}
 	if cacheKey != "" {
