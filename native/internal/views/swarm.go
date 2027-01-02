@@ -85,9 +85,9 @@ func swarmSummary(v *SwarmView) string {
 	head := v.Status.Label()
 	if v.Running() {
 		if n := v.Working(); n > 0 {
-			head = fmt.Sprintf("%d 名成员工作中", n)
+			head = fmt.Sprintf("Orchestrator 调度中 · %d 名成员工作中", n)
 		} else {
-			head = "成员待命中"
+			head = "Orchestrator 规划调度中"
 		}
 	}
 	return fmt.Sprintf("%s · %d 名成员 · %d 条消息", head, v.Workers(), v.PostCount)

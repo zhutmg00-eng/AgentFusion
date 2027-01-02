@@ -197,6 +197,11 @@ type NativeWorker struct {
 	Guard       func(context.Context, Child, execution.Request) error
 	BeforeWrite func(context.Context, Child, execution.Request) error
 	RenderPDF   func(ctx context.Context, pdfBytes []byte, startPage, endPage, width int) (int, [][]byte, error)
+	// Optional read-only extra tools (e.g. built-in office read_skill) and
+	// ephemeral child turn events for live Swarm progress reporting.
+	ExtraSpecs   func(Child) []any
+	ExtraExecute func(context.Context, Child, Object) (Object, bool)
+	OnEvent      func(context.Context, Child, Object)
 }
 
 func (w NativeWorker) Run(ctx context.Context, c Child, meter *Meter) (turn.Result, error) {
@@ -233,6 +238,9 @@ func (w NativeWorker) Run(ctx context.Context, c Child, meter *Meter) (turn.Resu
 	for _, s := range x.Specs() {
 		specs = append(specs, s)
 	}
+	if w.ExtraSpecs != nil {
+		specs = append(specs, w.ExtraSpecs(c)...)
+	}
 	r := turn.Runner{Store: j, SessionID: c.SessionID, ModelID: c.Model, Cwd: c.Root, System: c.System, Specs: specs, MaxSteps: c.MaxSteps, FinalReportPrompt: "请汇总已完成工作、结果依据和未完成事项，不再调用工具。",
 		Stream: func(ctx context.Context, req Object, emit func(Object) error) error {
 			if e := meter.BeforeRequest(); e != nil {
@@ -244,7 +252,34 @@ func (w NativeWorker) Run(ctx context.Context, c Child, meter *Meter) (turn.Resu
 			if s.SessionID != c.SessionID || s.Cwd != c.Root {
 				return nil, errors.New("child scope changed")
 			}
-			return x.ExecuteBatch(execution.WithStep(ctx, s.Step), b), nil
+			stepCtx := execution.WithStep(ctx, s.Step)
+			if w.ExtraExecute == nil {
+				return x.ExecuteBatch(stepCtx, b), nil
+			}
+			var fileCalls []Object
+			var fileSlots []int
+			out := make([]Object, len(b))
+			for i, call := range b {
+				if res, ok := w.ExtraExecute(stepCtx, c, call); ok {
+					out[i] = res
+					continue
+				}
+				fileCalls = append(fileCalls, call)
+				fileSlots = append(fileSlots, i)
+			}
+			if len(fileCalls) > 0 {
+				res := x.ExecuteBatch(stepCtx, fileCalls)
+				for j, slot := range fileSlots {
+					if j < len(res) {
+						out[slot] = res[j]
+					}
+				}
+			}
+			return out, nil
 		}}
-	return r.Run(ctx, c.ID, c.Prompt, nil)
+	var onEv func(Object)
+	if w.OnEvent != nil {
+		onEv = func(ev Object) { w.OnEvent(ctx, c, ev) }
+	}
+	return r.Run(ctx, c.ID, c.Prompt, onEv)
 }

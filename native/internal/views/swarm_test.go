@@ -1,6 +1,7 @@
 package views
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -138,6 +139,38 @@ func TestSwarmCommand(t *testing.T) {
 	}
 	if got := commandChoices("/plan /sw"); len(got) != 0 {
 		t.Fatalf("/swarm must not pair with /plan: %+v", got)
+	}
+}
+
+func TestNewTaskPreservesSwarmMode(t *testing.T) {
+	var created []NewTaskSubmit
+	m := NewModel()
+	m.SetConn(ConnOnline)
+	m.SetModelReady(true)
+	tt := openTester(t, m, Actions{
+		OnCreateTask: func(req NewTaskSubmit) { created = append(created, req) },
+	}, 1320, 860)
+	defer tt.Close()
+
+	m.SetDraft("/swarm 根据讲义整理复习资料")
+	tt.Advance(50 * time.Millisecond)
+	if err := tt.Click("发送"); err != nil {
+		t.Fatalf("click send: %v", err)
+	}
+	if len(created) != 1 || !created[0].SwarmMode || created[0].Prompt != "根据讲义整理复习资料" {
+		t.Fatalf("new task lost SwarmMode: %+v", created)
+	}
+
+	// Long pasted prompt prefixed with /swarm keeps SwarmMode + Markdown.
+	created = nil
+	long := "/swarm " + strings.Repeat("统", 4100)
+	m.SetDraft(long)
+	tt.Advance(50 * time.Millisecond)
+	if err := tt.Click("发送"); err != nil {
+		t.Fatalf("click send long swarm: %v", err)
+	}
+	if len(created) != 1 || !created[0].SwarmMode || created[0].Markdown == "" {
+		t.Fatalf("long /swarm lost SwarmMode or Markdown: %+v", created)
 	}
 }
 

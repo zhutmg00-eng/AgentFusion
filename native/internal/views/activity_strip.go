@@ -70,8 +70,11 @@ func FormatActivityHeadline(d *SessionDetail, a LiveActivity) string {
 		return "正在停止本轮，等待当前操作安全收尾…"
 	}
 	stepPrefix := ""
+	if d != nil && d.Swarm != nil && d.Swarm.Running() {
+		stepPrefix = "Orchestrator · "
+	}
 	if a.Step > 0 {
-		stepPrefix = "第 " + itoa(a.Step) + " 步 · "
+		stepPrefix += "第 " + itoa(a.Step) + " 步 · "
 	}
 	toolAction := func(tool, verb string) string {
 		label := friendlyToolName(tool)
@@ -185,6 +188,14 @@ func friendlyToolName(tool string) string {
 		return "保存交付文件"
 	case "subagent":
 		return "子代理"
+	case "swarm_add_worker":
+		return "派发子智能体"
+	case "swarm_finish":
+		return "确认协作收尾"
+	case "board_post":
+		return "更新协作看板"
+	case "board_read", "swarm_wait", "swarm_start":
+		return "查看协作看板"
 	case "ask_user":
 		return "向你确认"
 	default:

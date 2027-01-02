@@ -129,9 +129,10 @@ var verbKeywords = []struct {
 	verb string
 	keys []string
 }{
-	{"读取", []string{"读取", "查看", "打开", "read", "cat ", "view", "open"}},
+	{"委派", []string{"swarm_add_worker", "subagent"}},
+	{"读取", []string{"读取", "查看", "打开", "read", "cat ", "view", "open", "board_read", "swarm_wait", "swarm_start"}},
 	{"搜索", []string{"搜索", "检索", "查找", "search", "grep", "find", "glob", "list", "ls"}},
-	{"写入", []string{"写入", "修改", "编辑", "创建", "保存", "删除", "write", "edit", "patch", "create", "save", "apply"}},
+	{"写入", []string{"写入", "修改", "编辑", "创建", "保存", "删除", "write", "edit", "patch", "create", "save", "apply", "board_post"}},
 	{"运行", []string{"运行", "执行", "测试", "run", "exec", "powershell", "bash", "shell", "test", "python", "go ", "npm"}},
 }
 

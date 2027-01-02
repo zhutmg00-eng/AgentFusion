@@ -632,9 +632,12 @@ func detailSignature(d *views.SessionDetail) string {
 		}
 	}
 	if sw := d.Swarm; sw != nil {
-		fmt.Fprintf(&sb, "sw:%s|%s|%d|%d|", sw.ID, sw.Status, sw.PostCount, len(sw.Posts))
+		fmt.Fprintf(&sb, "sw:%s|%s|%s|%t|%t|%d|%d|", sw.ID, sw.Title, sw.Status, sw.Isolated, sw.Drafts, sw.PostCount, len(sw.Posts))
+		if l := sw.Landing; l != nil {
+			fmt.Fprintf(&sb, "sl:%t|%t|%d|%d|%d|%t|%t|%t|%s|", l.OK, l.Stopped, l.Files, l.Added, l.Removed, l.Drafts, l.Restorable, l.Restored, l.PatchPath)
+		}
 		for _, m := range sw.Members {
-			fmt.Fprintf(&sb, "sm:%s|%s|%s|%d;", m.Name, m.State, m.Activity, m.Turns)
+			fmt.Fprintf(&sb, "sm:%s|%s|%s|%d|%d|%d|%s|%s;", m.Name, m.State, m.Activity, m.Turns, m.LastSeq, m.Merges, m.Workdir, m.DraftsDir)
 		}
 	}
 	for _, q := range d.Asks {

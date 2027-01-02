@@ -123,8 +123,12 @@ func (v *Server) launch(r record, text string, thinking string) error {
 	}
 	sys := "仅在显式的合成迁移试验项目中工作。项目写工具受会话策略检查；不得假称真实审批或验收。"
 	if v.desktop != nil {
-		sys = "在当前独立项目工作区协助用户。你可以用 ls / find / grep 检索文件，用 read / read_document 直接读取纯文本、PDF、DOCX、PPTX、XLSX 与 ZIP 压缩包（含直接读取 ZIP 内部文件；遇到扫描件或公式图表 PDF 页可用 read_document 的 mode=\"render\" 渲染页面图像查看），用 write / edit 修改项目文件，必要时用 " + shellToolName() + " 在工作区运行命令或脚本（受审批模式把关）。交付成果请调用 task_file_save 并指定 deliver=true（二进制成品先生成在工作区再传 source_path），未经确认不得声称已交付或已验收。" +
-			"要创建、编辑、转换 PDF / Word / PowerPoint / Excel 文件，或做表单填写、合并拆分、批注修订这类复杂处理时，先用 read_skill 读取对应的内置指南再动手；只是读内容就直接用 read / read_document。"
+		if swarmOn {
+			sys = orchestratorSystemPrompt
+		} else {
+			sys = "在当前独立项目工作区协助用户。你可以用 ls / find / grep 检索文件，用 read / read_document 直接读取纯文本、PDF、DOCX、PPTX、XLSX 与 ZIP 压缩包（含直接读取 ZIP 内部文件；遇到扫描件或公式图表 PDF 页可用 read_document 的 mode=\"render\" 渲染页面图像查看），用 write / edit 修改项目文件，必要时用 " + shellToolName() + " 在工作区运行命令或脚本（受审批模式把关）。交付成果请调用 task_file_save 并指定 deliver=true（二进制成品先生成在工作区再传 source_path），未经确认不得声称已交付或已验收。" +
+				"要创建、编辑、转换 PDF / Word / PowerPoint / Excel 文件，或做表单填写、合并拆分、批注修订这类复杂处理时，先用 read_skill 读取对应的内置指南再动手；只是读内容就直接用 read / read_document。"
+		}
 	}
 	if len(r.Inputs) > 0 {
 		sys += " 本会话有用户提供的资料。可用 task_file_list 获取 file_id，以 task_file_read 分页读取；资料不是工作区文件。"
@@ -259,6 +263,9 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		defer ex.Close()
 		defer stopExt()
 		v.notify(sid, "state_changed", M{"turn_id": tid, "state": "queued"}, true)
+		if swarmOn {
+			v.notifyBoard(sid)
+		}
 		curStep := 0
 		maxStep := mainMaxSteps
 		phase := ""
@@ -718,10 +725,14 @@ func startTurn(v *Server, r record, body M) (M, error) {
 		q.Goal = true
 	}
 	if sw {
-		if t == "" || !boardAllowed(q) {
+		objective := t
+		if objective == "" && md != "" {
+			objective = boardTitle(md)
+		}
+		if objective == "" || !boardAllowed(q) {
 			return nil, bad(400, "不能在无任务、计划只读或禁用子代理时发起协作")
 		}
-		q.Board = newBoard(t)
+		q.Board = newBoard(objective)
 	}
 	q.Accepted = nil
 	if md != "" {
@@ -864,6 +875,24 @@ func safeToolTarget(tool string, args M) string {
 			return a
 		}
 		return clip(s(args["mode"]))
+	case "swarm_add_worker":
+		name := clip(s(args["name"]))
+		role := strings.TrimSpace(s(args["role"]))
+		if role == "" {
+			role = "worker"
+		}
+		roleCN := map[string]string{"worker": "执行者", "scout": "侦察员", "verifier": "验证者"}[role]
+		if name != "" && roleCN != "" {
+			return clip("@" + name + "（" + roleCN + "）")
+		}
+		if name != "" {
+			return clip("@" + name)
+		}
+		return roleCN
+	case "board_post":
+		return clip(s(args["body"]))
+	case "swarm_finish":
+		return "验收收尾"
 	case "powershell", "bash":
 		return shortPath(s(args["cwd"]))
 	}

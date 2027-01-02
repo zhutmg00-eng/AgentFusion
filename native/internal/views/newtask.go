@@ -51,19 +51,19 @@ type Attachment struct {
 // NewTaskSubmit is the immutable payload emitted when the user submits the
 // new-conversation panel.
 type NewTaskSubmit struct {
-	Prompt             string
-	Markdown           string
-	Preset             string
-	ProjectID          string // "" means explicit unbind (project_id: null)
-	Title              string
-	Effort             Effort
-	PlanMode, GoalMode bool
-	Inputs             []Attachment
-	Images             []DraftImage
-	ImagePolicy        string
-	Model              string
-	References         []DraftReference
-	ConfirmStale       bool
+	Prompt                        string
+	Markdown                      string
+	Preset                        string
+	ProjectID                     string // "" means explicit unbind (project_id: null)
+	Title                         string
+	Effort                        Effort
+	PlanMode, GoalMode, SwarmMode bool
+	Inputs                        []Attachment
+	Images                        []DraftImage
+	ImagePolicy                   string
+	Model                         string
+	References                    []DraftReference
+	ConfirmStale                  bool
 }
 
 func defaultPresetOptions() []PresetOption {
@@ -149,6 +149,7 @@ func newTaskPanel(m *Model, a Actions) {
 			Effort:     m.Effort.Peek(),
 			PlanMode:   cmd.plan,
 			GoalMode:   cmd.goal,
+			SwarmMode:  cmd.swarm,
 			Inputs:     slices.Clone(m.NewTaskInputs.Peek()),
 			Images:     imgs,
 			References: refs,

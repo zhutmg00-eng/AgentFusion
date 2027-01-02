@@ -94,6 +94,8 @@ type Server struct {
 	snapshots         map[string]*extensions.Snapshot
 	mu                sync.Mutex
 	live              map[string]*swarmLive // swarm file isolation by board ID (swarm_fs.go)
+	swarmActMu        sync.Mutex
+	swarmAct          map[string]map[string]string // transient live member activity (boardID -> member -> status)
 	root, workspace   string
 	db                *persistence.DB
 	gw                *gateway.Gateway
@@ -367,7 +369,7 @@ func (v *Server) snapshot(r record, full bool) M {
 	}
 	if full {
 		if r.Board != nil {
-			w["swarm"] = r.Board
+			w["swarm"] = v.boardSnapshot(r.Board)
 		}
 		w["messages"] = msgs
 		w["files"] = filesOf(r)

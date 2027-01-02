@@ -251,7 +251,7 @@ func intersection(parent, child []string, ro bool) []string {
 		}
 		if ro {
 			switch n {
-			case "read", "ls", "grep", "find":
+			case "read", "read_document", "ls", "grep", "find":
 			default:
 				continue
 			}

@@ -1747,8 +1747,16 @@ func (c *Controller) actionCreateTask(req views.NewTaskSubmit) {
 	for _, att := range req.Inputs {
 		inputs = append(inputs, client.Input{Name: att.Name, Content: att.Content})
 	}
+	prompt := req.Prompt
+	if req.SwarmMode {
+		if prompt != "" {
+			prompt = "/swarm " + prompt
+		} else {
+			prompt = "/swarm"
+		}
+	}
 	payload := client.CreateSessionRequest{
-		Prompt:        req.Prompt,
+		Prompt:        prompt,
 		Markdown:      req.Markdown,
 		Preset:        strings.TrimSpace(req.Preset),
 		Title:         strings.TrimSpace(req.Title),
@@ -1868,6 +1876,7 @@ func newTaskFingerprint(req views.NewTaskSubmit) string {
 	write(req.Preset)
 	write(fmt.Sprint(req.PlanMode))
 	write(fmt.Sprint(req.GoalMode))
+	write(fmt.Sprint(req.SwarmMode))
 	write(req.ProjectID)
 	write(req.Title)
 	write(thinkingLevel(req.Effort))

@@ -146,6 +146,7 @@ func (v *Server) closeFS(b *nativeBoard, finished bool) {
 	b.Landing = landing
 	l.snapshotInto(b)
 	delete(v.live, b.ID)
+	v.clearSwarmBoardActivity(b.ID)
 }
 
 func head(xs []string, n int) []string {

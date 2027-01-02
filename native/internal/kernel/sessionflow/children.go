@@ -112,14 +112,31 @@ func openChildren(root, workspace string, g *gateway.Gateway, server *Server) (*
 			return errors.New("unapproved child model or write scope")
 		}
 		return server.accountedStream(k.ParentSessionID, "child")(c, req, emit)
-	}, RenderPDF: server.renderPDFPages}
+	}, RenderPDF: server.renderPDFPages,
+		ExtraSpecs: func(orchestration.Child) []any {
+			if server.desktop == nil {
+				return nil
+			}
+			return []any{officeSkillSpec()}
+		},
+		ExtraExecute: func(c context.Context, _ orchestration.Child, call M) (M, bool) {
+			if server.desktop == nil || s(call["name"]) != "read_skill" {
+				return nil, false
+			}
+			return server.readOfficeSkill(call), true
+		},
+		OnEvent: func(c context.Context, ch orchestration.Child, ev M) {
+			if server.desktop != nil {
+				server.onChildEvent(c, ch, ev)
+			}
+		}}
 	lanes := map[string]orchestration.Lane{}
 	for _, n := range []string{"worker", "explore", "researcher", "reviewer"} {
-		lanes[n] = orchestration.Lane{ReadOnly: true, Allowed: []string{"read", "read_document", "ls", "grep", "find"}, MaxSteps: 16, System: "仅检查当前工作区（支持 read/read_document 读取纯文本、PDF、DOCX、PPTX、XLSX、ZIP 及 grep/find 检索）。只读；根据实际工具结果作答；不可委派。"}
+		lanes[n] = orchestration.Lane{ReadOnly: true, Allowed: []string{"read", "read_document", "ls", "grep", "find"}, MaxSteps: 16, System: "仅检查当前工作区（支持 read/read_document 读取纯文本、PDF、DOCX、PPTX、XLSX、ZIP，grep/find 检索，以及 read_skill 查阅内置办公文档指南）。只读；根据实际工具结果作答；不可委派。"}
 	}
 	// Writable members exist only inside a swarm board: without the effects in
 	// the context every write is refused and the model call itself is rejected.
-	lanes[writerLane] = orchestration.Lane{Allowed: []string{"read", "read_document", "ls", "grep", "find", "write", "edit"}, MaxSteps: 32, System: "你是 swarm 协作中的一名执行者（支持 read/read_document 读取纯文本、PDF、DOCX、PPTX、XLSX、ZIP 及 grep/find 检索）。只在分配给你的范围内改文件；根据实际工具结果作答；不可委派。完成后汇报改了哪些文件、结果依据和未完成事项。"}
+	lanes[writerLane] = orchestration.Lane{Allowed: []string{"read", "read_document", "ls", "grep", "find", "write", "edit"}, MaxSteps: 32, System: "你是 swarm 协作中的一名执行者（支持 read/read_document 读取纯文本、PDF、DOCX、PPTX、XLSX、ZIP，grep/find 检索，以及 read_skill 查阅内置办公文档指南）。创建、编辑或转换 PDF / Word / PowerPoint / Excel 文件前，先用 read_skill 读取对应指南再动手。只在分配给你的范围内改文件；根据实际工具结果作答；不可委派。完成后汇报改了哪些文件、结果依据和未完成事项。"}
 	bindWriters(&w)
 	m, e := orchestration.New(db, lanes, 4, w.Run)
 	if e != nil {
