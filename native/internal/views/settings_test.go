@@ -156,13 +156,11 @@ func TestSettingsDialogWriteOnlyKeyApprovalAboutAndEscFocus(t *testing.T) {
 		t.Fatalf("切换到审批区: %v", err)
 	}
 	tt.Advance(50 * time.Millisecond)
-	if !tt.HasText("帮我批准") {
-		t.Fatalf("缺少独立审批模型入口")
+	if !tt.HasText("自动审批（推荐）") {
+		t.Fatalf("缺少自动审批选项")
 	}
-	m.SettingsReviewer.Set("gpt-y")
-	tt.Advance(50 * time.Millisecond)
-	if err := tt.Click("启用帮我批准"); err != nil || len(approvalModes) != 1 || approvalModes[0] != "assist" {
-		t.Fatalf("启用代审: %v %v", err, approvalModes)
+	if err := tt.Click("自动审批（推荐）"); err != nil || len(approvalModes) != 1 || approvalModes[0] != "assist" {
+		t.Fatalf("启用自动审批: %v %v", err, approvalModes)
 	}
 	approvalModes = nil
 	if !tt.HasText("智能审批（smart）") || !tt.HasText("逐项确认（ask）") || !tt.HasText("自动放行（yolo）") {

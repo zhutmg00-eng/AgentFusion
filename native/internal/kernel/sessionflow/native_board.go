@@ -218,7 +218,7 @@ func (v *Server) boardStep(ctx context.Context, sid, tid, work string, call M) M
 	if name == "swarm_finish" {
 		preview = M{"summary": summary}
 	}
-	allow, e := v.approvals.AskExternal(ctx, sid, tid, fmt.Sprintf("swarm:%d:%s", execution.StepOf(ctx), s(call["id"])), name, preview, func(k string, m M) { v.notify(sid, k, m, true) })
+	allow, e := v.approve(ctx, approvalAsk{sid: sid, tid: tid, call: fmt.Sprintf("swarm:%d:%s", execution.StepOf(ctx), s(call["id"])), name: name, preview: preview, actor: "swarm 协调者", task: b.Objective})
 	if e != nil || !allow {
 		return no("本次协作动作未获批准")
 	}

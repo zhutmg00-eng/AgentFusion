@@ -110,6 +110,7 @@ func (c *Controller) loadSettingsSnapshot(ctx context.Context, api API, syncForm
 		} else if apResp != nil && apResp.Mode != "" {
 			st.ApprovalMode = apResp.Mode
 			st.ApprovalReviewer = apResp.ReviewModel
+			st.ApprovalReviewerSetting = apResp.ReviewSetting
 			st.ReviewUnavailable = apResp.ReviewUnavailable
 		}
 		if hResp != nil {
@@ -430,10 +431,11 @@ func (c *Controller) actionSetApprovalMode(mode string) {
 			st.ApprovalError = ""
 			st.ApprovalMode = res.Mode
 			st.ApprovalReviewer = res.ReviewModel
+			st.ApprovalReviewerSetting = res.ReviewSetting
 			st.ReviewUnavailable = res.ReviewUnavailable
-			st.ApprovalNotice = "审批模式已生效：" + res.Mode + "。"
+			st.ApprovalNotice = "审批模式已生效：" + views.ApprovalModeLabel(res.Mode) + "。"
 			if res.Mode == "assist" {
-				st.ApprovalNotice = "已启用帮我批准，审批模型为 " + res.ReviewModel + "。"
+				st.ApprovalNotice = "已启用自动审批，审批模型为 " + res.ReviewModel + "。"
 			}
 		}, false)
 	}()

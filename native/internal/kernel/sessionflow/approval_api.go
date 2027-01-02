@@ -20,6 +20,10 @@ func (v *Server) initApprovalAudit() error {
 // Called by the already authenticated pilot HTTP boundary. No route here
 // grants capabilities or creates pending requests.
 func (v *Server) routeApproval(req *http.Request, body M) (int, any, bool) {
+	if v.desktop != nil && req.URL.Path == "/api/approval/mode" {
+		code, out := v.approvalModeAPI(req.Method, body)
+		return code, out, true
+	}
 	return v.approvals.HTTP(req.Method, req.URL.Path, req.URL.Query(), body)
 }
 func (v *Server) approveExternal(ctx context.Context, i external.Invocation) (bool, error) {
@@ -40,7 +44,10 @@ func (v *Server) approveExternal(ctx context.Context, i external.Invocation) (bo
 	if json.Unmarshal(i.Args, &preview) != nil {
 		return false, external.ErrDenied
 	}
-	allow, e := v.approvals.AskExternal(ctx, sid, tid, i.ID, i.Name, preview, func(kind string, p M) { v.notify(sid, kind, p, true) })
+	v.mu.Lock()
+	task := v.records[sid].Title
+	v.mu.Unlock()
+	allow, e := v.approve(ctx, approvalAsk{sid: sid, tid: tid, call: i.ID, name: i.Name, preview: preview, actor: "主代理", task: task})
 	if e != nil || !allow {
 		return false, e
 	}

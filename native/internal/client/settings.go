@@ -308,6 +308,7 @@ func (c *Client) VerifyModel(ctx context.Context, model string) (*VerifyModelRes
 type ApprovalModeResult struct {
 	ReviewUnavailable bool   `json:"review_unavailable,omitempty"`
 	ReviewModel       string `json:"review_model,omitempty"`
+	ReviewSetting     string `json:"review_setting,omitempty"` // chosen reviewer; empty = default
 	OK                bool   `json:"ok"`
 	Mode              string `json:"mode"`
 	Error             string `json:"error"`
@@ -334,10 +335,8 @@ func (c *Client) SetApprovalMode(ctx context.Context, mode string, reviewer ...s
 		return nil, &Error{Kind: KindInvalidRequest, Op: "PUT /api/approval/mode", Err: errors.New("审批模式不能为空")}
 	}
 	payload := map[string]any{"mode": mode, "by": "user"}
-	if mode == "assist" {
-		if len(reviewer) != 1 || strings.TrimSpace(reviewer[0]) == "" {
-			return nil, &Error{Kind: KindInvalidRequest, Op: "PUT /api/approval/mode", Err: errors.New("请选择审批模型")}
-		}
+	if mode == "assist" && len(reviewer) == 1 {
+		// 空 = 默认审批模型（辅助模型，否则当前模型）。
 		payload["review_model"] = strings.TrimSpace(reviewer[0])
 	}
 	body, err := c.Do(ctx, "PUT", "/api/approval/mode", payload)

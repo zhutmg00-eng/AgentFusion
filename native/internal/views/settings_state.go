@@ -163,12 +163,14 @@ type SettingsState struct {
 	AuxError                      string
 
 	// Approval
-	ApprovalMode      string // "smart" | "assist" | "ask" | "yolo"
-	ApprovalReviewer  string
-	ReviewUnavailable bool
-	SavingApproval    bool
-	ApprovalNotice    string
-	ApprovalError     string
+	ApprovalMode     string // "smart" | "assist" | "ask" | "yolo"
+	ApprovalReviewer string
+	// ApprovalReviewerSetting 是用户选的审批模型；空 = 默认（辅助模型，否则当前模型）。
+	ApprovalReviewerSetting string
+	ReviewUnavailable       bool
+	SavingApproval          bool
+	ApprovalNotice          string
+	ApprovalError           string
 
 	// About
 	Version          string
@@ -249,7 +251,7 @@ func settingsStateEqual(a, b SettingsState) bool {
 		a.AuxNotice == b.AuxNotice &&
 		a.AuxError == b.AuxError &&
 		a.ApprovalMode == b.ApprovalMode &&
-		a.ApprovalReviewer == b.ApprovalReviewer &&
+		a.ApprovalReviewer == b.ApprovalReviewer && a.ApprovalReviewerSetting == b.ApprovalReviewerSetting &&
 		a.ReviewUnavailable == b.ReviewUnavailable &&
 		a.SavingApproval == b.SavingApproval &&
 		a.ApprovalNotice == b.ApprovalNotice &&

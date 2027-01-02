@@ -48,7 +48,7 @@ Word、Excel、PPT 是二进制文件，git 无法合并，也不适合 worktree
 
 ### 写入权限如何放行
 
-子代理默认只读（`children.go` 的所有通道都是 `ReadOnly`，模型请求在子代理可写时被拒绝）。唯一例外是 swarm 执行者：`sessionflow/swarm_fs.go` 的 `runMember` 在该成员子任务的 context 里放入 `childEffects`（授权、效果预约、逐次审批、范围检查、写前备份），并使用 `swarm-writer` 通道（read / ls / write / edit）。没有这个 context 的子任务即使指定 `swarm-writer` 也拿不到写工具，模型请求会被拒绝。桌面端每次写入仍按会话的文件审批逐次询问用户。
+子代理默认只读（`children.go` 的所有通道都是 `ReadOnly`，模型请求在子代理可写时被拒绝）。唯一例外是 swarm 执行者：`sessionflow/swarm_fs.go` 的 `runMember` 在该成员子任务的 context 里放入 `childEffects`（授权、效果预约、逐次审批、范围检查、写前备份），并使用 `swarm-writer` 通道（read / ls / write / edit）。没有这个 context 的子任务即使指定 `swarm-writer` 也拿不到写工具，模型请求会被拒绝。成员写入同样经过审批模式（见 APPROVAL.md）：默认自动审批下，项目内的写入按规则放行。
 
 ## 看板读模型
 

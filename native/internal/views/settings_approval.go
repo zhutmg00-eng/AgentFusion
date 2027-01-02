@@ -16,6 +16,7 @@ type approvalModeOption struct {
 }
 
 var approvalModeOptions = []approvalModeOption{
+	{Key: "assist", Title: "自动审批（推荐）", Desc: "工作区内的读写直接放行；其他操作交给独立审批模型判断，它拿不准时再问你。"},
 	{Key: "smart", Title: "智能审批（smart）", Desc: "只读检索、常规构建和工作区内编辑直接放行，其他操作按规则确认。"},
 	{Key: "ask", Title: "逐项确认（ask）", Desc: "基础读取以外的操作逐项确认，适合高敏项目。"},
 	{Key: "yolo", Title: "自动放行（yolo）", Desc: "常规工具自动放行以减少打断；硬阻断规则与前台桌面接管仍受服务端保护。"},
@@ -62,59 +63,14 @@ func settingsApprovalSection(m *Model, a Actions) {
 
 	choices := func() []string {
 		state := st()
-		ids := make([]string, 0, len(state.Models))
+		ids := []string{""}
 		for _, opt := range state.Models {
-			if opt.ID != "" && opt.ID != state.Model {
+			if opt.ID != "" {
 				ids = append(ids, opt.ID)
 			}
 		}
 		return ids
 	}
-	available := func() bool {
-		for _, id := range choices() {
-			if id == m.SettingsReviewer.Get() {
-				return true
-			}
-		}
-		return false
-	}
-	settingsCardWithBody(components.IconSparkle, "帮我批准", "独立模型按次审查低风险操作，拿不准时再问你。", func() {
-		ui.Show(func() bool { return st().ApprovalMode == "assist" && !st().ReviewUnavailable }, func() {
-			components.Badge("已启用", components.ToneDone)
-		})
-	}, func() {
-		components.Caption("可代审文本处理、创建子目录、滚动和切换标签。批量网页选「本会话允许」后，同站公开读取可代审。")
-		components.Caption("审批模型只收到操作摘要，按模型用量计费。联网脚本、登录和提交仍需确认。")
-		ui.Show(func() bool { return len(choices()) > 0 }, func() {
-			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
-				ui.SelectNamed(m.SettingsReviewer, choices, func(id string) string {
-					if id == "" {
-						return "选择独立审批模型"
-					}
-					return id
-				}).Label("审批模型").Style(s.MaxWidth(settingsControlWidth), s.MinWidth(0))
-				components.AccentButton("启用帮我批准", func() {
-					if a.OnSetApprovalMode != nil {
-						a.OnSetApprovalMode("assist")
-					}
-				}).Disabled(func() bool {
-					return st().SavingApproval || !available() ||
-						(st().ApprovalMode == "assist" && !st().ReviewUnavailable && st().ApprovalReviewer == m.SettingsReviewer.Get())
-				})
-			})
-		})
-		ui.Show(func() bool { return len(choices()) == 0 }, func() {
-			components.Caption("请先在模型设置中连接并刷新目录，至少需要两个不同的模型。")
-		})
-		ui.Show(func() bool { return st().ReviewUnavailable }, func() {
-			components.Caption("审批模型不可用或连接已变更，当前转人工。请重新选择并启用。")
-		})
-		ui.Show(func() bool { return st().ApprovalMode == "assist" && !st().ReviewUnavailable }, func() {
-			components.Caption(func() string {
-				return "当前审批模型为 " + st().ApprovalReviewer + "。选择下方其他模式即可关闭。"
-			})
-		})
-	})
 	settingsGroupHeader("审批模式", func() {
 		ui.Show(func() bool { return st().SavingApproval }, func() {
 			components.Status("正在保存…", components.ToneRunning).Style(components.MotionAppear)
@@ -149,14 +105,39 @@ func settingsApprovalSection(m *Model, a Actions) {
 			})
 		}
 	})
+	// 自动审批：审批模型（默认用辅助模型，没有就用当前对话模型，单独调用、不带对话）。
+	ui.Show(func() bool { return st().ApprovalMode == "assist" }, func() {
+		ui.Column().Style(s.Gap(components.SpaceS), s.MinWidth(0), s.PaddingTop(components.SpaceS)).Children(func() {
+			ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.MinWidth(0)).Children(func() {
+				ui.SelectNamed(m.SettingsReviewer, choices, func(id string) string {
+					if id == "" {
+						return "默认（辅助模型，否则当前模型）"
+					}
+					return id
+				}).Label("审批模型").Style(s.MaxWidth(settingsControlWidth), s.MinWidth(0))
+				components.Button("使用此审批模型", func() {
+					if a.OnSetApprovalMode != nil {
+						a.OnSetApprovalMode("assist")
+					}
+				}).Disabled(func() bool { return st().SavingApproval || m.SettingsReviewer.Get() == st().ApprovalReviewerSetting })
+			})
+			components.Caption(func() string {
+				if st().ReviewUnavailable {
+					return "审批模型不可用，当前转人工。请在模型设置里连接模型，或换一个审批模型。"
+				}
+				return "当前由 " + st().ApprovalReviewer + " 审批。它只收到操作摘要，不含对话内容，按模型用量计费。"
+			})
+			components.Caption("前台桌面接管始终问你；删除、联网提交、登录这类操作审批模型会转给你确认。")
+		})
+	})
 	// ui-rich：删掉只有说明文字的「说明」分组（子代理审批沿用本页模式、永久授权下一阶段接入），
 	// 那是给开发者看的交代，不是用户要操作的设置。
 }
 
-func approvalModeLabel(mode string) string {
+func ApprovalModeLabel(mode string) string {
 	switch mode {
 	case "assist":
-		return "帮我批准"
+		return "自动审批"
 	case "ask":
 		return "逐项确认（ask）"
 	case "yolo":

@@ -7,5 +7,6 @@
 | [MYGO_SCREENS.md](MYGO_SCREENS.md) | 各界面的交互约定 |
 | [product-update/](product-update/) | 自然对话、产物、辅助模型、浅色打磨四轮产品更新的设计说明 |
 | [SWARM.md](SWARM.md) | `/swarm` 多成员协作与文件隔离 |
+| [APPROVAL.md](APPROVAL.md) | 审批模式与独立审批模型（默认自动审批） |
 
 Node 时代的服务端、协议与迁移记录（API.md、DESKTOP_PROTOCOL.md、go-migration/ 等）随 Node 后端一并移除；需要时在 git 历史 `5e427ba` 及之前查看。

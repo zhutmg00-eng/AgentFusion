@@ -24,6 +24,7 @@ type Vault interface {
 }
 
 type desktopProfile struct {
+	Approval *approvalConfig `json:",omitempty"`
 	Aux      *desktopAuxConfig
 	Theme    string
 	Projects []projectBinding
@@ -322,7 +323,10 @@ func (v *Server) fileApproval(sid, tid string) func(context.Context, execution.R
 			}
 			preview[k] = x
 		}
-		allowed, e := v.approvals.AskExternal(ctx, sid, tid, fmt.Sprintf("%d:%s", r.Step, r.CallID), r.Name, preview, func(kind string, m M) { v.notify(sid, kind, m, true) })
+		v.mu.Lock()
+		task := v.records[sid].Title
+		v.mu.Unlock()
+		allowed, e := v.approve(ctx, approvalAsk{sid: sid, tid: tid, call: fmt.Sprintf("%d:%s", r.Step, r.CallID), name: r.Name, preview: preview, inside: true, actor: "主代理", task: task})
 		return execution.Decision{SessionID: sid, CallID: r.CallID, Nonce: r.Nonce, Allow: allowed}, e
 	}
 }

@@ -337,7 +337,15 @@ func (v *Server) effects(sid, tid string, l *swarmLive, member string, dr *swarm
 				}
 				preview[k] = x
 			}
-			return v.approvals.AskExternal(ctx, sid, tid, fmt.Sprintf("swarm:%s:%d:%s", member, q.Step, q.CallID), q.Name, preview, func(kind string, m M) { v.notify(sid, kind, m, true) })
+			v.mu.Lock()
+			task := ""
+			if r := v.records[sid]; r.Board != nil {
+				if m := r.Board.member(member); m != nil {
+					task = s(m["brief"])
+				}
+			}
+			v.mu.Unlock()
+			return v.approve(ctx, approvalAsk{sid: sid, tid: tid, call: fmt.Sprintf("swarm:%s:%d:%s", member, q.Step, q.CallID), name: q.Name, preview: preview, inside: true, actor: "swarm 成员 @" + member, task: task})
 		}
 	} else {
 		fx.approve = func(context.Context, execution.Request) (bool, error) { return true, nil }

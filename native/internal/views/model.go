@@ -181,7 +181,7 @@ func newModelWithEffort(e Effort) *Model {
 		AdmissionAttempt:  ui.NewSignal(""), AdmissionTarget: ui.NewSignal(""),
 		SettingsOpen:            ui.NewSignal(false),
 		SettingsSection:         ui.NewSignal(SettingsModel),
-		Settings:                ui.NewSignalFunc(SettingsState{ApprovalMode: "smart", AuxRecapEnabled: true, AuxIdleMinutes: 10, AuxDisplayHours: 72}, settingsStateEqual),
+		Settings:                ui.NewSignalFunc(SettingsState{ApprovalMode: "assist", AuxRecapEnabled: true, AuxIdleMinutes: 10, AuxDisplayHours: 72}, settingsStateEqual),
 		SettingsAPIKey:          ui.NewSignal(""),
 		SettingsProvider:        ui.NewSignal("custom"),
 		SettingsGatewayURL:      ui.NewSignal(""),
@@ -418,7 +418,7 @@ func (m *Model) SetSettings(st SettingsState, syncForm bool) {
 		}
 		m.SettingsGatewayURL.Set(st.GatewayURL)
 		m.SettingsAuxModel.Set(st.AuxModel)
-		m.SettingsReviewer.Set(st.ApprovalReviewer)
+		m.SettingsReviewer.Set(st.ApprovalReviewerSetting)
 		m.SettingsAuxRecap.Set(st.AuxRecapEnabled)
 		m.SettingsAuxReflection.Set(st.AuxReflectionEnabled)
 		if st.AuxIdleMinutes > 0 {
