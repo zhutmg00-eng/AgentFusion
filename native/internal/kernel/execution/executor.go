@@ -300,7 +300,11 @@ func (x *Executor) Execute(ctx context.Context, call M) (ret M) {
 			return failure(r, "arguments", e.Error(), false)
 		}
 		if e = x.cfg.Foreground[r.Name].Validate(cloned(r).Args); e != nil {
-			return failure(r, "arguments", "前台操作参数校验失败", false)
+			// Validators are host code and phrase their errors about fields,
+			// never echoing argument values, so the reason is safe to return.
+			// Without it the model guesses (e.g. "the policy blocks browsers")
+			// and abandons a correct plan.
+			return failure(r, "arguments", "参数校验失败："+boundedReason(e.Error()), false)
 		}
 	}
 	if readonly {
@@ -459,4 +463,15 @@ func (x *Executor) ExecuteBatch(ctx context.Context, calls []M) []M {
 		i = end
 	}
 	return out
+}
+
+func boundedReason(s string) string {
+	s = strings.TrimSpace(strings.ToValidUTF8(s, ""))
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200]) + "…"
+	}
+	if s == "" {
+		s = "参数不合法"
+	}
+	return s
 }

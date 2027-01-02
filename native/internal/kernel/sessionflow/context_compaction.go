@@ -21,6 +21,10 @@ type ContextTrial struct {
 	Window, Output, Reserve, MaxSummaryRequests, TranscriptChars int
 	Archive                                                      bool
 }
+
+// productionSummaryRequests bounds summary calls per turn on desktop hosts.
+const productionSummaryRequests = 8
+
 type savedCut struct {
 	After   int
 	ID, At  string
@@ -119,10 +123,22 @@ func (v *Server) contextPolicy(sid, tid string, model M) (func(M) error, turn.Pr
 		}
 		return contextSnapshot(clone(r))
 	}
-	if !enabled {
-		return turn.ContextPolicy(model, get)
+	// Desktop hosts get the real compactor (summary + archive) on the session's
+	// own model. Without it the only relief was PruneToolHistory, and a cut the
+	// planner asked for failed the turn (turn.ErrNeedsCompaction).
+	m, summaryModel, perTurn := model, s(model["id"]), 0
+	if enabled {
+		m = M{"id": "pilot-chat", "contextWindow": opts.Window, "maxOutputTokens": opts.Output, "reserveTokens": opts.Reserve}
+		summaryModel = "pilot-chat"
+	} else {
+		if v.desktop == nil || summaryModel == "" {
+			return turn.ContextPolicy(model, get)
+		}
+		opts = ContextTrial{MaxSummaryRequests: productionSummaryRequests, TranscriptChars: 60000, Archive: true}
+		if e := os.MkdirAll(filepath.Join(v.root, "context-history"), 0700); e != nil {
+			opts.Archive = false
+		}
 	}
-	m := M{"id": "pilot-chat", "contextWindow": opts.Window, "maxOutputTokens": opts.Output, "reserveTokens": opts.Reserve}
 	valid, _ := turn.ContextPolicy(m, nil)
 	b := cv.NewTurnBudget(m)
 	failedLeaf := ""
@@ -149,10 +165,12 @@ func (v *Server) contextPolicy(sid, tid string, model M) (func(M) error, turn.Pr
 			v.mu.Lock()
 			v.quiesce(sid)
 			r := clone(v.records[sid])
-			if c.Err() != nil || r.Active != tid || r.SummaryRequests >= opts.MaxSummaryRequests {
+			// The synthetic trial caps summaries per session; production caps them per turn.
+			if c.Err() != nil || r.Active != tid || enabled && r.SummaryRequests >= opts.MaxSummaryRequests || !enabled && perTurn >= opts.MaxSummaryRequests {
 				v.mu.Unlock()
 				return errors.New("summary request not granted")
 			}
+			perTurn++
 			current, err := contextSnapshot(r)
 			if err != nil || current.LeafEntryID != snap.LeafEntryID {
 				v.mu.Unlock()
@@ -166,7 +184,7 @@ func (v *Server) contextPolicy(sid, tid string, model M) (func(M) error, turn.Pr
 			}
 			return v.gw.Stream(c, raw, emit)
 		}
-		summarize := cv.NewGatewaySummarizer(grantedStream, "pilot-chat", b, cv.PageLimits{MaxTranscriptChars: opts.TranscriptChars})
+		summarize := cv.NewGatewaySummarizer(grantedStream, summaryModel, b, cv.PageLimits{MaxTranscriptChars: opts.TranscriptChars})
 		var reminder string
 		commit := func(c context.Context, leaf string, payload M) (cv.Snapshot, error) {
 			v.mu.Lock()

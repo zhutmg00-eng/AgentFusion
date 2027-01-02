@@ -47,7 +47,7 @@
         "openai-completions",
         true,
         true,
-        128000
+        1000000
       ],
       [
         "special",
@@ -210,7 +210,7 @@
         "openai-completions",
         true,
         true,
-        128000
+        1000000
       ]
     ]
   },

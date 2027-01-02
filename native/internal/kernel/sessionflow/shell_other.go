@@ -24,6 +24,7 @@ func runContainedShell(ctx context.Context, dir, command string, timeout time.Du
 	out := &boundedOutput{}
 	cmd := exec.Command(shell, "-c", command)
 	cmd.Dir = dir
+	cmd.Env = shellEnv()
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

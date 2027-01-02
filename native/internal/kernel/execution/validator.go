@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/big"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -518,5 +519,64 @@ func (v *Validator) Check(args M, repair bool) (M, error) {
 			return q.(M), nil
 		}
 	}
+	if why := v.root.explain(q); why != "" {
+		return nil, fmt.Errorf("参数不符合工具 Schema：%s", why)
+	}
 	return nil, fmt.Errorf("参数不符合工具 Schema")
+}
+
+// explain names the first top-level field that breaks the schema, using only
+// field names and the schema's own constraints (never argument values), so
+// the model can correct the call instead of guessing.
+func (r *rule) explain(v any) string {
+	x, ok := v.(M)
+	if !ok || r == nil || r.props == nil {
+		return ""
+	}
+	for _, k := range r.required {
+		if _, ok := x[k]; !ok {
+			return "缺少必填字段 " + k
+		}
+	}
+	keys := make([]string, 0, len(x))
+	for k := range x {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		p := r.props[k]
+		if p == nil {
+			if r.extra != nil && r.extra.always != nil && !*r.extra.always {
+				return "不支持的字段 " + k
+			}
+			continue
+		}
+		if p.valid(x[k]) {
+			continue
+		}
+		var want []string
+		if len(p.types) > 0 {
+			want = append(want, "类型 "+strings.Join(p.types, "/"))
+		}
+		f := func(n *float64) string { return strconv.FormatFloat(*n, 'f', -1, 64) }
+		if p.min != nil && p.max != nil {
+			want = append(want, "范围 "+f(p.min)+"–"+f(p.max))
+		} else if p.min != nil {
+			want = append(want, "≥ "+f(p.min))
+		} else if p.max != nil {
+			want = append(want, "≤ "+f(p.max))
+		}
+		if len(p.enumerated) > 0 {
+			opts := []string{}
+			for _, e := range p.enumerated {
+				opts = append(opts, fmt.Sprint(e))
+			}
+			want = append(want, "可选值 "+strings.Join(opts, "/"))
+		}
+		if len(want) == 0 {
+			return "字段 " + k + " 不符合要求"
+		}
+		return "字段 " + k + " 须为" + strings.Join(want, "，")
+	}
+	return ""
 }

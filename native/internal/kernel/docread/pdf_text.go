@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
-	"unicode/utf8"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
@@ -46,15 +45,23 @@ func extractPDF(ctx context.Context, data []byte, opt Options) (Result, error) {
 	fmt.Fprintf(&b, "PDF 共 %d 页（当前显示第 %d–%d 页）\n\n", total, start, end)
 	truncated := end < total
 	lastPage := start - 1
-	emptyPages := 0
+	emptyPages, lossyPages := 0, 0
 	for p := start; p <= end; p++ {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
+		before := doc.droppedRuns()
 		pageText := strings.TrimSpace(doc.extractPageText(ctx, doc.pages[p-1]))
+		lossy := doc.droppedRuns() > before
+		if lossy {
+			lossyPages++
+		}
 		var pageBuf strings.Builder
 		fmt.Fprintf(&pageBuf, "## 第 %d 页\n", p)
-		if pageText == "" {
+		if pageText == "" && lossy {
+			emptyPages++
+			pageBuf.WriteString("（本页文字使用了没有 Unicode 映射的嵌入字体，无法可靠提取，已略去乱码；请用 mode=\"render\" 查看页面图像）\n\n")
+		} else if pageText == "" {
 			emptyPages++
 			pageBuf.WriteString("（本页未提取到可选中文字，可能是扫描件或公式图片；如需查看画面可调用 read_document 并设置 mode=\"render\"）\n\n")
 		} else {
@@ -67,6 +74,9 @@ func extractPDF(ctx context.Context, data []byte, opt Options) (Result, error) {
 		}
 		b.WriteString(pageBuf.String())
 		lastPage = p
+	}
+	if lossyPages > 0 {
+		fmt.Fprintf(&b, "[提示：%d 页含无法映射到 Unicode 的字体（常见于 XeTeX/LaTeX 课件），这些文字已略去而不是输出乱码。可用 read_document(mode=\"render\") 看页面图像；或用 shell 运行 Python 的 PyMuPDF（pymupdf）提取，它能从嵌入字体恢复更多文字。]\n", lossyPages)
 	}
 	if lastPage < total {
 		fmt.Fprintf(&b, "[已显示第 %d–%d 页（共 %d 页）。继续阅读请指定 start_page=%d, end_page=%d]", start, lastPage, total, lastPage+1, min(total, lastPage+defaultPDFPages))
@@ -728,6 +738,12 @@ type pdfFont struct {
 	hasCMap  bool
 	gbkEnc   bool
 	utf16Enc bool
+	// glyphMap recovers Unicode for Type0 fonts without ToUnicode from the
+	// embedded font's cmap (pdf_fontcmap.go).
+	glyphMap map[uint32]rune
+	// dropped counts text runs that could not be mapped to Unicode and were
+	// left out instead of emitted as mojibake.
+	dropped int
 }
 
 func (d *pdfDoc) loadFont(res pdfDict, name string) *pdfFont {
@@ -773,6 +789,9 @@ func (d *pdfDoc) loadFont(res pdfDict, name string) *pdfFont {
 					f.parseToUnicode(raw)
 				}
 			}
+		}
+		if f.isType0 && !f.hasCMap && !f.gbkEnc && !f.utf16Enc {
+			d.loadEmbeddedCMap(f, fd)
 		}
 	}
 	if cacheKey != "" {
@@ -963,12 +982,32 @@ func (f *pdfFont) decode(raw []byte) string {
 			return s
 		}
 	}
-	if f.isType0 && len(raw)%2 == 0 {
-		// Identity-H fallback when font omitted ToUnicode but used direct Unicode BMP codes.
-		s := decodeUTF16BE(raw)
-		if mostlyPrintable(s) {
-			return s
+	if f.isType0 && len(f.glyphMap) > 0 {
+		var b strings.Builder
+		miss := 0
+		for i := 0; i+1 < len(raw); i += 2 {
+			if r, ok := f.glyphMap[uint32(raw[i])<<8|uint32(raw[i+1])]; ok {
+				b.WriteRune(r)
+			} else {
+				miss++
+			}
 		}
+		if miss > 0 {
+			f.dropped++
+		}
+		return b.String()
+	}
+	if f.isType0 {
+		// Identity-H fallback when font omitted ToUnicode but used direct
+		// Unicode BMP codes. Only accept it when it reads like real text;
+		// otherwise the codes are glyph ids and decoding them yields mojibake.
+		if len(raw)%2 == 0 {
+			if s := decodeUTF16BE(raw); plausibleText(s) {
+				return s
+			}
+		}
+		f.dropped++
+		return ""
 	}
 	if len(f.diff) > 0 {
 		var b strings.Builder
@@ -986,20 +1025,6 @@ func (f *pdfFont) decode(raw []byte) string {
 		b.WriteRune(decodeSingleByte(c, f.encoding))
 	}
 	return b.String()
-}
-
-func mostlyPrintable(s string) bool {
-	if s == "" {
-		return false
-	}
-	total, good := 0, 0
-	for _, r := range s {
-		total++
-		if r == '\t' || r == '\n' || (r >= 0x20 && r != utf8.RuneError && r < 0xf000) {
-			good++
-		}
-	}
-	return total > 0 && good*4 >= total*3
 }
 
 func decodeSingleByte(c byte, enc string) rune {
@@ -1662,4 +1687,12 @@ func asFloat(v any) (float64, bool) {
 		return float64(x), true
 	}
 	return 0, false
+}
+
+func (d *pdfDoc) droppedRuns() int {
+	n := 0
+	for _, f := range d.fontCache {
+		n += f.dropped
+	}
+	return n
 }

@@ -2,6 +2,7 @@ package contextview
 
 import (
 	"agentfusion/native/internal/kernel/toolimages"
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -146,7 +147,9 @@ func PruneToolHistory(msgs Messages, targetSavings int, emergency bool) Messages
 			view = append(Messages(nil), msgs...)
 			copied = true
 		}
-		targetSavings -= EstimateMessageTokens(m) - EstimateMessageTokens(v)
+		before := EstimateMessageTokens(m)
+		v = foldNote(v, before)
+		targetSavings -= before - EstimateMessageTokens(v)
 		view[i] = v
 	}
 	return view
@@ -206,4 +209,24 @@ func (p *PromptBuilder) Render() string {
 }
 func (p *PromptBuilder) Clone() *PromptBuilder {
 	return &PromptBuilder{parts: append([]string(nil), p.parts...), sections: append([]section(nil), p.sections...)}
+}
+
+// foldNote marks a folded tool output so the model knows the full text was
+// seen earlier and is not lost by accident. Without it a model that finds a
+// stub where it read a whole file tends to re-read everything, which pushes
+// other reads out in turn (re-read loop).
+func foldNote(m Object, was int) Object {
+	if _, ok := m[factsKey].(rowViews); ok {
+		return m
+	}
+	bl := array(m["content"])
+	if len(bl) == 0 || obj(bl[0])["type"] != "text" {
+		return m
+	}
+	note := fmt.Sprintf("[较早的工具输出已折叠以节省上下文（原文约 %d tokens，你之前已完整看过）。先依据你已经写下的结论继续；确实需要核对细节时，只按 offset/limit 重读需要的小段，不要整份重读。]", was)
+	first := copyObject(obj(bl[0]))
+	first["text"] = note + "\n" + jsString(first["text"])
+	out := copyObject(m)
+	out["content"] = append([]any{first}, bl[1:]...)
+	return out
 }

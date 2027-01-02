@@ -19,6 +19,10 @@ import (
 	"unicode/utf8"
 )
 
+// mainMaxSteps bounds one main-agent turn. Long document jobs (read a dozen
+// chapters, draft, render, verify) legitimately need more than 64 steps.
+const mainMaxSteps = 120
+
 func spec(n, d string, p M, required ...string) M {
 	return M{"name": n, "description": d, "parameters": M{"type": "object", "properties": p, "required": required, "additionalProperties": false}}
 }
@@ -142,7 +146,7 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		sys += "\n\n" + idx
 	}
 	prepare = projectMemory(prepare, mem)
-	runner := &turn.Runner{Store: journal{srv: v, sid: sid, tid: tid}, Stream: v.accountedStream(sid, "main"), ModelID: r.Model, SessionID: sid, Cwd: work, System: sys, ThinkingLevel: thinking, Specs: specs, ValidateInput: valid, Prepare: prepare, MaxSteps: 64, MaxRetries: -1, RetryDelay: 100 * time.Millisecond, InactivityTimeout: 120 * time.Second}
+	runner := &turn.Runner{Store: journal{srv: v, sid: sid, tid: tid}, Stream: v.accountedStream(sid, "main"), ModelID: r.Model, SessionID: sid, Cwd: work, System: sys, ThinkingLevel: thinking, Specs: specs, ValidateInput: valid, Prepare: prepare, MaxSteps: mainMaxSteps, MaxRetries: -1, RetryDelay: 100 * time.Millisecond, InactivityTimeout: 120 * time.Second}
 	runner.Execute = func(c context.Context, calls []M, scope turn.Scope) ([]M, error) {
 		c = execution.WithStep(c, scope.Step)
 		result := make([]M, 0, len(calls))

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -331,14 +332,18 @@ func (j journal) End(ctx context.Context, tid string, result turn.Result) error 
 		return ctx.Err()
 	}
 	r.Turns[tid] = result.Status
-	msg := newMessage(&r, "assistant", result.Text)
+	text := result.Text
+	if result.Status == "max_steps" {
+		text = strings.TrimSpace(text + "\n\n" + stepLimitRecap(r.History, mainMaxSteps))
+	}
+	msg := newMessage(&r, "assistant", text)
 	r.State = "idle"
 	r.Error = ""
 	if result.Status != "completed" && result.Status != "aborted" {
 		r.State = "attention"
 		r.Error = result.Error
 		if r.Error == "max_steps" {
-			r.Error = "已达到单回合最大步数上限（64 步），请直接发送「继续」接着执行。"
+			r.Error = fmt.Sprintf("已达到单回合最大步数上限（%d 步），请直接发送「继续」接着执行。", mainMaxSteps)
 		}
 	} else if result.Status == "completed" && v.verified(r, r.Pending, planning(r)) && (planning(r) || r.DeliveryTurn == tid && (r.Plan || r.Goal || r.ReviewRequested)) {
 		r.State = "ready"
@@ -396,4 +401,89 @@ func sortedIDs(rs map[string]record) []string {
 		return a.Updated > b.Updated
 	})
 	return ids
+}
+
+// stepLimitRecap tells the user what the turn got done before it hit the step
+// limit. Most steps are silent tool calls, so without it the reply shows only
+// the opening sentence and the turn looks like it failed at once.
+func stepLimitRecap(history []M, steps int) string {
+	start := 0
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i]["role"] == "user" {
+			start = i + 1
+			break
+		}
+	}
+	counts := map[string]int{}
+	var order, files []string
+	seen := map[string]bool{}
+	failed, calls := 0, 0
+	lastNote := ""
+	for _, m := range history[start:] {
+		switch m["role"] {
+		case "assistant":
+			var blocks []any
+			switch c := m["content"].(type) {
+			case []any:
+				blocks = c
+			case []M:
+				for _, x := range c {
+					blocks = append(blocks, x)
+				}
+			}
+			for _, b := range blocks {
+				bl := o(b)
+				switch bl["type"] {
+				case "tool_call":
+					name := s(bl["name"])
+					calls++
+					if counts[name] == 0 {
+						order = append(order, name)
+					}
+					counts[name]++
+					if name == "write" || name == "edit" {
+						if p := s(o(bl["args"])["path"]); p != "" && !seen[p] {
+							seen[p] = true
+							files = append(files, filepath.Base(filepath.FromSlash(strings.ReplaceAll(p, "\\", "/"))))
+						}
+					}
+				case "text":
+					if t := strings.TrimSpace(s(bl["text"])); t != "" {
+						lastNote = t
+					}
+				}
+			}
+		case "tool":
+			if m["isError"] == true {
+				failed++
+			}
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "—— 本回合用满 %d 步后暂停 ——\n", steps)
+	if calls > 0 {
+		parts := make([]string, 0, len(order))
+		for _, n := range order {
+			parts = append(parts, fmt.Sprintf("%s ×%d", n, counts[n]))
+		}
+		fmt.Fprintf(&b, "已调用工具 %d 次：%s", calls, strings.Join(parts, "、"))
+		if failed > 0 {
+			fmt.Fprintf(&b, "（其中 %d 次出错）", failed)
+		}
+		b.WriteString("。\n")
+	}
+	if len(files) > 0 {
+		if len(files) > 8 {
+			files = append(files[:8], fmt.Sprintf("等 %d 个", len(files)))
+		}
+		fmt.Fprintf(&b, "已写入或修改：%s。\n", strings.Join(files, "、"))
+	}
+	if r := []rune(lastNote); len(r) > 0 {
+		if len(r) > 160 {
+			lastNote = string(r[:160]) + "…"
+		}
+		fmt.Fprintf(&b, "最近进展：%s\n", lastNote)
+	}
+	b.WriteString("发送「继续」会从这里接着做，已完成的工作不会重来。")
+	return b.String()
 }

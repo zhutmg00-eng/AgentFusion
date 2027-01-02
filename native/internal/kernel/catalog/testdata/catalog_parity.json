@@ -615,10 +615,10 @@
       "baseUrl": "https://api.deepseek.com/v1",
       "reasoning": true,
       "tool_call": true,
-      "contextWindow": 128000,
-      "maxTokens": 32768,
-      "context_length": 128000,
-      "max_output_tokens": 32768,
+      "contextWindow": 1000000,
+      "maxTokens": 65536,
+      "context_length": 1000000,
+      "max_output_tokens": 65536,
       "input": [
        "text",
        "image"
@@ -2305,10 +2305,10 @@
       "baseUrl": "https://api.deepseek.com/v1",
       "reasoning": true,
       "tool_call": true,
-      "contextWindow": 128000,
-      "maxTokens": 32768,
-      "context_length": 128000,
-      "max_output_tokens": 32768,
+      "contextWindow": 1000000,
+      "maxTokens": 65536,
+      "context_length": 1000000,
+      "max_output_tokens": 65536,
       "input": [
        "text",
        "image"

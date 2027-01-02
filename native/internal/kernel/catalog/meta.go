@@ -18,6 +18,9 @@ var families = []struct {
 	{"claude", "Anthropic Claude", 200000, 16384, rx("(?:^|/|-)(?:claude|zcode)"), rx("claude-(?:3|4)|sonnet|opus|haiku|zcode"), rx("claude-(?:3[.-]7|4)|opus-4|sonnet-4|thinking")},
 	{"openai", "OpenAI", 128000, 16384, rx("(?:^|/|-)(?:gpt|chatgpt|o1|o3|o4)(?:$|[-_./\\d])"), rx("gpt-4o|gpt-4\\.1|gpt-4\\.5|gpt-5|o1|o3|o4"), rx("(?:^|/|-)(?:o1|o3|o4|gpt-5)(?:$|[-_./\\d])")},
 	{"gemini", "Google Gemini", 1000000, 65536, rx("(?:^|/|-)gemini"), rx("gemini"), rx("gemini-(?:2\\.5|3|2\\.0-flash-thinking)|thinking|pro")},
+	// DeepSeek V4 / V4.1 (deepseek-flash, deepseek-v4-*) default to a 1M window
+	// (api-docs.deepseek.com, GET /models: context_window 1048576).
+	{"deepseek", "DeepSeek", 1000000, 65536, rx("(?:^|/|-)deepseek[-_.]?(?:v4|flash)"), rx("v4|flash|vl|vision"), rx("v4|flash|thinking|reasoner")},
 	{"deepseek", "DeepSeek", 128000, 32768, rx("(?:^|/|-)deepseek"), rx("vl|vision|v4|deepseek-flash"), rx("r1|reasoner|v3\\.2|v4|thinking")},
 	{"qwen", "Qwen 通义", 131072, 16384, rx("(?:^|/|-)(?:qwen|qwq)"), rx("vl|omni|vision"), rx("qwq|qwen3|thinking")},
 	{"kimi", "Kimi / Moonshot", 256000, 16384, rx("(?:^|/|-)(?:kimi|moonshot)"), rx("vision|vl|k2"), rx("thinking|k1\\.5|k2")},
@@ -175,7 +178,7 @@ func metadata(id string, m Obj, key string) Obj {
 			inputs = append(inputs, "image")
 		}
 	}
-	c := picknum(cw, m["context_length"], m["contextWindow"], m["inputTokenLimit"], asmap(m["limit"])["context"])
+	c := picknum(cw, m["context_length"], m["context_window"], m["contextWindow"], m["inputTokenLimit"], asmap(m["limit"])["context"])
 	o := picknum(mo, m["max_output_tokens"], m["maxTokens"], m["outputTokenLimit"], asmap(m["limit"])["output"], asmap(m["top_provider"])["max_completion_tokens"])
 	if owner == "" {
 		owner = prefix
@@ -206,6 +209,15 @@ func UpgradeCachedModel(m Obj, cfg Config) {
 	for _, f := range families {
 		if f.match.MatchString(hay) {
 			vision = vision || f.vision.MatchString(id)
+			// A window sealed from an older, smaller heuristic default is
+			// raised to the family's; explicit larger values stay.
+			if f.c > 128000 {
+				for _, k := range []string{"contextWindow", "context_length"} {
+					if n := num(m[k]); n > 0 && n <= 128000 {
+						m[k] = float64(f.c)
+					}
+				}
+			}
 			break
 		}
 	}

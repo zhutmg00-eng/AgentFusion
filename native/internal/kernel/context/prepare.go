@@ -78,7 +78,7 @@ func prepareWithUsage(in Input, usage Object) Result {
 	}
 	emergency := !in.Force && m.OverBudget
 	if !in.Force && m.ThresholdReached {
-		pruned := PruneToolHistory(view, int(math.Ceil(m.EffectiveTokens-math.Floor(float64(b.Available())*b.Threshold*.9))), emergency)
+		pruned := PruneToolHistory(view, pruneTarget(m.EffectiveTokens, b), emergency)
 		after := b.Measure(in.System, pruned, in.Tools, usage, susp)
 		if after.EstimatedTokens != m.EstimatedTokens && (!after.ThresholdReached || emergency && !after.OverBudget) {
 			out.Reason = "pruned"
@@ -209,4 +209,18 @@ func UserConstraints(prior []string, prefix Messages, tokenLimit int) []string {
 		keep[i], keep[j] = keep[j], keep[i]
 	}
 	return keep
+}
+
+// pruneTarget rounds the savings the threshold asks for up to whole steps of a
+// quarter of the input budget. Pruning is recomputed from the full history on
+// every request, so an exact target moves the fold boundary by one message per
+// step and breaks the provider's prefix cache every step; a stepped target
+// keeps the same messages folded until the history grows by another step.
+func pruneTarget(effective float64, b Budget) int {
+	need := effective - math.Floor(float64(b.Available())*b.Threshold*.9)
+	if need <= 0 {
+		return 0
+	}
+	step := math.Max(2048, float64(b.Available())/4)
+	return int(math.Ceil(need/step) * step)
 }

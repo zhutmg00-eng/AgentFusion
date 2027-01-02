@@ -36,7 +36,11 @@ func runContainedShell(ctx context.Context, dir, command string, timeout time.Du
 	if err != nil {
 		return "", -1, false, err
 	}
-	wrapped := "[Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; " + command
+	// The command is parsed only after UTF-8 and plain-text output are set,
+	// so even a parse error (e.g. a bash heredoc) comes back readable.
+	wrapped := "[Console]::InputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; " +
+		"$ProgressPreference = 'SilentlyContinue'; if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }; " +
+		"$__afc = $env:AF_SHELL_COMMAND; Remove-Item Env:AF_SHELL_COMMAND -ErrorAction SilentlyContinue; . ([scriptblock]::Create($__afc))"
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -55,6 +59,7 @@ func runContainedShell(ctx context.Context, dir, command string, timeout time.Du
 	out := &boundedOutput{}
 	cmd := exec.Command(exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", wrapped)
 	cmd.Dir = dir
+	cmd.Env = append(shellEnv(), "AF_SHELL_COMMAND="+command)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.SysProcAttr = &syscall.SysProcAttr{

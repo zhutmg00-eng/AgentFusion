@@ -284,6 +284,11 @@ func NewTurnBudget(model Object) Budget {
 	if out <= 0 || out >= w {
 		out = max(1, min(8192, w/4))
 	}
+	// Long-context models advertise huge output caps (DeepSeek V4: 384K of a
+	// 1M window). Reserving all of it would throw away a third of the input
+	// budget, so the turn reserves at most an eighth of the window (never
+	// below 32K, or the model's own cap when smaller).
+	out = min(out, max(32768, w/8))
 	reserve := int(math.Ceil(math.Min(2048, float64(w)*.03)))
 	if finiteNumber(model["reserveTokens"]) {
 		reserve = max(0, int(math.Ceil(number(model["reserveTokens"]))))

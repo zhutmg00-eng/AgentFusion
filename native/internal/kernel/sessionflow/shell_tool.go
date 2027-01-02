@@ -3,15 +3,19 @@ package sessionflow
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"agentfusion/native/internal/kernel/execution"
 )
@@ -33,7 +37,8 @@ func shellToolName() string {
 
 func shellForegroundTool(work string) (string, execution.Foreground) {
 	name := shellToolName()
-	desc := "在当前项目工作区执行 PowerShell 命令（可运行 Python、解压压缩包、检索构建与脚本任务；受审批模式把关，超时自动终止进程树）。"
+	desc := "在当前项目工作区执行 PowerShell 命令（可运行 Python、解压压缩包、检索构建与脚本任务；受审批模式把关，超时自动终止进程树）。" +
+		"这是 PowerShell 不是 Bash：不支持 heredoc（<<EOF）；多行脚本请先用 write 写成 .py/.ps1 文件再运行。输出已是 UTF-8，Python 已启用 UTF-8 模式。长任务请设置 timeout_seconds（1–300）。"
 	if name == "bash" {
 		desc = "在当前项目工作区执行 Bash 命令（可运行脚本、检索构建与文件处理任务；受审批模式把关，超时自动终止进程组）。"
 	}
@@ -116,6 +121,15 @@ func shellInt(v any) (int, bool) {
 	case float64:
 		if float64(int(x)) == x {
 			return int(x), true
+		}
+	case json.Number:
+		// The executor freezes arguments with UseNumber, so every number a
+		// model sends reaches Validate/Run as json.Number.
+		if n, e := x.Int64(); e == nil {
+			return int(n), true
+		}
+		if f, e := x.Float64(); e == nil && float64(int(f)) == f {
+			return int(f), true
 		}
 	}
 	return 0, false
@@ -203,10 +217,37 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 func (b *boundedOutput) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	head := strings.ToValidUTF8(b.head.String(), "\ufffd")
+	head := cleanShellText(b.head.Bytes())
 	if b.dropped == 0 && len(b.tail) == 0 {
 		return head
 	}
-	tail := strings.ToValidUTF8(string(b.tail), "\ufffd")
+	tail := cleanShellText(b.tail)
 	return fmt.Sprintf("%s\n\n... [已省略中间 %d 字节输出] ...\n\n%s", head, b.dropped, tail)
+}
+
+// shellEnv is the child environment: UTF-8 for Python and no colour codes,
+// which only cost tokens and confuse the model.
+func shellEnv() []string {
+	env := os.Environ()
+	return append(env, "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8", "NO_COLOR=1", "TERM=dumb", "PY_COLORS=0", "CLICOLOR=0")
+}
+
+var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]`)
+
+// cleanShellText decodes command output: UTF-8 when valid, otherwise the
+// Windows Chinese code page (GB18030, a superset of GBK) when that decodes
+// cleanly; then strips ANSI escape sequences.
+func cleanShellText(raw []byte) string {
+	var s string
+	if utf8.Valid(raw) {
+		s = string(raw)
+	} else if d, e := simplifiedchinese.GB18030.NewDecoder().Bytes(raw); e == nil && utf8.Valid(d) && !bytes.ContainsRune(d, utf8.RuneError) {
+		s = string(d)
+	} else {
+		s = strings.ToValidUTF8(string(raw), "\ufffd")
+	}
+	if strings.IndexByte(s, 0x1b) >= 0 {
+		s = ansiEscape.ReplaceAllString(s, "")
+	}
+	return s
 }

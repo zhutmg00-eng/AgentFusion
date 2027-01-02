@@ -193,6 +193,25 @@ func TestShellToolAndDocumentAndBinaryDelivery(t *testing.T) {
 	if rEsc["isError"] != true {
 		t.Fatalf("expected escaped cwd to be refused: %v", rEsc)
 	}
+	// timeout_seconds arrives as a JSON number (json.Number after the
+	// executor freezes arguments); it used to fail validation every time.
+	for i, tv := range []any{float64(120), json.Number("90"), 45} {
+		rT := ex.Execute(context.Background(), M{"id": fmt.Sprintf("c7-%d", i), "name": shName, "args": M{"command": cmdStr, "timeout_seconds": tv}})
+		if rT["isError"] == true || !strings.Contains(fmt.Sprint(rT["content"]), "hello-shell-ok") {
+			t.Fatalf("timeout_seconds %v refused: %v", tv, rT)
+		}
+	}
+	// An invalid value names the field instead of a generic failure.
+	rBad := ex.Execute(context.Background(), M{"id": "c8", "name": shName, "args": M{"command": cmdStr, "timeout_seconds": 0.5}})
+	if rBad["isError"] != true || !strings.Contains(fmt.Sprint(rBad["content"]), "timeout_seconds") {
+		t.Fatalf("invalid timeout should name the field: %v", rBad)
+	}
+	if runtime.GOOS != "windows" {
+		rEnv := ex.Execute(context.Background(), M{"id": "c9", "name": shName, "args": M{"command": `printf '\033[32;1mgreen\033[0m '; echo "$PYTHONUTF8"`}})
+		if got := fmt.Sprint(rEnv["content"]); strings.Contains(got, "\x1b") || !strings.Contains(got, "green 1") {
+			t.Fatalf("shell output should be plain UTF-8 with PYTHONUTF8=1: %q", got)
+		}
+	}
 
 	// 2. End-to-end desktop task_file_save binary source_path delivery (PDF) + raw download verification.
 	var step atomic.Int32
