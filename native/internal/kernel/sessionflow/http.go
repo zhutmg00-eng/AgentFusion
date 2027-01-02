@@ -240,6 +240,15 @@ func (v *Server) dispatch(req *http.Request, b M) (int, any, error) {
 		}
 		return 0, nil, bad(405, "unsupported method")
 	}
+	if len(p) == 5 && p[3] == "swarm" && p[4] == "restore" && req.Method == "POST" {
+		v.mu.Unlock()
+		out, e := v.restoreSwarm(sid)
+		v.mu.Lock()
+		if e != nil {
+			return 0, nil, e
+		}
+		return 200, out, nil
+	}
 	if v.desktop != nil && len(p) >= 4 && p[3] == "recap" {
 		if len(p) == 4 && req.Method == "GET" {
 			return 200, v.recapView(r, req.URL.Query().Get("manual") == "1"), nil

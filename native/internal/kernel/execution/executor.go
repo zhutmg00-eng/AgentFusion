@@ -29,6 +29,11 @@ type Request struct {
 	Step int
 }
 
+// Refusal is a Guard error whose Reason is shown to the model.
+type Refusal struct{ Reason string }
+
+func (r *Refusal) Error() string { return r.Reason }
+
 type stepKey struct{}
 
 // WithStep tags ctx with the model step whose tool calls run under it.
@@ -64,6 +69,9 @@ type Config struct {
 	Approve                 func(context.Context, Request) (Decision, error)
 	Foreground              map[string]Foreground
 	BeforeWrite, AfterWrite func(context.Context, Request) error
+	// Guard runs on every mutation before approval (scope rules such as a
+	// swarm member's owned files). Return a *Refusal to explain the refusal.
+	Guard func(context.Context, Request) error
 	// Journal must reserve an ID durably before a side effect in a recoverable
 	// host. Return an error for pending, completed or unknown duplicate outcomes.
 	Journal func(context.Context, Request) error
@@ -288,6 +296,18 @@ func (x *Executor) Execute(ctx context.Context, call M) (ret M) {
 	}
 	if !x.authorized(ctx, r) {
 		return denied(r, "permission", "工具调用被拒绝：未获授权")
+	}
+	// Guard refuses out-of-scope mutations before a human is asked; its
+	// Refusal reason is shown to the model so it can correct course.
+	if x.cfg.Guard != nil {
+		if e := x.cfg.Guard(ctx, cloned(r)); e != nil {
+			reason := "工具调用被拒绝：超出允许范围。"
+			var rf *Refusal
+			if errors.As(e, &rf) && rf.Reason != "" {
+				reason = "工具调用被拒绝：" + rf.Reason
+			}
+			return denied(r, "permission", reason)
+		}
 	}
 	b, _ := json.Marshal([]any{r.Name, r.Args})
 	sig := sha256.Sum256(b)

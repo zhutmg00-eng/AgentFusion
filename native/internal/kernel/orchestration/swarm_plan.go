@@ -1,8 +1,8 @@
 package orchestration
 
-// SwarmPlan is deliberately side-effect free. The engine snapshot and sender come
-// from the host (not model arguments). Node retains its one board writer and
-// runs file integration exactly once after a revision fence.
+// SwarmPlan is deliberately side-effect free. The board snapshot and sender come
+// from the host (not model arguments). The Go session host (sessionflow) is the
+// one board writer; file isolation and integration live in kernel/swarmfs.
 import (
 	"encoding/json"
 	"errors"

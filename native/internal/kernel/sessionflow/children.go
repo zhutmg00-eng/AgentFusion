@@ -108,7 +108,7 @@ func openChildren(root, workspace string, g *gateway.Gateway, server *Server) (*
 		}
 		return &childJournal{db: db, child: k}, nil
 	}, Stream: func(c context.Context, k orchestration.Child, req M, emit func(M) error) error {
-		if k.Model == "" || k.Model != g.Selected() || req["modelId"] != k.Model || !k.ReadOnly {
+		if k.Model == "" || k.Model != g.Selected() || req["modelId"] != k.Model || (!k.ReadOnly && effectsOf(c) == nil) {
 			return errors.New("unapproved child model or write scope")
 		}
 		return server.accountedStream(k.ParentSessionID, "child")(c, req, emit)
@@ -117,6 +117,10 @@ func openChildren(root, workspace string, g *gateway.Gateway, server *Server) (*
 	for _, n := range []string{"worker", "explore", "researcher", "reviewer"} {
 		lanes[n] = orchestration.Lane{ReadOnly: true, Allowed: []string{"read", "ls"}, MaxSteps: 6, System: "仅检查当前工作区。只读；根据实际工具结果作答；不可委派。"}
 	}
+	// Writable members exist only inside a swarm board: without the effects in
+	// the context every write is refused and the model call itself is rejected.
+	lanes[writerLane] = orchestration.Lane{Allowed: []string{"read", "ls", "write", "edit"}, MaxSteps: 16, System: "你是 swarm 协作中的一名执行者。只在分配给你的范围内改文件；根据实际工具结果作答；不可委派。完成后汇报改了哪些文件、结果依据和未完成事项。"}
+	bindWriters(&w)
 	m, e := orchestration.New(db, lanes, 4, w.Run)
 	if e != nil {
 		return nil, e

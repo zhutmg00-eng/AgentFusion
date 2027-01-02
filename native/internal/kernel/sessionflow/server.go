@@ -90,6 +90,7 @@ type Server struct {
 	children          *childService
 	snapshots         map[string]*extensions.Snapshot
 	mu                sync.Mutex
+	live              map[string]*swarmLive // swarm file isolation by board ID (swarm_fs.go)
 	root, workspace   string
 	db                *persistence.DB
 	gw                *gateway.Gateway
@@ -239,6 +240,7 @@ func openServer(ctx context.Context, root, endpoint, protocol string, desktop *d
 		}
 		if r.Active != "" {
 			r.Board.settle("stopped", "服务重启，未重放成员任务")
+			srv.closeFS(r.Board, false)
 			r.Turns[r.Active] = "interrupted"
 			r.State = "attention"
 			r.Error = "上次回合被中断，已停止；不会自动重放工具。"

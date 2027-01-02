@@ -431,7 +431,7 @@ func startTurn(v *Server, r record, body M) (M, error) {
 	}
 	t, p, g, sw := modes(s(body["content"]))
 	if sw && v.desktop == nil {
-		return nil, bad(400, "当前宿主暂不支持 /swarm")
+		return nil, bad(400, "/swarm 只在桌面端可用")
 	}
 	inputs, md, ierr := collectInputs(body)
 	if ierr != nil {

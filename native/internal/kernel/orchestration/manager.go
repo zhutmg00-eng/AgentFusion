@@ -191,6 +191,11 @@ type NativeWorker struct {
 	Stream        func(context.Context, Child, Object, func(Object) error) error
 	Authorize     func(context.Context, Child, execution.Request) bool
 	ReserveEffect func(context.Context, Child, execution.Request) error
+	// Optional for writable children (swarm members): per-write human
+	// approval, scope guard and a hook right before a file is written.
+	Approve     func(context.Context, Child, execution.Request) (execution.Decision, error)
+	Guard       func(context.Context, Child, execution.Request) error
+	BeforeWrite func(context.Context, Child, execution.Request) error
 }
 
 func (w NativeWorker) Run(ctx context.Context, c Child, meter *Meter) (turn.Result, error) {
@@ -205,6 +210,18 @@ func (w NativeWorker) Run(ctx context.Context, c Child, meter *Meter) (turn.Resu
 	if w.Authorize != nil && w.ReserveEffect != nil && !c.ReadOnly {
 		cfg.Authorize = func(ctx context.Context, q execution.Request) bool { return w.Authorize(ctx, c, q) }
 		cfg.Journal = func(ctx context.Context, q execution.Request) error { return w.ReserveEffect(ctx, c, q) }
+		if w.Approve != nil {
+			cfg.RequireFileApproval = true
+			cfg.Approve = func(ctx context.Context, q execution.Request) (execution.Decision, error) {
+				return w.Approve(ctx, c, q)
+			}
+		}
+		if w.Guard != nil {
+			cfg.Guard = func(ctx context.Context, q execution.Request) error { return w.Guard(ctx, c, q) }
+		}
+		if w.BeforeWrite != nil {
+			cfg.BeforeWrite = func(ctx context.Context, q execution.Request) error { return w.BeforeWrite(ctx, c, q) }
+		}
 	}
 	x, e := execution.New(cfg)
 	if e != nil {

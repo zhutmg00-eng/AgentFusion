@@ -91,7 +91,7 @@ func startWithModel(body M, model, project string) (record, string, error) {
 	}
 	text, p, g, sw := modes(s(body["prompt"]))
 	if sw {
-		return record{}, "", bad(400, "当前宿主暂不支持 /swarm")
+		return record{}, "", bad(400, "/swarm 只在桌面端可用")
 	}
 	inputs, md, ierr := collectInputs(body)
 	if ierr != nil {
@@ -352,6 +352,7 @@ func (j journal) End(ctx context.Context, tid string, result turn.Result) error 
 			r.Error = "协作未完成验收"
 		}
 	}
+	v.closeFS(r.Board, false)
 	r.Active = ""
 	r.TurnRO = false
 	r.TurnWrite = r.TaskWrite

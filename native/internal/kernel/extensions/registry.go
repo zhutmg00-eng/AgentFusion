@@ -232,7 +232,14 @@ func Load(scope Scope) (*Snapshot, error) {
 				continue
 			}
 			t := m["tools"]
-            model:=m["model"];if model==""{model=m["model_id"]};thinking:=m["thinkingLevel"];if thinking==""{thinking=m["thinking_level"]}
+			model := m["model"]
+			if model == "" {
+				model = m["model_id"]
+			}
+			thinking := m["thinkingLevel"]
+			if thinking == "" {
+				thinking = m["thinking_level"]
+			}
 			p := Profile{Name: n, Description: m["description"], Body: strings.TrimSpace(body), Model: model, ThinkingLevel: thinking, Source: src.Kind, Tools: list(t), InheritTools: t == "" || strings.EqualFold(t, "all") || t == "*"}
 			switch strings.ToLower(m["read_only"]) {
 			case "1", "true", "yes", "on":

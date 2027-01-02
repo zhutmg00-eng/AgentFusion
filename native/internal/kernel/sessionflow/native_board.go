@@ -3,6 +3,7 @@ package sessionflow
 import (
 	"agentfusion/native/internal/kernel/execution"
 	"agentfusion/native/internal/kernel/orchestration"
+	"agentfusion/native/internal/kernel/swarmfs"
 	"agentfusion/native/internal/kernel/turn"
 	"context"
 	"crypto/sha256"
@@ -13,8 +14,10 @@ import (
 	"sync"
 )
 
-// Native review boards use the same read-only job ledger as ordinary
-// delegation. Do not pretend shared-worktree writes or merge/restore exist.
+// Native swarm boards (docs/SWARM.md). Members are child tasks on the same job
+// ledger as ordinary delegation. Writers edit in isolation (swarmfs): their own
+// git worktree merged into an integration copy, or — in folders that are not
+// git work trees — the project itself within their owned scope, with backups.
 type nativeBoard struct {
 	ID         string `json:"id"`
 	Title      string `json:"title"`
@@ -28,11 +31,16 @@ type nativeBoard struct {
 	PostCount  int    `json:"post_count"`
 	Members    []M    `json:"members"`
 	Posts      []M    `json:"posts"`
+	// File isolation (swarm_fs.go): persisted copies of the live state and
+	// where the changes went once the board ended.
+	Worktree    *swarmfs.Worktree `json:"worktree,omitempty"`
+	DraftsState *swarmfs.Drafts   `json:"drafts_state,omitempty"`
+	Landing     *swarmfs.Landing  `json:"landing,omitempty"`
 }
 
 func newBoard(text string) *nativeBoard {
 	t := now()
-	b := &nativeBoard{ID: id("swarm-"), Title: "只读协作", Objective: text, Isolation: "readonly", Status: "running", Created: t, Updated: t, Members: []M{{"name": "coordinator", "role": "coordinator", "state": "active", "brief": "分工并核对证据，不改项目文件"}}}
+	b := &nativeBoard{ID: id("swarm-"), Title: "协作", Objective: text, Isolation: "pending", Status: "running", Created: t, Updated: t, Members: []M{{"name": "coordinator", "role": "coordinator", "state": "active", "brief": "拆分任务、分派、裁决并向用户汇报"}}}
 	b.post("coordinator", "task", text, "", 0)
 	return b
 }
@@ -99,14 +107,18 @@ func (b *nativeBoard) decide(op string, a M) error {
 	return nil
 }
 
-const boardGuide = "本回合为 Go 只读协作（不写项目文件、不合并 Git 改动）。协调者用 swarm_add_worker 给独立成员分工。成员各自读取项目并返回证据；至少有一条结果和验证者对最新结果的独立 pass 才能 swarm_finish。不要冒充成员或验证人。"
+const boardGuide = "本回合是 swarm 协作：你是协调者，自己不改项目文件。用 swarm_add_worker 给独立成员分工：执行者（worker）可以改文件，侦察员（scout）和验证者（verifier）只读。" +
+	"git 项目里每名执行者在自己的工作副本里改动，交回结果时自动合入集成副本，验证者在集成副本上复核，收尾通过后一次性应用到项目；" +
+	"其他文件夹（如办公文档）用分稿模式：执行者只能写 owns 里的文件（别人负责的文件会被拦下），有自己的草稿区，项目文件第一次被改前自动备份，结束后用户可以一键还原。" +
+	"给每名执行者写明 owns（负责的文件或目录），互不重叠；文档类任务按章节分工，再指定一名执行者 owns 最终成品文件负责合稿，同一份 Word/Excel/PPT 只交给一名成员。" +
+	"至少有一条结果和验证者对最新结果的独立 pass 才能 swarm_finish。不要冒充成员或验证人。"
 
 func boardSpecs() []any {
 	str := M{"type": "string"}
 	return []any{
-		spec("swarm_start", "查看已启动的只读协作；不会另建看板。", M{}),
-		spec("swarm_add_worker", "给一名只读执行员、侦察员或验证员派发任务；每名成员单独申请批准。验证员核对已有结果。成员不会写文件。", M{"name": str, "role": M{"type": "string", "enum": []string{"worker", "scout", "verifier"}}, "brief": str}, "name", "brief"),
-		spec("board_read", "读取本会话的只读协作看板。", M{}), spec("swarm_wait", "本批已返回后读取成员结果。", M{}),
+		spec("swarm_start", "查看已启动的协作；不会另建看板。", M{}),
+		spec("swarm_add_worker", "给一名执行者、侦察员或验证者派发任务；每名成员单独申请批准。执行者可以改 owns 里的文件，侦察员和验证者只读，验证者核对最新结果。", M{"name": str, "role": M{"type": "string", "enum": []string{"worker", "scout", "verifier"}}, "brief": str, "owns": M{"type": "array", "items": str, "description": "执行者负责的文件或目录（支持 * 通配）"}, "avoid": M{"type": "array", "items": str, "description": "不要改动的文件或目录"}}, "name", "brief"),
+		spec("board_read", "读取本会话的协作看板。", M{}), spec("swarm_wait", "本批已返回后读取成员结果。", M{}),
 		spec("board_post", "以协调者身份记一条备注（不是独立成员结果或验收）。", M{"body": str}, "body"),
 		spec("swarm_finish", "独立验证者对最近结果给出 pass 后，确认收尾。", M{"summary": str}, "summary"),
 	}
@@ -164,7 +176,7 @@ func (v *Server) boardStep(ctx context.Context, sid, tid, work string, call M) M
 		}
 		switch name {
 		case "swarm_add_worker":
-			if e := checkedKeys(a, "name", "role", "brief"); e != nil {
+			if e := checkedKeys(a, "name", "role", "brief", "owns", "avoid"); e != nil {
 				return e
 			}
 			if role == "verifier" && b.lastResult() == 0 {
@@ -227,15 +239,41 @@ func (v *Server) boardStep(ctx context.Context, sid, tid, work string, call M) M
 		b.Summary = summary
 		b.member("coordinator")["state"] = "done"
 		b.post("coordinator", "done", summary, "", 0)
+		v.closeFS(b, true)
 		e = v.save(r)
 		v.mu.Unlock()
 		if e != nil {
 			return no("未能提交收尾")
 		}
-		return toolResult(call, "协作收尾已经核实", false)
+		note := "协作收尾已经核实。"
+		if l := b.Landing; l != nil && len(l.Files) > 0 {
+			switch {
+			case l.Mode == "drafts":
+				note += fmt.Sprintf("项目里改动了 %d 个文件，原文件已备份，用户可以在看板上一键还原。", len(l.Files))
+			case l.OK:
+				note += "改动已应用到项目目录（" + l.Stat.String() + "）。"
+			default:
+				note += "注意：改动没能自动应用到项目目录，补丁保存在 " + l.PatchPath + "，请如实告诉用户。"
+			}
+		}
+		return toolResult(call, note, false)
 	}
-	b.Members = append(b.Members, M{"name": member, "role": role, "state": "active", "brief": brief, "turns": 1, "model": r.Model})
-	b.post("coordinator", "task", brief, "", 0)
+	owns, avoid := stringsOf(a["owns"]), stringsOf(a["avoid"])
+	if role != "worker" {
+		owns = []string{}
+	}
+	entry := M{"name": member, "role": role, "state": "active", "brief": brief, "turns": 1, "model": r.Model, "owns": owns, "avoid": avoid, "merges": 0}
+	b.Members = append(b.Members, entry)
+	taskBody := brief
+	if len(owns) > 0 {
+		taskBody += "\n负责范围：" + strings.Join(owns, "、")
+	}
+	if len(avoid) > 0 {
+		taskBody += "\n不要改动：" + strings.Join(avoid, "、")
+	}
+	b.post("coordinator", "task", "@"+member+" "+taskBody, "", 0)
+	b.Posts[len(b.Posts)-1]["mentions"] = []string{member}
+	live := v.liveFor(b, work)
 	evidenceSeq := b.lastResult()
 	job := brief
 	if role == "verifier" {
@@ -258,14 +296,54 @@ func (v *Server) boardStep(ctx context.Context, sid, tid, work string, call M) M
 	if e != nil {
 		return no("未能预约成员")
 	}
+	root, fx, place, perr := v.memberPlace(ctx, sid, tid, live, member, role, work)
+	if perr != nil {
+		v.mu.Lock()
+		if q, ok := valid(); ok {
+			q = clone(q)
+			if m := q.Board.member(member); m != nil {
+				m["state"] = "killed"
+			}
+			q.Board.post("system", "system", "@"+member+" 的工作副本没能创建："+firstLine(perr.Error()), "", 0)
+			_ = v.save(q)
+		}
+		v.mu.Unlock()
+		return no("成员的工作目录没能准备好")
+	}
+	if place != "" {
+		job += "\n\n" + place
+	}
+	if where := memberWhere(live, member, role, root, work); where != nil {
+		v.mu.Lock()
+		if q, ok := valid(); ok {
+			q = clone(q)
+			if m := q.Board.member(member); m != nil {
+				for k, x := range where {
+					m[k] = x
+				}
+				live.mu.Lock()
+				live.snapshotInto(q.Board)
+				live.mu.Unlock()
+				_ = v.save(q)
+			}
+		}
+		v.mu.Unlock()
+	}
 	lane := map[string]string{"worker": "worker", "scout": "explore", "verifier": "reviewer"}[role]
-	res := v.children.runProject(ctx, project, sid, tid, work, true, M{"name": "subagent", "id": call["id"], "args": M{"task": job, "agent": lane}})
+	res := v.children.runMember(ctx, project, sid, tid, root, lane, fx, M{"name": "subagent", "id": call["id"], "args": M{"task": job}})
 	runs, _ := o(res["details"])["runs"].([]M)
 	good := len(runs) == 1 && runs[0]["status"] == "done"
 	var answer string
 	if good {
 		answer = s(runs[0]["result"])
 		good = strings.TrimSpace(answer) != ""
+	}
+	var merge *swarmfs.Merge
+	if good && role == "worker" && live.wt != nil {
+		live.mu.Lock()
+		x := live.wt.Integrate(member)
+		merge = &x
+		live.mu.Unlock()
 	}
 	var verdict string
 	if role == "verifier" && good {
@@ -309,6 +387,23 @@ func (v *Server) boardStep(ctx context.Context, sid, tid, work string, call M) M
 		}
 		b.post(member, kind, answer, verdict, evidenceSeq)
 	}
+	if merge != nil {
+		switch {
+		case merge.OK && merge.Empty:
+			b.post("system", "system", "@"+member+" 的结果没有文件改动。", "", 0)
+		case merge.OK:
+			m["merges"] = numberV(m["merges"]) + 1
+			b.post("system", "system", "已把 @"+member+" 的改动合入集成副本（"+merge.Stat.String()+"）。", "", 0)
+		case len(merge.Conflicts) > 0:
+			b.post("system", "system", "@"+member+" 的改动与集成副本冲突："+strings.Join(head(merge.Conflicts, 6), "、")+"。集成副本保持原样，请重新分工或让该成员基于最新结果重做。", "", 0)
+			answer += "\n\n（注意：这次改动与集成副本冲突，没有合入：" + strings.Join(merge.Conflicts, "、") + "）"
+		default:
+			b.post("system", "system", "@"+member+" 的改动没能合入："+firstLine(merge.Error), "", 0)
+		}
+	}
+	live.mu.Lock()
+	live.snapshotInto(b)
+	live.mu.Unlock()
 	if e = v.save(r); e != nil {
 		return no("成员的最终状态未知，请勿自动重放")
 	}
