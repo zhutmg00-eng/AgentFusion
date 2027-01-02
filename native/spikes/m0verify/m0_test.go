@@ -6,10 +6,7 @@ package m0verify
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -22,68 +19,35 @@ import (
 	"agentfusion/native/internal/views"
 )
 
-var registerFontsOnce sync.Once
-var registerFontsErr error
-var registeredFontSizes [3]int
-
-func registerPrototypeFonts(t *testing.T) {
-	t.Helper()
-	registerFontsOnce.Do(func() {
-		wd, err := os.Getwd()
-		if err != nil {
-			registerFontsErr = err
-			return
-		}
-		fontsDir := filepath.Clean(filepath.Join(wd, "..", "..", "..", "docs", "mygo-prototype", "fonts"))
-		specs := []struct {
-			file   string
-			family string
-		}{
-			{"fusion-sans-sc-regular.ttf", "Fusion Sans SC"},
-			{"fusion-sans-sc-semibold.ttf", "Fusion Sans SC"},
-			{"ibm-plex-sans-latin.ttf", "IBM Plex Sans"},
-		}
-		for i, sp := range specs {
-			data, rerr := os.ReadFile(filepath.Join(fontsDir, sp.file))
-			if rerr != nil {
-				registerFontsErr = rerr
-				return
-			}
-			registeredFontSizes[i] = len(data)
-			if ferr := ui.RegisterFont(data, sp.family); ferr != nil {
-				registerFontsErr = ferr
-				return
-			}
-		}
-	})
-	if registerFontsErr != nil {
-		t.Fatalf("注册子集字体失败: %v", registerFontsErr)
-	}
-}
-
-// TestM0FontsAndChineseLongStream registers Fusion Sans SC (regular/semibold)
-// and IBM Plex Sans via ui.RegisterFont and benchmarks a 100 deltas/sec Chinese
-// Markdown stream comparing concrete vs generic font families.
+// TestM0FontsAndChineseLongStream registers the bundled embedded fonts
+// (Inter, Fusion Sans SC, JetBrains Mono NL) via components.RegisterFonts and
+// benchmarks a 100 deltas/sec Chinese Markdown stream comparing concrete vs
+// generic font families.
 func TestM0FontsAndChineseLongStream(t *testing.T) {
-	registerPrototypeFonts(t)
+	if err := components.RegisterFonts(); err != nil {
+		t.Fatalf("注册随包字体失败: %v", err)
+	}
 
 	// Confirm registered families appear in ui.FontFamilies().
 	fams := ui.FontFamilies()
-	foundFusion, foundIBM := false, false
+	foundFusion, foundInter, foundMono := false, false, false
 	for _, f := range fams {
-		if f.Name == "Fusion Sans SC" && f.Registered {
+		if !f.Registered {
+			continue
+		}
+		switch f.Name {
+		case components.FamilyCJK:
 			foundFusion = true
-		}
-		if f.Name == "IBM Plex Sans" && f.Registered {
-			foundIBM = true
+		case components.FamilyInter:
+			foundInter = true
+		case components.FamilyMono:
+			foundMono = true
 		}
 	}
-	if !foundFusion || !foundIBM {
-		t.Fatalf("注册字体未出现在 FontFamilies: fusion=%v ibm=%v", foundFusion, foundIBM)
+	if !foundFusion || !foundInter || !foundMono {
+		t.Fatalf("注册字体未出现在 FontFamilies: fusion=%v inter=%v mono=%v", foundFusion, foundInter, foundMono)
 	}
-	t.Logf("Registered fonts: regular=%dB semibold=%dB latin=%dB (total=%.1fKB)",
-		registeredFontSizes[0], registeredFontSizes[1], registeredFontSizes[2],
-		float64(registeredFontSizes[0]+registeredFontSizes[1]+registeredFontSizes[2])/1024.0)
+	t.Logf("Registered embedded fonts: %s, %s, %s", components.FamilyCJK, components.FamilyInter, components.FamilyMono)
 
 	chunks := []string{
 		"## 流式性能验证\n\n",
