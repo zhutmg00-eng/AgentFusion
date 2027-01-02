@@ -113,7 +113,20 @@ func TestAF01PasteSwitchSessionAndVisionChoice(t *testing.T) {
 		t.Fatalf("cancel must preserve draft text and image")
 	}
 
-	// Click send again and switch to Vision Pro -> submits with Model="mock/vision-pro"
+	// Click send again and test force-send with images ("仍附带图片发送")
+	if err := tt.Click("发送"); err != nil {
+		t.Fatalf("click send for force_images: %v", err)
+	}
+	tt.Advance(100 * time.Millisecond)
+	if err := tt.Click("仍附带图片发送"); err != nil {
+		t.Fatalf("click force send with images: %v", err)
+	}
+	tt.Advance(100 * time.Millisecond)
+	if len(submitted) != 1 || submitted[0].ImagePolicy != "force_images" || len(submitted[0].Images) != 1 {
+		t.Fatalf("expected force_images submission with 1 image, got %+v", submitted)
+	}
+
+	// Click send again (mock OnSubmitFull leaves draft intact) and switch to Vision Pro -> submits with Model="mock/vision-pro"
 	if err := tt.Click("发送"); err != nil {
 		t.Fatalf("click send again: %v", err)
 	}
@@ -122,7 +135,7 @@ func TestAF01PasteSwitchSessionAndVisionChoice(t *testing.T) {
 		t.Fatalf("click switch vision model: %v", err)
 	}
 	tt.Advance(100 * time.Millisecond)
-	if len(submitted) != 1 || submitted[0].Model != "mock/vision-pro" || len(submitted[0].Images) != 1 {
+	if len(submitted) != 2 || submitted[1].Model != "mock/vision-pro" || len(submitted[1].Images) != 1 {
 		t.Fatalf("expected submission with Vision Pro + 1 image, got %+v", submitted)
 	}
 }

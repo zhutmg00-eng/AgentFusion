@@ -409,7 +409,8 @@ func DiscoverDetailed(ctx context.Context, c Config, opts DiscoverOptions, clien
 
 func applyCompatibility(model Obj, cfg Config, u *url.URL, id string) {
 	if model["api"] == "openai-completions" && cfg.Provider != "openai" && !(loop(u) && cfg.Provider == "custom" && cfg.Key == "") && u.Host != "api.openai.com" {
-		deep := cfg.Provider == "deepseek" && (id == "deepseek-flash" || id == "deepseek-v4-flash" || id == "deepseek-v4-flash-vision-exp" || id == "deepseek-v4-pro")
+		low := strings.ToLower(id)
+		deep := cfg.Provider == "deepseek" && (low == "deepseek-flash" || strings.HasPrefix(low, "deepseek-v4"))
 		c := Obj{"supportsStore": false, "supportsDeveloperRole": false, "maxTokensField": "max_tokens", "supportsReasoningEffort": deep || cfg.Provider == "openrouter" || cfg.Provider == "groq"}
 		if deep {
 			c["thinkingFormat"] = "deepseek"

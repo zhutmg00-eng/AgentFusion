@@ -620,7 +620,8 @@
       "context_length": 128000,
       "max_output_tokens": 32768,
       "input": [
-       "text"
+       "text",
+       "image"
       ],
       "family": "deepseek",
       "family_label": "DeepSeek",
@@ -2309,7 +2310,8 @@
       "context_length": 128000,
       "max_output_tokens": 32768,
       "input": [
-       "text"
+       "text",
+       "image"
       ],
       "family": "deepseek",
       "family_label": "DeepSeek",

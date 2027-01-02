@@ -112,6 +112,7 @@ func InputMessages(request, model object) []object {
 			out = append(out, m)
 			continue
 		}
+		forceVision := !tool && m["force_vision"] == true
 		content := make([]any, 0, len(blocks(m["content"])))
 		for _, item := range blocks(m["content"]) {
 			b, yes := item.(object)
@@ -123,7 +124,7 @@ func InputMessages(request, model object) []object {
 				content = append(content, object{"type": "text", "text": "\n[历史工具图片未保留，仅供当步观察。]"})
 				continue
 			}
-			if !vision && (tool || declared) {
+			if !vision && !forceVision && (tool || declared) {
 				content = append(content, note("当前模型未声明视觉输入能力"))
 				continue
 			}

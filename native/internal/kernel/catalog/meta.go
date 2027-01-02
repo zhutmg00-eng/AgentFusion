@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"math"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,7 +18,7 @@ var families = []struct {
 	{"claude", "Anthropic Claude", 200000, 16384, rx("(?:^|/|-)(?:claude|zcode)"), rx("claude-(?:3|4)|sonnet|opus|haiku|zcode"), rx("claude-(?:3[.-]7|4)|opus-4|sonnet-4|thinking")},
 	{"openai", "OpenAI", 128000, 16384, rx("(?:^|/|-)(?:gpt|chatgpt|o1|o3|o4)(?:$|[-_./\\d])"), rx("gpt-4o|gpt-4\\.1|gpt-4\\.5|gpt-5|o1|o3|o4"), rx("(?:^|/|-)(?:o1|o3|o4|gpt-5)(?:$|[-_./\\d])")},
 	{"gemini", "Google Gemini", 1000000, 65536, rx("(?:^|/|-)gemini"), rx("gemini"), rx("gemini-(?:2\\.5|3|2\\.0-flash-thinking)|thinking|pro")},
-	{"deepseek", "DeepSeek", 128000, 32768, rx("(?:^|/|-)deepseek"), rx("vl|vision"), rx("r1|reasoner|v3\\.2|v4|thinking")},
+	{"deepseek", "DeepSeek", 128000, 32768, rx("(?:^|/|-)deepseek"), rx("vl|vision|v4|deepseek-flash"), rx("r1|reasoner|v3\\.2|v4|thinking")},
 	{"qwen", "Qwen 通义", 131072, 16384, rx("(?:^|/|-)(?:qwen|qwq)"), rx("vl|omni|vision"), rx("qwq|qwen3|thinking")},
 	{"kimi", "Kimi / Moonshot", 256000, 16384, rx("(?:^|/|-)(?:kimi|moonshot)"), rx("vision|vl|k2"), rx("thinking|k1\\.5|k2")},
 	{"glm", "Zhipu GLM", 128000, 16384, rx("(?:^|/|-)(?:glm|chatglm)"), rx("4v|vision|vl"), rx("z1|thinking|glm-4\\.5|glm-5")},
@@ -186,4 +187,55 @@ func metadata(id string, m Obj, key string) Obj {
 		dn = pretty(id)
 	}
 	return Obj{"id": id, "name": dn, "display_name": dn, "owned_by": owner, "family": family, "family_label": label, "reasoning": reason, "input": inputs, "contextWindow": c, "maxTokens": o, "context_length": c, "max_output_tokens": o, "tool_call": tool}
+}
+
+// UpgradeCachedModel refreshes heuristic capabilities (such as native vision
+// and thinking compatibility on DeepSeek V4 / V4.1 models) for a model entry
+// previously sealed into the local desktop profile, without losing explicit
+// fields from the gateway.
+func UpgradeCachedModel(m Obj, cfg Config) {
+	if m == nil {
+		return
+	}
+	id := strings.TrimSpace(ss(m["id"]))
+	if id == "" {
+		return
+	}
+	hay := id + " " + ss(m["display_name"]) + " " + ss(m["owned_by"])
+	vision := fallbackVision.MatchString(id)
+	for _, f := range families {
+		if f.match.MatchString(hay) {
+			vision = vision || f.vision.MatchString(id)
+			break
+		}
+	}
+	if vision {
+		var inputs []string
+		hasImage := false
+		switch a := m["input"].(type) {
+		case []string:
+			inputs = append(inputs, a...)
+		case []any:
+			for _, x := range a {
+				if v := ss(x); v != "" {
+					inputs = append(inputs, v)
+				}
+			}
+		}
+		for _, v := range inputs {
+			if v == "image" || strings.HasPrefix(v, "image/") {
+				hasImage = true
+				break
+			}
+		}
+		if !hasImage {
+			if len(inputs) == 0 {
+				inputs = []string{"text"}
+			}
+			m["input"] = append(inputs, "image")
+		}
+	}
+	if u, err := url.Parse(cfg.Base); err == nil {
+		applyCompatibility(m, cfg, u, id)
+	}
 }

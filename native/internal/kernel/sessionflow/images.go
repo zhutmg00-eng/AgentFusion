@@ -59,7 +59,7 @@ func (v *Server) imageTurn(r record, text string) (any, error) {
 		return text, nil
 	}
 	cfg := v.desktop
-	if cfg == nil || !visionCap(cfg.profile.selected()) {
+	if cfg == nil || (!r.forceImages && !visionCap(cfg.profile.selected())) {
 		var choices = []M{}
 		if cfg != nil {
 			for _, m := range cfg.profile.Models {
@@ -87,7 +87,11 @@ func (v *Server) imageTurn(r record, text string) (any, error) {
 	if e != nil || len(raw)+size+128*1024 > maxSessionBytes {
 		return nil, bad(413, "会话附件存储已满，请新建会话")
 	}
-	return M{"role": "user", "content": content, "af_local_images": refs}, nil
+	msg := M{"role": "user", "content": content, "af_local_images": refs}
+	if r.forceImages {
+		msg["force_vision"] = true
+	}
+	return msg, nil
 }
 func uploads(v any) ([]imageUpload, error) {
 	if v == nil {
@@ -163,13 +167,17 @@ func imageBytes(r record, im imageRef) ([]byte, bool) {
 	return raw, e == nil && len(raw) == im.Bytes && fmt.Sprintf("%x", sha256.Sum256(raw)) == im.SHA
 }
 
-func uploadRequest(b M) ([]imageUpload, error) {
+func uploadRequest(b M) ([]imageUpload, bool, error) {
 	switch b["image_policy"] {
 	case nil, "", "require_vision":
-		return uploads(b["images"])
+		ims, err := uploads(b["images"])
+		return ims, false, err
+	case "force_images":
+		ims, err := uploads(b["images"])
+		return ims, true, err
 	case "strip_images":
-		return nil, nil
+		return nil, false, nil
 	default:
-		return nil, bad(400, "图片策略无效")
+		return nil, false, bad(400, "图片策略无效")
 	}
 }

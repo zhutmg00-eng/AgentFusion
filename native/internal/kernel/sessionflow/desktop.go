@@ -68,6 +68,9 @@ func (d *desktopState) restore(db *persistence.DB) error {
 			}
 			cfg, err := catalog.Normalize(d.profile.Config)
 			if err == nil && cfg == d.profile.Config && (d.profile.Model == "" && len(d.profile.Models) == 0 || d.profile.selected() != nil) {
+				for _, m := range d.profile.Models {
+					catalog.UpgradeCachedModel(m, d.profile.Config)
+				}
 				return nil
 			}
 		}

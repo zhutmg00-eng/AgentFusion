@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"agentfusion/native/internal/kernel/docread"
 )
 
 func (x *Executor) relative(path string) (string, error) {
@@ -139,6 +141,9 @@ func (x *Executor) file(ctx context.Context, r Request) M {
 	rel, _ := x.relative(raw)
 	shown := filepath.ToSlash(rel)
 	abs := filepath.Join(x.base, rel)
+	if r.Name == "read_document" {
+		return x.readDocument(ctx, r, rel, abs, shown)
+	}
 	if r.Name == "find" || r.Name == "grep" {
 		return x.search(ctx, r, rel)
 	}
@@ -209,14 +214,26 @@ func (x *Executor) file(ctx context.Context, r Request) M {
 		if !singleLink(f, st) {
 			return denied(r, "permission", "文件有多个链接或无法确认归属，拒绝读取。")
 		}
-		data, e = io.ReadAll(io.LimitReader(f, (16<<20)+1))
+		maxRead := int64(16 << 20)
+		isDoc := r.Name == "read" && docread.IsDocumentExt(filepath.Ext(rel))
+		if isDoc {
+			maxRead = docread.MaxFileBytes
+		}
+		data, e = io.ReadAll(io.LimitReader(f, maxRead+1))
 		if e != nil {
 			return x.ioerror(r, e, shown)
 		}
-		if len(data) > 16<<20 {
-			return failure(r, "environment", "文件超过本通道 16 MiB 限制", true)
+		if int64(len(data)) > maxRead {
+			return failure(r, "environment", fmt.Sprintf("文件超过本通道 %d MiB 限制", maxRead>>20), true)
 		}
-		if bytes.IndexByte(data[:min(len(data), 4096)], 0) >= 0 || !utf8.Valid(data) {
+		if isDoc {
+			res, derr := docread.Extract(ctx, filepath.Base(rel), data, docread.Options{MaxChars: 512 * 1024})
+			if derr != nil {
+				return failure(r, "execution", "解析文档失败："+derr.Error(), true)
+			}
+			header := fmt.Sprintf("[已自动解析 %s 文档；如需翻页、读取 ZIP 内文件或渲染 PDF 页面图像，请使用 read_document]\n\n", strings.ToUpper(res.Kind))
+			data = []byte(header + res.Text)
+		} else if bytes.IndexByte(data[:min(len(data), 4096)], 0) >= 0 || !utf8.Valid(data) {
 			return failure(r, "arguments", "这是非 UTF-8 文本或二进制文件，未修改。", true)
 		}
 		if ctx.Err() != nil {

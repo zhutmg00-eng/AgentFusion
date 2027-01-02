@@ -36,12 +36,15 @@ type file struct {
 	ID, Artifact, Name, Content, Updated string
 	Version                              int
 	History                              []string
+	Binary                               bool `json:",omitempty"`
+	Bytes                                int  `json:",omitempty"`
 }
 type record struct {
 	Board                                                                     *nativeBoard `json:",omitempty"`
 	Imported                                                                  bool         `json:",omitempty"`
 	Aux                                                                       auxRecord
 	pendingImages                                                             []imageUpload
+	forceImages                                                               bool
 	ImageRefs                                                                 []imageRef     `json:",omitempty"`
 	Source                                                                    string         `json:",omitempty"`
 	Inputs                                                                    []privateInput `json:",omitempty"`

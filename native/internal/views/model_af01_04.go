@@ -225,7 +225,7 @@ type MessageSubmit struct {
 	Text         string
 	Markdown     string
 	Images       []DraftImage
-	ImagePolicy  string // "" | "require_vision" | "strip_images"
+	ImagePolicy  string // "" | "require_vision" | "strip_images" | "force_images"
 	Model        string
 	References   []DraftReference
 	ConfirmStale bool

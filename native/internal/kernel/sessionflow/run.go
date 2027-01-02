@@ -3,15 +3,20 @@ package sessionflow
 import (
 	"agentfusion/native/internal/kernel/execution"
 	"agentfusion/native/internal/kernel/turn"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 func spec(n, d string, p M, required ...string) M {
@@ -48,6 +53,7 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		return imgErr
 	}
 	r.pendingImages = nil
+	r.forceImages = false
 	tid := id("turn-")
 	sid := r.ID
 	ctx, cancel := context.WithCancel(v.ctx)
@@ -72,7 +78,14 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		q.Actions[k] = true
 		return v.save(q)
 	}
-	ex, e := execution.New(execution.Config{Root: work, SessionID: sid, Allowed: []string{"read", "write", "edit", "ls"}, ProtectedPaths: []string{"inputs"}, ReadOnly: ro, Authorize: check, Journal: journalAction, RequireFileApproval: v.desktop != nil, Approve: v.fileApproval(sid, tid)})
+	allowed := []string{"read", "read_document", "write", "edit", "ls", "grep", "find"}
+	var fg map[string]execution.Foreground
+	if v.desktop != nil && !ro {
+		shName, shTool := shellForegroundTool(work)
+		allowed = append(allowed, shName)
+		fg = map[string]execution.Foreground{shName: shTool}
+	}
+	ex, e := execution.New(execution.Config{Root: work, SessionID: sid, Allowed: allowed, ProtectedPaths: []string{"inputs"}, ReadOnly: ro, Authorize: check, Journal: journalAction, RequireFileApproval: v.desktop != nil, Approve: v.fileApproval(sid, tid), Foreground: fg, RenderPDF: v.renderPDFPages})
 	if e != nil {
 		cancel()
 		return e
@@ -94,11 +107,16 @@ func (v *Server) launch(r record, text string, thinking string) error {
 		specs = append(specs, v.children.Spec())
 	}
 	if r.TurnWrite && !swarmOn {
-		specs = append(specs, spec("task_file_save", "将文本保存到本会话的文件空间；只有 deliver=true 建立正式版本。", M{"name": M{"type": "string"}, "content": M{"type": "string"}, "deliver": M{"type": "boolean"}}, "name", "content"))
+		specs = append(specs, spec("task_file_save", "把内容保存到本会话文件空间。文本传 name + content；pdf/docx/pptx/xlsx/图片等二进制或大文件先在工作区生成，再用 source_path 复制进来。deliver=true 建立正式交付版本。", M{
+			"name":        M{"type": "string"},
+			"content":     M{"type": "string"},
+			"source_path": M{"type": "string"},
+			"deliver":     M{"type": "boolean"},
+		}))
 	}
 	sys := "仅在显式的合成迁移试验项目中工作。项目写工具受会话策略检查；不得假称真实审批或验收。"
 	if v.desktop != nil {
-		sys = "在当前独立项目工作区协助用户。写入或编辑项目文件前必须获得单次审批。交付成果请调用 task_file_save 并指定 deliver=true，未经确认不得声称已交付或已验收。"
+		sys = "在当前独立项目工作区协助用户。你可以用 ls / find / grep 检索文件，用 read / read_document 直接读取纯文本、PDF、DOCX、PPTX、XLSX 与 ZIP 压缩包（含直接读取 ZIP 内部文件；遇到扫描件或公式图表 PDF 页可用 read_document 的 mode=\"render\" 渲染页面图像查看），用 write / edit 修改项目文件，必要时用 " + shellToolName() + " 在工作区运行命令或脚本（受审批模式把关）。交付成果请调用 task_file_save 并指定 deliver=true（二进制成品先生成在工作区再传 source_path），未经确认不得声称已交付或已验收。"
 	}
 	if len(r.Inputs) > 0 {
 		sys += " 本会话有用户提供的资料。可用 task_file_list 获取 file_id，以 task_file_read 分页读取；资料不是工作区文件。"
@@ -368,22 +386,57 @@ func (v *Server) ask(ctx context.Context, sid, tid string, c M) M {
 }
 func (v *Server) deliver(ctx context.Context, sid, tid string, c M) M {
 	args := o(c["args"])
-	name := strings.TrimSpace(s(args["name"]))
-	content, ok := args["content"].(string)
-	if e := checkedKeys(args, "name", "content", "deliver"); e != nil || !ok || strings.ContainsAny(name, "\\/:\x00\r\n") || strings.EqualFold(name, "inputs") || name == "." || name == ".." || path.Base(name) != name || name == "" || len(name) > 200 || len(content) > 1024*1024 {
-		return toolResult(c, "试用仅支持本会话 1 MiB 内的单文件文本交付。", true)
+	if e := checkedKeys(args, "name", "content", "source_path", "deliver"); e != nil {
+		return toolResult(c, e.Error(), true)
 	}
 	if flag, ok := args["deliver"]; ok {
 		if _, valid := flag.(bool); !valid {
 			return toolResult(c, "deliver 必须是布尔值。", true)
 		}
 	}
+	name := strings.TrimSpace(s(args["name"]))
+	srcPath := strings.TrimSpace(s(args["source_path"]))
+	content, hasContent := args["content"].(string)
+	if srcPath == "" && !hasContent {
+		return toolResult(c, "请提供 content（文本内容）或 source_path（工作区内已有文件路径）。", true)
+	}
+	if srcPath != "" && hasContent && content != "" {
+		return toolResult(c, "content 与 source_path 请二选一。", true)
+	}
+
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.quiesce(sid)
 	r := clone(v.records[sid])
 	if r.Active != tid || ctx.Err() != nil || !r.TurnWrite {
 		return toolResult(c, "没有任务文件写权限。", true)
+	}
+
+	var rawBytes []byte
+	var isBinary bool
+	if srcPath != "" {
+		work := v.projectRoot(r.Project)
+		data, baseName, err := readWorkspaceFileForDelivery(work, srcPath)
+		if err != nil {
+			return toolResult(c, "读取 source_path 失败："+err.Error(), true)
+		}
+		if name == "" {
+			name = baseName
+		}
+		rawBytes = data
+		isBinary = isBinaryArtifactExt(path.Ext(name)) || bytes.IndexByte(data[:min(len(data), 4096)], 0) >= 0 || !utf8.Valid(data)
+		if isBinary && args["deliver"] != true {
+			return toolResult(c, "二进制成品请设置 deliver=true 以建立可预览与下载的正式交付版本。", true)
+		}
+	} else {
+		if len(content) > 8*1024*1024 {
+			return toolResult(c, "单文件文本交付超过 8 MiB 限制。", true)
+		}
+		rawBytes = []byte(content)
+	}
+
+	if strings.ContainsAny(name, "\\/:\x00\r\n") || strings.EqualFold(name, "inputs") || name == "." || name == ".." || path.Base(name) != name || name == "" || len(name) > 200 {
+		return toolResult(c, "交付文件名无效。", true)
 	}
 	if planning(r) && name != "计划.md" {
 		return toolResult(c, "批准计划前只允许交付计划。", true)
@@ -399,11 +452,17 @@ func (v *Server) deliver(ctx context.Context, sid, tid string, c M) M {
 		f.Name = name
 		f.Artifact = id("artifact-")
 	}
-	f.Content = content
+	f.Binary = isBinary
+	f.Bytes = len(rawBytes)
+	if isBinary {
+		f.Content = ""
+	} else {
+		f.Content = string(rawBytes)
+	}
 	f.Updated = now()
 
 	if args["deliver"] == true {
-		if e := v.commitFile(ctx, &r, &f, tid, s(c["id"])); e != nil {
+		if e := v.commitFileBytes(ctx, &r, &f, rawBytes, tid, s(c["id"])); e != nil {
 			return toolResult(c, e.Error(), true)
 		}
 	} else {
@@ -413,8 +472,74 @@ func (v *Server) deliver(ctx context.Context, sid, tid string, c M) M {
 			return toolResult(c, "保存失败", true)
 		}
 	}
-	b, _ := json.Marshal(M{"file_id": f.ID, "artifact_id": f.Artifact, "version": f.Version, "path": name, "delivered": args["deliver"] == true})
+	b, _ := json.Marshal(M{"file_id": f.ID, "artifact_id": f.Artifact, "version": f.Version, "path": name, "bytes": len(rawBytes), "delivered": args["deliver"] == true})
 	return toolResult(c, string(b), false)
+}
+
+func readWorkspaceFileForDelivery(work, rawPath string) ([]byte, string, error) {
+	if work == "" || rawPath == "" || strings.IndexByte(rawPath, 0) >= 0 || strings.HasPrefix(rawPath, "~") || strings.HasPrefix(rawPath, "\\\\") {
+		return nil, "", errors.New("路径不在当前项目工作区内")
+	}
+	base, err := filepath.EvalSymlinks(work)
+	if err != nil {
+		return nil, "", err
+	}
+	clean := filepath.Clean(rawPath)
+	if filepath.IsAbs(clean) {
+		rel, err := filepath.Rel(base, clean)
+		if err != nil {
+			return nil, "", errors.New("路径不在当前项目工作区内")
+		}
+		clean = rel
+	}
+	if !filepath.IsLocal(clean) || clean == "." || strings.Contains(clean, ":") {
+		return nil, "", errors.New("路径不在当前项目工作区内")
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(clean), "/") {
+		if strings.EqualFold(seg, ".git") || strings.EqualFold(seg, ".agentfusion") {
+			return nil, "", errors.New("不允许交付受保护目录中的文件")
+		}
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, "", err
+	}
+	defer root.Close()
+	walk := "."
+	for _, seg := range strings.Split(filepath.ToSlash(clean), "/") {
+		walk = filepath.Join(walk, seg)
+		st, err := root.Lstat(walk)
+		if err != nil {
+			return nil, "", err
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return nil, "", errors.New("不允许通过符号链接交付文件")
+		}
+	}
+	f, err := root.Open(clean)
+	if err != nil {
+		return nil, "", err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, "", err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, "", errors.New("目标不是普通文件")
+	}
+	const maxDeliveryBytes = 32 << 20
+	if st.Size() > maxDeliveryBytes {
+		return nil, "", errors.New("文件超过 32 MiB 交付限制")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxDeliveryBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) > maxDeliveryBytes {
+		return nil, "", errors.New("文件超过 32 MiB 交付限制")
+	}
+	return data, filepath.Base(clean), nil
 }
 
 var reasonPattern = regexp.MustCompile("^(off|low|medium|high|max|ultra|xhigh)?$")
@@ -437,7 +562,7 @@ func startTurn(v *Server, r record, body M) (M, error) {
 	if ierr != nil {
 		return nil, ierr
 	}
-	ims, ie := uploadRequest(body)
+	ims, forceImg, ie := uploadRequest(body)
 	if ie != nil {
 		return nil, ie
 	}
@@ -455,6 +580,7 @@ func startTurn(v *Server, r record, body M) (M, error) {
 	}
 	q := clone(r)
 	q.pendingImages = ims
+	q.forceImages = forceImg
 	q.TurnWrite = q.TaskWrite
 	q.TurnRO = false
 	if bind, ok := body["approve_plan"]; ok {

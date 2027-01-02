@@ -97,7 +97,7 @@ func startWithModel(body M, model, project string) (record, string, error) {
 	if ierr != nil {
 		return record{}, "", ierr
 	}
-	ims, ie := uploadRequest(body)
+	ims, forceImg, ie := uploadRequest(body)
 	if ie != nil {
 		return record{}, "", ie
 	}
@@ -165,7 +165,7 @@ func startWithModel(body M, model, project string) (record, string, error) {
 	if md != "" {
 		text, display = markdownInstruction(text, md)
 	}
-	return record{pendingImages: ims, Inputs: inputs, FirstInputDisplay: display, ID: sid, Project: project, Title: title, Preset: preset, Model: model, State: "idle", Plan: p || settings["plan_mode"] == true || preset == "plan", Goal: g || settings["goal_mode"] == true || preset == "goal", SessionRO: scope == "session", TurnRO: scope == "turn", TaskWrite: write, TurnWrite: write, DisableChildren: settings["subagents_enabled"] == false, BrowserEnabled: settings["allow_browser"] == true, Created: now(), Updated: now(), Files: map[string]file{}, Actions: map[string]bool{}, Turns: map[string]string{}, RequestHash: hash}, text, nil
+	return record{pendingImages: ims, forceImages: forceImg, Inputs: inputs, FirstInputDisplay: display, ID: sid, Project: project, Title: title, Preset: preset, Model: model, State: "idle", Plan: p || settings["plan_mode"] == true || preset == "plan", Goal: g || settings["goal_mode"] == true || preset == "goal", SessionRO: scope == "session", TurnRO: scope == "turn", TaskWrite: write, TurnWrite: write, DisableChildren: settings["subagents_enabled"] == false, BrowserEnabled: settings["allow_browser"] == true, Created: now(), Updated: now(), Files: map[string]file{}, Actions: map[string]bool{}, Turns: map[string]string{}, RequestHash: hash}, text, nil
 }
 func planning(r record) bool { return r.Plan && r.Approved == nil }
 func current(r record, b *binding, plan bool) bool {

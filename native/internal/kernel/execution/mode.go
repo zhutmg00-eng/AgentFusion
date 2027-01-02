@@ -14,7 +14,7 @@ func DecideApprovalMode(in M) (M, error) {
 	}
 	passive, smart, pathBound := false, false, false
 	switch tool {
-	case "data_analyze", "read", "ls", "grep", "find", "task_file_read", "task_file_list":
+	case "data_analyze", "read", "read_document", "ls", "grep", "find", "task_file_read", "task_file_list":
 		passive, smart = true, true
 	case "task_file_save", "task_file_move":
 		smart = true

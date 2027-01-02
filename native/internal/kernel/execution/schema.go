@@ -18,6 +18,11 @@ func schema(n string) M {
 	case "read":
 		p["offset"] = M{"type": "integer", "minimum": 1}
 		p["limit"] = M{"type": "integer", "minimum": 1}
+	case "read_document":
+		p["start_page"] = M{"type": "integer", "minimum": 1}
+		p["end_page"] = M{"type": "integer", "minimum": 1}
+		p["entry"] = M{"type": "string"}
+		p["mode"] = M{"type": "string", "enum": []any{"text", "render"}}
 	case "grep", "find":
 		req = []string{"pattern"}
 		p["limit"] = M{"type": "integer", "minimum": 1, "maximum": 100000}
@@ -155,13 +160,23 @@ func validate(n string, a M) error {
 			return errors.New("参数校验失败：path 必须为非空路径")
 		}
 	}
-	for _, k := range []string{"offset", "limit"} {
+	for _, k := range []string{"offset", "limit", "start_page", "end_page"} {
 		if v, ok := a[k]; ok {
 			num, yes := intArg(v)
 			if !yes || n == "ls" && num > 100000 {
 				return fmt.Errorf("参数校验失败：%s 应为正整数", k)
 			}
 			a[k] = num
+		}
+	}
+	if n == "read_document" {
+		if mode, ok := a["mode"].(string); ok && mode != "" && mode != "text" && mode != "render" {
+			return errors.New("参数校验失败：mode 必须为 text 或 render")
+		}
+		if sp, ok1 := a["start_page"].(int); ok1 {
+			if ep, ok2 := a["end_page"].(int); ok2 && ep < sp {
+				return errors.New("参数校验失败：end_page 不能小于 start_page")
+			}
 		}
 	}
 	if n == "write" {

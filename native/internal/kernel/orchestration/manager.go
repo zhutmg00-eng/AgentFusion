@@ -196,6 +196,7 @@ type NativeWorker struct {
 	Approve     func(context.Context, Child, execution.Request) (execution.Decision, error)
 	Guard       func(context.Context, Child, execution.Request) error
 	BeforeWrite func(context.Context, Child, execution.Request) error
+	RenderPDF   func(ctx context.Context, pdfBytes []byte, startPage, endPage, width int) (int, [][]byte, error)
 }
 
 func (w NativeWorker) Run(ctx context.Context, c Child, meter *Meter) (turn.Result, error) {
@@ -206,7 +207,7 @@ func (w NativeWorker) Run(ctx context.Context, c Child, meter *Meter) (turn.Resu
 	if e != nil {
 		return turn.Result{}, e
 	}
-	cfg := execution.Config{Root: c.Root, SessionID: c.SessionID, Allowed: c.Allowed, ReadOnly: c.ReadOnly, ProtectedPaths: c.ProtectedPaths}
+	cfg := execution.Config{Root: c.Root, SessionID: c.SessionID, Allowed: c.Allowed, ReadOnly: c.ReadOnly, ProtectedPaths: c.ProtectedPaths, RenderPDF: w.RenderPDF}
 	if w.Authorize != nil && w.ReserveEffect != nil && !c.ReadOnly {
 		cfg.Authorize = func(ctx context.Context, q execution.Request) bool { return w.Authorize(ctx, c, q) }
 		cfg.Journal = func(ctx context.Context, q execution.Request) error { return w.ReserveEffect(ctx, c, q) }

@@ -724,6 +724,22 @@ func visionChoiceDialog(m *Model, a Actions) {
 				}
 
 				ui.Row().Style(components.HRow, s.Gap(components.SpaceS), s.Justify(s.End)).Children(func() {
+					components.ButtonOf(components.ButtonStandard, "仍附带图片发送", components.IconSparkle, func() {
+						m.VisionChoice.Set(nil)
+						if vc.IsNewTask {
+							req := vc.NewTaskReq
+							req.ImagePolicy = "force_images"
+							if a.OnCreateTask != nil {
+								a.OnCreateTask(req)
+							}
+						} else {
+							req := vc.SubmitReq
+							req.ImagePolicy = "force_images"
+							if a.OnSubmitFull != nil {
+								a.OnSubmitFull(req)
+							}
+						}
+					})
 					if vc.HasText {
 						components.ButtonOf(components.ButtonStandard, "仅发文字（不含图片）", components.IconSend, func() {
 							m.VisionChoice.Set(nil)

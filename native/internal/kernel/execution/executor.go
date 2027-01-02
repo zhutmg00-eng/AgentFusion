@@ -75,6 +75,10 @@ type Config struct {
 	// Journal must reserve an ID durably before a side effect in a recoverable
 	// host. Return an error for pending, completed or unknown duplicate outcomes.
 	Journal func(context.Context, Request) error
+	// RenderPDF optionally renders 1-indexed PDF pages into PNG images for
+	// read_document(mode="render") when a multimodal model needs to inspect
+	// formulas, charts, or scanned pages.
+	RenderPDF func(ctx context.Context, pdfBytes []byte, startPage, endPage, width int) (totalPages int, pngs [][]byte, err error)
 }
 type Executor struct {
 	cfg         Config
@@ -105,7 +109,7 @@ func New(cfg Config) (*Executor, error) {
 	}
 	x := &Executor{cfg: cfg, base: base, root: root, allowed: map[string]bool{}, seen: map[string]bool{}}
 	x.compiled = map[string]*Validator{}
-	for _, n := range []string{"read", "write", "edit", "ls", "grep", "find"} {
+	for _, n := range []string{"read", "read_document", "write", "edit", "ls", "grep", "find"} {
 		v, e := CompileSchema(schema(n))
 		if e != nil {
 			root.Close()
@@ -152,7 +156,20 @@ func (x *Executor) BeginTurn() {
 }
 func (x *Executor) Close() error { return x.root.Close() }
 func builtin(n string) bool      { return n == "write" || n == "edit" || safe(n) }
-func safe(n string) bool         { return n == "read" || n == "ls" || n == "grep" || n == "find" }
+func safe(n string) bool {
+	return n == "read" || n == "read_document" || n == "ls" || n == "grep" || n == "find"
+}
+
+var builtinDescriptions = map[string]string{
+	"read":          "读取工作区文件（支持纯文本按行分页，也自动提取 PDF、DOCX、PPTX、XLSX、ZIP 文字内容）。",
+	"read_document": "专门读取 PDF、DOCX、PPTX、XLSX、ZIP 压缩包：支持按页分页（start_page/end_page）、用 entry 读取 ZIP 内指定文件或 XLSX 指定工作表；对扫描件或含大量公式图表的 PDF 可传 mode=\"render\" 渲染页面图像（每次最多 4 页）供视觉模型直接查看。",
+	"ls":            "列出工作区目录中的文件与子目录。",
+	"grep":          "在工作区文本文件中按正则或字面量检索内容。",
+	"find":          "按文件名模式（glob）在工作区递归查找文件。",
+	"write":         "创建或覆盖工作区内的 UTF-8 文本文件。",
+	"edit":          "在工作区文本文件中按精确匹配局部替换内容。",
+}
+
 func (x *Executor) Specs() []M {
 	var names []string
 	for n := range x.allowed {
@@ -167,7 +184,10 @@ func (x *Executor) Specs() []M {
 	out := make([]M, 0, len(names))
 	for _, n := range names {
 		p := schema(n)
-		d := n
+		d := builtinDescriptions[n]
+		if d == "" {
+			d = n
+		}
 		if !builtin(n) {
 			t := x.cfg.Foreground[n]
 			p = t.Parameters

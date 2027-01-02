@@ -2,6 +2,7 @@ package sessionflow
 
 import (
 	"agentfusion/native/internal/kernel/persistence"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -217,16 +218,57 @@ func artifactType(name string) string {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".md", ".markdown", ".txt", ".log":
 		return "text"
-	case ".csv":
+	case ".pdf", ".docx", ".doc", ".pptx", ".ppt", ".rtf":
+		return "document"
+	case ".csv", ".tsv", ".xlsx", ".xls":
 		return "table"
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif":
+		return "image"
+	case ".zip":
+		return "archive"
 	case ".json", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".html", ".css", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".py", ".sh", ".ps1", ".bat", ".xml", ".svg":
 		return "code"
 	}
 	return ""
 }
-func admit(name, content string) bool {
+func isBinaryArtifactExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".zip":
+		return true
+	}
+	return false
+}
+func admitBytes(name string, data []byte) bool {
 	ext := strings.ToLower(path.Ext(name))
 	if artifactType(name) == "" || excludeFile.MatchString(name) || ext == ".log" && buildLog.MatchString(name) {
+		return false
+	}
+	if len(data) == 0 || len(data) > 32<<20 {
+		return false
+	}
+	if isBinaryArtifactExt(ext) {
+		switch ext {
+		case ".pdf":
+			return bytes.Contains(data[:min(len(data), 1024)], []byte("%PDF-"))
+		case ".docx", ".pptx", ".xlsx", ".zip":
+			return len(data) >= 4 && data[0] == 'P' && data[1] == 'K' && (data[2] == 3 || data[2] == 5)
+		case ".png":
+			return len(data) >= 8 && string(data[:4]) == "\x89PNG"
+		case ".jpg", ".jpeg":
+			return len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff
+		case ".gif":
+			return len(data) >= 6 && (string(data[:6]) == "GIF87a" || string(data[:6]) == "GIF89a")
+		case ".webp":
+			return len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP"
+		default:
+			return true
+		}
+	}
+	return admit(name, string(data))
+}
+func admit(name, content string) bool {
+	ext := strings.ToLower(path.Ext(name))
+	if artifactType(name) == "" || isBinaryArtifactExt(ext) || excludeFile.MatchString(name) || ext == ".log" && buildLog.MatchString(name) {
 		return false
 	}
 	text := strings.TrimSpace(content)
@@ -247,29 +289,33 @@ func admit(name, content string) bool {
 	return true
 }
 func (v *Server) commitFile(ctx context.Context, r *record, f *file, tid, callID string) error {
-	if !admit(f.Name, f.Content) {
-		return errors.New("不支持或不合格的文本交付：请勿把草稿、占位或二进制伪装为成果")
+	return v.commitFileBytes(ctx, r, f, []byte(f.Content), tid, callID)
+}
+func (v *Server) commitFileBytes(ctx context.Context, r *record, f *file, raw []byte, tid, callID string) error {
+	if !admitBytes(f.Name, raw) {
+		return errors.New("不支持或不合格的交付文件：请勿把草稿、空文件、占位或损坏文件伪装为成果")
 	}
-	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(f.Content)))
+	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
 	d := persistence.Delivery{ArtifactID: f.Artifact, ProjectID: r.Project, ProjectRoot: v.projectRoot(r.Project), ProjectName: v.projectName(r.Project), SessionTitle: r.Title, SessionPreset: r.Preset, SessionID: r.ID, FileID: f.ID, Path: f.Name, Title: f.Name, Type: artifactType(f.Name), Source: "agent", At: f.Updated, TurnID: tid, EventKind: "deliver", EventKey: r.ID + ":" + tid + ":" + callID, ExpectedVersion: int64(f.Version)}
-	out, e := v.db.CommitPilotDelivery(ctx, v.snapshotRoot(), d, []byte(f.Content), func(x persistence.DeliveryResult) (json.RawMessage, error) {
+	out, e := v.db.CommitPilotDelivery(ctx, v.snapshotRoot(), d, raw, func(x persistence.DeliveryResult) (json.RawMessage, error) {
 		if x.Version < 1 {
 			return nil, errors.New("invalid committed version")
 		}
 		f.Version = int(x.Version)
 		f.LatestDigest = digest
 		f.History = nil
+		f.Bytes = len(raw)
 		r.Files[f.Name] = *f
 		if r.Plan || r.Goal || r.ReviewRequested {
 			r.Pending = &binding{f.Artifact, f.Version, f.ID, f.Name}
 			r.DeliveryTurn = tid
 		}
 		r.Updated = now()
-		raw, e := json.Marshal(r)
-		if len(raw) > 24<<20 {
+		encoded, e := json.Marshal(r)
+		if len(encoded) > 24<<20 {
 			return nil, errors.New("session quota reached")
 		}
-		return raw, e
+		return encoded, e
 	})
 	if e != nil {
 		return errors.New("版本事务未能提交；原记录保持不变")
@@ -383,6 +429,12 @@ func (v *Server) serveArtifacts(w http.ResponseWriter, r *http.Request, p []stri
 			}
 			for _, f := range rec.Files {
 				if p[4] == f.ID {
+					if f.Binary && f.Artifact != "" && f.Version > 0 {
+						if _, raw, err := v.db.ReadPilotArtifact(v.snapshotRoot(), sid, rec.Project, f.Artifact, int64(f.Version)); err == nil {
+							bytesOut(w, f.Name, raw, len(p) == 5)
+							return
+						}
+					}
 					bytesOut(w, f.Name, []byte(f.Content), len(p) == 5)
 					return
 				}
