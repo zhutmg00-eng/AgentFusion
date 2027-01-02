@@ -16,11 +16,29 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// resolvePowerShellExe prefers PowerShell 7 (pwsh): on PATH first, then its
+// usual install locations (an installer that did not update PATH for this
+// process, or the Store alias), and only then Windows PowerShell 5.1.
 func resolvePowerShellExe() (string, error) {
-	for _, cand := range []string{"pwsh.exe", "powershell.exe"} {
-		if p, err := exec.LookPath(cand); err == nil && p != "" {
-			return p, nil
+	if p, err := exec.LookPath("pwsh.exe"); err == nil && p != "" {
+		return p, nil
+	}
+	var cands []string
+	for _, env := range []string{"ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"} {
+		if root := os.Getenv(env); root != "" {
+			cands = append(cands, filepath.Join(root, "PowerShell", "7", "pwsh.exe"), filepath.Join(root, "PowerShell", "7-preview", "pwsh.exe"))
 		}
+	}
+	if local := os.Getenv("LOCALAPPDATA"); local != "" {
+		cands = append(cands, filepath.Join(local, "Microsoft", "WindowsApps", "pwsh.exe"))
+	}
+	for _, c := range cands {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c, nil
+		}
+	}
+	if p, err := exec.LookPath("powershell.exe"); err == nil && p != "" {
+		return p, nil
 	}
 	if sysRoot := os.Getenv("SystemRoot"); sysRoot != "" {
 		fallback := filepath.Join(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
