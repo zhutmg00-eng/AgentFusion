@@ -69,6 +69,11 @@ func SetReviewPreview(m *Model, fileID, text string) {
 
 // openReview 打开审阅队列：当前任务不在队列里时切到队列第一项。
 func openReview(m *Model, a Actions, rs *reviewState) {
+	// 产物页在中栏优先于审阅队列（centerOrPage）：从产物页切过来时先关掉它，
+	// 否则 rs.open 已为真、左栏入口也显示选中，中栏却仍停在产物页——看起来就是「打不开」。
+	if m.ArtifactsOpen() {
+		m.CloseArtifacts()
+	}
 	q := ReviewQueue(m.Sessions.Peek())
 	cur := m.Selected.Peek()
 	if reviewIndex(q, cur) < 0 && len(q) > 0 {

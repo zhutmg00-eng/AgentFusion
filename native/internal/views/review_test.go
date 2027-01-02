@@ -225,3 +225,31 @@ func TestReviewIndex(t *testing.T) {
 		}
 	}
 }
+
+// 回归：进入审阅队列 → 切到产物页（或关闭、切会话）→ 再点「审阅队列」必须重新显示审阅页。
+// 之前从产物页回来时 rs.open 已为真、入口也是选中态，中栏却仍停在产物页。
+func TestReviewQueueReopensAfterLeaving(t *testing.T) {
+	for _, exit := range []string{"关闭审阅队列", titleSecond, "产物"} {
+		t.Run(exit, func(t *testing.T) {
+			m := demoModel(StateReady)
+			tt := openTester(t, m, Actions{}, 1320, 860)
+			defer tt.Close()
+			for round := 0; round < 2; round++ {
+				if err := tt.Click("审阅队列"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(300 * time.Millisecond)
+				if !tt.HasText("关闭审阅队列") || m.ArtifactsOpen() {
+					t.Fatalf("round %d: review page not shown (artifacts=%v)", round, m.ArtifactsOpen())
+				}
+				if err := tt.Click(exit); err != nil {
+					t.Fatal(err)
+				}
+				tt.Advance(300 * time.Millisecond)
+				if tt.HasText("关闭审阅队列") {
+					t.Fatalf("round %d: still on the review page after %q", round, exit)
+				}
+			}
+		})
+	}
+}
